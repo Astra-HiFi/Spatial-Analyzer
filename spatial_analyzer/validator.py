@@ -45,6 +45,53 @@ class ValidationIssue:
         return f"[{label}] {self.path}: {self.message}"
 
 
+def _is_number(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _check_native_fr(prefix: str, channel: dict[str, Any]) -> list[ValidationIssue]:
+    """#177: optionale Felder aus `import-rew` (#175/#178) pruefen.
+
+    `native_fr` (natives log-Raster fuer die komplexe L+R-Summe) und
+    `source_coarse_phase_fraction` (Energieanteil grober Rohphasenschritte)
+    sind optional. Ungueltige Werte bringen `run_pipeline()` nicht zum
+    Abbruch: `_common_native_grid` faellt dann mit Grund auf die R160-
+    Umrasterung zurueck, ein ungueltiger Anteil wird als unbekannt (Summe
+    unzuverlaessig) gewertet. Deshalb `warning`, nicht `error`."""
+    issues: list[ValidationIssue] = []
+    if "source_coarse_phase_fraction" in channel:
+        frac = channel["source_coarse_phase_fraction"]
+        if not _is_number(frac) or not 0.0 <= float(frac) <= 1.0:
+            issues.append(
+                ValidationIssue(
+                    "warning", f"{prefix}.source_coarse_phase_fraction",
+                    "muss eine Zahl zwischen 0 und 1 sein - die L+R-Summe gilt sonst als unzuverlaessig (#175)",
+                )
+            )
+    if "native_fr" not in channel:
+        return issues
+    nf = channel["native_fr"]
+    path = f"{prefix}.native_fr"
+    fallback = " - Do-No-Harm nutzt dann die R160-Umrasterung (#175)"
+    if not isinstance(nf, dict):
+        return [*issues, ValidationIssue("warning", path, "muss ein Objekt sein" + fallback)]
+    keys = ("freq_hz", "spl_db", "phase_deg")
+    missing = [k for k in keys if not isinstance(nf.get(k), list)]
+    if missing:
+        return [*issues, ValidationIssue("warning", path, f"{', '.join(missing)} fehlt oder ist keine Liste" + fallback)]
+    lengths = {k: len(nf[k]) for k in keys}
+    if len(set(lengths.values())) != 1 or lengths["freq_hz"] < 2:
+        return [*issues, ValidationIssue(
+            "warning", path, f"Listen muessen gleich lang sein (mind. 2 Punkte), sind {lengths}" + fallback)]
+    for k in keys:
+        if not all(_is_number(x) for x in nf[k]):
+            return [*issues, ValidationIssue("warning", f"{path}.{k}", "enthaelt nicht-numerische Werte oder NaN/Inf" + fallback)]
+    f = [float(x) for x in nf["freq_hz"]]
+    if f[0] <= 0 or any(b <= a for a, b in zip(f, f[1:])):
+        issues.append(ValidationIssue("warning", f"{path}.freq_hz", "muss > 0 und streng monoton steigend sein" + fallback))
+    return issues
+
+
 def _check_channel(
     position_index: int, position_id: str, channel_key: str, channel: Any
 ) -> list[ValidationIssue]:
@@ -94,6 +141,8 @@ def _check_channel(
             issues.append(ValidationIssue("error", f"{prefix}.phase_deg", "enthaelt nicht-numerische Werte"))
         elif not all(math.isfinite(x) for x in phase):
             issues.append(ValidationIssue("error", f"{prefix}.phase_deg", "enthaelt NaN/Inf"))
+
+    issues.extend(_check_native_fr(prefix, channel))
 
     if len(freq) and len(freq) == len(spl):
         try:
