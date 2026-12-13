@@ -139,3 +139,130 @@ def vorbereiten(ws: RewWorkspace, punkte: list[Pruefpunkt], eingabe: Callable[[s
     ws._log("vorbereitung", ergebnisse=[e.__dict__ for e in erg.ergebnisse], bereit=erg.bereit)
     ausgabe("BEREIT fuer die erste Messung." if erg.bereit else "NICHT BEREIT - siehe OFFEN oben.")
     return erg
+
+
+# ---------------------------------------------------------------------------
+# Stufe 2: Messen (Mensch klickt in REW auf "Messen"), Erkennen, Sofortpruefung
+# ---------------------------------------------------------------------------
+
+#: Arbeitshypothese wie guided_session.QcThresholds (vor der ersten echten Kampagne zu belegen).
+MIN_SNR_DB = 20.0
+TIMING_TEXTE = {"None": ("keine timing-referenz",), "Acoustic": ("akustische referenz",)}
+
+
+@dataclass
+class Messbefund:
+    uuid: str | None
+    titel: str = ""
+    urteil: str = "wiederholen"  # gut | wiederholen
+    gruende: list[str] = field(default_factory=list)
+    werte: dict[str, Any] = field(default_factory=dict)
+
+
+def warte_auf_messung(ws: RewWorkspace, bekannt: set[str], timeout_s: float = 600.0,
+                      takt_s: float = 1.0, uhr: Callable[[], float] | None = None,
+                      schlaf: Callable[[float], None] | None = None) -> list[str]:
+    """Wartet, bis neue Messungen erscheinen; liefert deren UUIDs (leer bei Zeitablauf)."""
+    import time as _t
+    uhr = uhr or _t.monotonic
+    schlaf = schlaf or _t.sleep
+    t0 = uhr()
+    while True:
+        neu = [str(m.get("uuid")) for m in (ws._liste() or {}).values() if str(m.get("uuid")) not in bekannt]
+        if neu:
+            schlaf(min(takt_s, 2.0))  # REW schreibt die Messung noch fertig
+            return [str(m.get("uuid")) for m in (ws._liste() or {}).values() if str(m.get("uuid")) not in bekannt]
+        if uhr() - t0 >= timeout_s:
+            return []
+        schlaf(takt_s)
+
+
+def sofortpruefung(ws: RewWorkspace, uuid: str, punkte: list[Pruefpunkt], timing_soll: str = "None",
+                   min_snr_db: float = MIN_SNR_DB) -> Messbefund:
+    """Nur lesend. Urteil 'gut' nur, wenn alle Pruefungen bestehen; jeder Grund in einfachen Worten."""
+    m = ws._lies(f"/measurements/{uuid}") or {}
+    b = Messbefund(uuid, str(m.get("title", "")))
+    snr = m.get("signalToNoisedB")
+    b.werte.update({"signalToNoisedB": snr, "sampleRate": m.get("sampleRate"), "timingReference": m.get("timingReference")})
+    if not isinstance(snr, (int, float)):
+        b.gruende.append("REW nennt keinen Rauschabstand - Messung pruefen.")
+    elif snr < min_snr_db:
+        b.gruende.append(f"Zu viel Stoergeraeusch oder zu leise (Rauschabstand {snr:.0f} dB, noetig {min_snr_db:.0f} dB). "
+                         "Ruhe im Raum, dann wiederholen.")
+    sr = m.get("sampleRate")
+    if not isinstance(sr, (int, float)) or float(sr) != 48000.0:
+        b.gruende.append(f"Falsche Abtastrate ({sr}) - Einstellungen pruefen.")
+    tr = str(m.get("timingReference", "")).strip().casefold()
+    if tr not in TIMING_TEXTE.get(timing_soll, ()):
+        b.gruende.append(f"Timing-Referenz '{m.get('timingReference')}' passt nicht zur Vorgabe '{timing_soll}'.")
+    w = ws._lies(f"/measurements/{uuid}/ir-windows") or {}
+    if w.get("addFDW") or w.get("addMTW"):
+        b.gruende.append("In REW ist eine frequenzabhaengige Fensterung (FDW/MTW) aktiv - ausschalten.")
+    for p in punkte:  # Kette noch im Sollzustand? (Bluetooth-Geraete schaltet REW teils selbst um)
+        if not p.pruefe(ws._lies(p.pfad)):
+            b.gruende.append(f"Einstellung hat sich geaendert: {p.name}. Erst wieder einstellen, dann wiederholen.")
+    b.urteil = "gut" if not b.gruende else "wiederholen"
+    ws._log("sofortpruefung", uuid=uuid, urteil=b.urteil, gruende=b.gruende, werte=b.werte)
+    return b
+
+
+def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Callable[[str], str] = input,
+           ausgabe: Callable[[str], None] = print, timing_soll: str = "None", max_versuche: int = 3,
+           warten: Callable[[set[str]], list[str]] | None = None) -> Messbefund:
+    """Eine Messposition: Handgriff ansagen, auf genau eine neue Messung warten, sofort pruefen.
+    Die Messung gehoert dem Nutzer und wird nicht veraendert."""
+    warten = warten or (lambda bek: warte_auf_messung(ws, bek))
+    befund = Messbefund(None)
+    for versuch in range(1, max_versuche + 1):
+        bekannt = {str(m.get("uuid")) for m in (ws._liste() or {}).values()}
+        ausgabe(f"TUN  {ansage}")
+        ausgabe("     Dann in REW im Messen-Fenster auf 'Start' klicken. Spatial wartet auf die Messung ...")
+        eingabe("     (Enter, sobald REW fertig gemessen hat) ")
+        neu = warten(bekannt)
+        if len(neu) != 1:
+            befund = Messbefund(None, gruende=["Keine neue Messung gefunden." if not neu else
+                                                f"{len(neu)} neue Messungen gleichzeitig - bitte nur eine Messung starten."])
+            ausgabe(f"WIEDERHOLEN: {befund.gruende[0]}")
+            continue
+        befund = sofortpruefung(ws, neu[0], punkte, timing_soll)
+        if befund.urteil == "gut":
+            ausgabe(f"GUT  Messung '{befund.titel}' ist in Ordnung (Rauschabstand {befund.werte['signalToNoisedB']:.0f} dB).")
+            return befund
+        ausgabe(f"WIEDERHOLEN (Versuch {versuch} von {max_versuche}):")
+        for g in befund.gruende:
+            ausgabe(f"     - {g}")
+    ausgabe("ABBRUCH dieser Position: nach mehreren Versuchen keine gute Messung. Ursache klaeren, bevor es weitergeht.")
+    return befund
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Funktionstest/Kampagne: python -m spatial_analyzer.messkampagne --ausgang ... --eingang ... --positionen 3"""
+    import argparse
+
+    from .rew_workspace import http_transport
+
+    ap = argparse.ArgumentParser(description="Gefuehrte REW-Messkampagne (Vorbereitung + Messen mit Sofortpruefung)")
+    ap.add_argument("--ausgang", required=True, help="REW-Ausgabegeraet, genau wie in REW angezeigt")
+    ap.add_argument("--eingang", required=True, help="REW-Eingabegeraet, genau wie in REW angezeigt")
+    ap.add_argument("--kalibrierdatei", default=None, help="Mikrofon-Kalibrierdatei; ohne: nur Funktionstest")
+    ap.add_argument("--timing", default="None", choices=sorted(TIMING_TEXTE))
+    ap.add_argument("--positionen", type=int, default=3)
+    ap.add_argument("--url", default="http://localhost:4735")
+    a = ap.parse_args(argv)
+    punkte = sollzustand(a.ausgang, a.eingang, a.kalibrierdatei, a.timing)
+    befunde: list[Messbefund] = []
+    with RewWorkspace(http_transport(a.url)) as ws:
+        if not vorbereiten(ws, punkte).bereit:
+            return 2
+        if not a.kalibrierdatei:
+            print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die 85-dB-Grenze nicht verlaesslich: "
+                  "Lautsprecher nur auf leise Zimmerlautstaerke stellen.")
+        for i in range(1, a.positionen + 1):
+            befunde.append(messen(ws, punkte, f"Mikrofon auf Position {i} stellen und still sein.", timing_soll=a.timing))
+    gut = sum(b.urteil == "gut" for b in befunde)
+    print(f"ERGEBNIS {gut} von {len(befunde)} Positionen gut gemessen. Die Messungen bleiben unveraendert in REW.")
+    return 0 if gut == len(befunde) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

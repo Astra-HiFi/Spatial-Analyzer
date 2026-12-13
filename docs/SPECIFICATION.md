@@ -175,6 +175,8 @@
 - **Was der Mensch tut:** Die Einstellungen unter `/measure/*` sind ohne REW Pro gesperrt. Sie sagt Spatial als einzelnen Handgriff an und prüft sie danach per Lesezugriff. Nicht belegte Funktionen fallen automatisch auf den Handgriff zurück.
 - **Start:** Die Kampagne startet erst, wenn kein Punkt mehr offen ist.
 
+**Stufe 2 Messen (13.12.2026):** Je Position wird ein Handgriff angesagt. Danach wartet Spatial auf genau eine neue Messung und prüft sie sofort, nur lesend: Rauschabstand ≥ 20 dB (Arbeitshypothese), 48 kHz, Timing-Referenz wie vorgegeben, kein FDW/MTW, Kette weiter im Sollzustand. Das Urteil lautet „gut“ oder „wiederholen“ mit dem Grund in einfachen Worten, nach höchstens 3 Versuchen Abbruch der Position. Die Messung gehört dem Nutzer und wird nicht verändert. Aufruf: `python -m spatial_analyzer.messkampagne`.
+
 ## 4. Dein konkreter Start-Auftrag für Phase 1
 Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein und setze **Phase 1** um:
 1. Lege die Projektstruktur (`spatial_analyzer/`, `tests/`, `docs/`, `pyproject.toml`, GitHub-Actions-CI für Ubuntu & Windows unter Python 3.12) an und speichere diese Spezifikation als `docs/SPECIFICATION.md`.
