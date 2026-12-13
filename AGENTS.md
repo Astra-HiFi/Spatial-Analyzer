@@ -85,9 +85,11 @@
    - **Werkzeugprofil:** Jede REW-Funktion wird nur über `tool_profile.require(funktion, laufende_version)` genutzt. Erlaubt ist nur Status `belegt` bei gleicher REW-Version. Ein `belegt` entsteht nur durch unabhängige Validierung außerhalb von Spatial. Spatial setzt es nie selbst.
    - **Einrichten:** Einstellungen vor der Änderung sichern, danach zurücklesen. Am Ende wiederherstellen und erneut zurücklesen.
    - **Kontrolle:** `get_rew_messages()` vor und nach jedem Schritt; ein neuer REW-Fehler macht den Schritt ungültig. Werkzeugstand am Anfang und am Ende gleich.
-   - **Messungen des Nutzers:** Vor dem Ändern oder Löschen fremder Messungen wird eine `.mdat`-Sicherung angelegt (Save all) und ihr Pfad protokolliert. Identität nur über Quelldaten-Hash und Merkmale, UUIDs nur als Sitzungsschlüssel.
+   - **Messungen des Nutzers:** werden nie geändert oder gelöscht (siehe unten). Identität nur über Quelldaten-Hash und Merkmale, UUIDs nur als Sitzungsschlüssel.
    - **Pegel:** Messbefehle nur mit Pegelgrenze ≤ 85 dB SPL am Mikrofon (Nutzervorgabe) und vorab festgelegtem Generatorpegel.
-   - `ReadOnlyRewClient` bleibt rein lesend. Schreibzugriffe kommen in ein eigenes Modul.
+   - `ReadOnlyRewClient` bleibt rein lesend. Schreibzugriffe nur über `rew_workspace.RewWorkspace`.
+   - **Keine Veränderung der Originalmessungen (Nutzer 13.12.2026):** Spatial arbeitet mit eigenen Kopien und eigenen Testdaten. Anwendermessungen sind nur Eingang von Verarbeitungen, die laut Profil ihre Eingänge unverändert lassen. Am Ende eines Laufs wird geprüft, ob alle Anwendermessungen unverändert vorhanden sind.
+   - **Keine Vermischung der Arbeitsbereiche:** Jede Spatial-Messung trägt im Namen `[SPATIAL <lauf>] `, auch abgeleitete, die nach dem Entstehen umbenannt und zurückgelesen werden. Messungen mit dieser Kennung aus früheren Läufen werden als Reste gemeldet und nicht angefasst. Das Protokoll trennt Anwenderdaten (nur gelesen) und Spatial-Daten.
 3. **Do-No-Harm-Gate:** Die Prüflogik (`SAFE`, `UNSAFE`, `INCONCLUSIVE`) in `eq_solver.py` und `pipeline.py` bleibt unverändert; nicht freigegebene Zustände müssen Exporte blockieren. Änderungen an den Kriterien nur mit Entscheidung des Projektleiters und vorab festgelegtem Abnahmetest (zuletzt #142, Stufe 5).
 4. **Datenschutz & `.gitignore`:** Niemals Original-Executables (`.exe`), Firmware-Dumps oder echte Subwoofer-Backups (`.datdsp`, `.datgrp`) committen oder in öffentliche Repositories laden. Tests nutzen ausschließlich synthetische Testvektoren.
 

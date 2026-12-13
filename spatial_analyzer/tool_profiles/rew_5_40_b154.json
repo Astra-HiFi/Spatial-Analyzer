@@ -249,6 +249,29 @@
     "path:POST /roomsim/{src}/configuration",
     "path:POST /roomsim/options"
    ]
+  },
+  "messung_umbenennen": {
+   "status": "belegt",
+   "zugriff": "PUT /measurements/{uuid} {'title': ...}",
+   "datengrundlage": "aendert nur Name (und Notes); Ruecklesen per GET",
+   "pflichtzustand": "nur eigene Messungen; danach zuruecklesen",
+   "fallen": [],
+   "beleg": "Live-Pruefung 05.12.2026 (Name/Notes zurueckgelesen, Umlaute, mehrzeilig)",
+   "kennungen": [
+    "path:PUT /measurements/{id}"
+   ]
+  },
+  "messung_kopieren": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Response copy'}",
+   "datengrundlage": "offen: ob die Kopie IR, Fenster und Kalibrierung vollstaendig uebernimmt",
+   "pflichtzustand": "-",
+   "fallen": [],
+   "beleg": "-",
+   "kennungen": [
+    "mcmd:Response copy"
+   ],
+   "eingang_unveraendert": true
   }
  }
 }

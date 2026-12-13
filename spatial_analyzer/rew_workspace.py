@@ -10,9 +10,14 @@ Pflichten, hart im Code:
   am Ende in umgekehrter Reihenfolge wiederherstellen und erneut zuruecklesen.
 - REW-Meldungen: neue REW-Fehler nach einem Schritt machen ihn ungueltig
   (RewStepError); neue Warnungen werden protokolliert.
-- Messungen: nur selbst angelegte Messungen werden geaendert oder geloescht
-  (per UUID). Fremde Messungen (z. B. Nutzermessungen) sind nur Eingang fuer
-  Verarbeitungen, die laut Profil ihre Eingaenge unveraendert lassen.
+- Keine Veraenderung der Originalmessungen (Nutzer 13.12.2026): nur selbst angelegte
+  Messungen werden geaendert oder geloescht (per UUID). Anwendermessungen sind nur
+  Eingang fuer Verarbeitungen, die laut Profil ihre Eingaenge unveraendert lassen;
+  Aenderungen an Anwenderdaten nur ueber eine eigene Kopie (`kopie`). Am Ende wird
+  geprueft, dass alle Anwendermessungen unveraendert vorhanden sind.
+- Keine Vermischung der Arbeitsbereiche: jede eigene Messung traegt im Namen die
+  Kennung "[SPATIAL <lauf>] ". Messungen mit dieser Kennung aus frueheren Laeufen
+  werden als Reste gemeldet und nicht angefasst.
 - Keine Messbefehle (Sweep, Generator): messen erst mit eigener Freigabe und
   Pegelgrenze.
 """
@@ -72,9 +77,15 @@ class RewWorkspace:
         ws.protokoll  # alle Schritte, Meldungen, Wiederherstellung
     """
 
+    KENNUNG = "[SPATIAL "
+
     def __init__(self, transport: Transport, profil: ToolProfile | None = None,
-                 warte_s: float = 0.1, max_warten_s: float = 60.0) -> None:
+                 warte_s: float = 0.1, max_warten_s: float = 60.0, lauf: str | None = None) -> None:
         self._t = transport
+        self.lauf = lauf or time.strftime("%Y%m%d-%H%M%S")
+        self.praefix = f"{self.KENNUNG}{self.lauf}] "
+        self.anwender: dict[str, str] = {}  # uuid -> Titel (nur gelesen)
+        self.reste: dict[str, str] = {}  # uuid -> Titel (Spatial-Reste frueherer Laeufe, unberuehrt)
         self.profil = profil or load_profile(REW_PROFIL)
         self._warte_s, self._max_warten_s = warte_s, max_warten_s
         self.version = ""
@@ -89,7 +100,11 @@ class RewWorkspace:
         self.version = (msg.get("message", "") if isinstance(msg, dict) else str(msg)).strip()
         self._meldungen = {p: {_key(e) for e in (self._t("GET", p, None) or [])}
                            for p in ("/application/warnings", "/application/errors")}
-        self._log("start", version=self.version, messungen_vorher=len(self._liste()))
+        for m in self._liste().values():
+            uuid, titel = str(m.get("uuid")), str(m.get("title", ""))
+            (self.reste if titel.startswith(self.KENNUNG) else self.anwender)[uuid] = titel
+        self._log("start", version=self.version, lauf=self.lauf, anwender=dict(self.anwender),
+                  reste_frueherer_laeufe=dict(self.reste))
         return self
 
     def __exit__(self, *exc: Any) -> None:
@@ -109,7 +124,11 @@ class RewWorkspace:
             self._log("wiederhergestellt", pfad=pfad, ok=ok)
             if not ok:
                 fehler.append(f"wiederherstellen {pfad}: Ruecklesen weicht ab")
-        self._log("ende", fehler=fehler)
+        jetzt = {str(m.get("uuid")): str(m.get("title", "")) for m in self._liste().values()}
+        veraendert = {u: (t, jetzt.get(u)) for u, t in self.anwender.items() if jetzt.get(u) != t}
+        if veraendert:
+            fehler.append(f"Anwendermessungen veraendert oder fehlend: {veraendert}")
+        self._log("ende", fehler=fehler, anwender_unveraendert=not veraendert)
         if fehler and exc[0] is None:
             raise RewStepError("; ".join(fehler))
 
@@ -147,13 +166,25 @@ class RewWorkspace:
             if len(neu) == 1:
                 index = neu.pop()
                 uuid = self._uuid(index)
-                self.eigene[uuid] = str(self._liste()[index].get("title", ""))
-                self._log("neue_messung", bei=schritt, index=index, uuid=uuid)
+                titel = str(self._liste()[index].get("title", ""))
+                self.eigene[uuid] = titel
+                if not titel.startswith(self.praefix):
+                    titel = self._umbenennen(uuid, self.praefix + titel)
+                self._log("neue_messung", bei=schritt, index=index, uuid=uuid, titel=titel)
                 return uuid
             if len(neu) > 1:
                 raise RewStepError(f"{schritt}: {len(neu)} neue Messungen statt genau einer")
             time.sleep(self._warte_s)
         raise RewStepError(f"{schritt}: keine neue Messung")
+
+    def _umbenennen(self, uuid: str, titel: str) -> str:
+        self._erlaube("messung_umbenennen")
+        self._t("PUT", f"/measurements/{uuid}", {"title": titel})
+        zurueck = str((self._t("GET", f"/measurements/{uuid}", None) or {}).get("title", ""))
+        if zurueck != titel:
+            raise RewStepError(f"umbenennen {uuid}: Ruecklesen '{zurueck}' statt '{titel}'")
+        self.eigene[uuid] = titel
+        return titel
 
     def _index_von(self, uuid: str) -> str:
         for idx, m in self._liste().items():
@@ -194,7 +225,7 @@ class RewWorkspace:
         h = np.asarray(h, dtype=np.float64)
         vorher = set(self._liste())
         self._t("POST", "/import/impulse-response-data", {
-            "identifier": name, "startTime": 0.0, "sampleRate": int(fs), "splOffset": 0, "applyCal": False,
+            "identifier": self.praefix + name, "startTime": 0.0, "sampleRate": int(fs), "splOffset": 0, "applyCal": False,
             "data": base64.b64encode(h.astype(">f4").tobytes()).decode()})
         uuid = self._neue_messung(vorher, f"import {name}")
         self._pruefe_meldungen(f"import {name}")
@@ -250,6 +281,17 @@ class RewWorkspace:
         self._t("POST", "/measurements/process-measurements", {"processName": name, "measurementUUIDs": uuids})
         neu = self._neue_messung(vorher, name)
         self._pruefe_meldungen(name)
+        return neu
+
+    def kopie(self, uuid: str) -> str:
+        """Eigene Kopie einer Anwendermessung (Original bleibt unveraendert). Nur bei belegtem
+        Profileintrag 'messung_kopieren'; die Kopie traegt die Spatial-Kennung."""
+        self._erlaube("messung_kopieren")
+        vorher = set(self._liste())
+        self._t("POST", f"/measurements/{self._index_von(uuid)}/command", {"command": "Response copy"})
+        neu = self._neue_messung(vorher, "kopie")
+        self._pruefe_meldungen("kopie")
+        self._log("kopie", original=uuid, kopie=neu)
         return neu
 
     def loesche(self, uuid: str) -> None:

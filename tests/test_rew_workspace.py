@@ -25,6 +25,15 @@ class FakeRew:
             return list(self.errors)
         if path == "/measurements" and method == "GET":
             return dict(self.messungen)
+        if method == "PUT" and path.startswith("/measurements/"):
+            uuid = path.rsplit("/", 1)[1]
+            for m in self.messungen.values():
+                if m["uuid"] == uuid:
+                    m["title"] = body["title"]
+            return None
+        if method == "GET" and path.startswith("/measurements/") and path.count("/") == 2:
+            uuid = path.rsplit("/", 1)[1]
+            return next(m for m in self.messungen.values() if m["uuid"] == uuid)
         if path == "/import/impulse-response-data":
             self.n += 1
             self.messungen[str(self.n)] = {"uuid": f"u{self.n}", "title": body["identifier"]}
@@ -139,3 +148,37 @@ def test_fremde_messung_nicht_als_eingang_wenn_profil_es_nicht_belegt():
     with ws:
         with pytest.raises(RewStepError, match="nicht von dieser Arbeitsumgebung"):
             ws.prozess(["fremd-1"], "RMS average")
+
+
+def test_eigene_messungen_tragen_kennung_auch_abgeleitete():
+    rew = FakeRew()
+    with RewWorkspace(rew, warte_s=0, lauf="T1") as ws:
+        u = ws.import_ir("Sonde", H, 48000)
+        m = ws.prozess([u], "RMS average")
+        titel = {x["uuid"]: x["title"] for x in rew.messungen.values()}
+        assert titel[u] == "[SPATIAL T1] Sonde"
+        assert titel[m] == "[SPATIAL T1] RMS average"
+        assert titel["fremd-1"] == "Nutzer"
+
+
+def test_reste_frueherer_laeufe_werden_gemeldet_und_nicht_angefasst():
+    rew = FakeRew()
+    rew.messungen["5"] = {"uuid": "alt", "title": "[SPATIAL 20261201-1200] Rest"}
+    with RewWorkspace(rew, warte_s=0) as ws:
+        assert "alt" in ws.reste and "alt" not in ws.anwender
+        with pytest.raises(RewStepError):
+            ws.loesche("alt")
+    assert "5" in rew.messungen
+
+
+def test_veraenderte_anwendermessung_wird_erkannt():
+    rew = FakeRew()
+    with pytest.raises(RewStepError, match="Anwendermessungen"):
+        with RewWorkspace(rew, warte_s=0):
+            rew.messungen["1"]["title"] = "von aussen geaendert"
+
+
+def test_kopie_gesperrt_solange_unbelegt():
+    with RewWorkspace(FakeRew(), warte_s=0) as ws:
+        with pytest.raises(ToolProfileError, match="unbelegt"):
+            ws.kopie("fremd-1")
