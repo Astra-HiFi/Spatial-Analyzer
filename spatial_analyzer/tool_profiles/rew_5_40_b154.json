@@ -168,6 +168,86 @@
    ],
    "beleg": "externe Validierung 13.12.2026",
    "kennungen": []
+  },
+  "eq_einstellungen": {
+   "status": "belegt",
+   "zugriff": "POST /eq/match-target-settings, /eq/configurable-equaliser, /eq/default-equaliser, /eq/default-target-settings, /eq/default-target-level",
+   "datengrundlage": "globale EQ-Einstellungen; POST(GET) mit Ruecklesen fuer alle 5 Pfade identisch",
+   "pflichtzustand": "vorher sichern, nachher wiederherstellen und zuruecklesen",
+   "fallen": [],
+   "beleg": "externe Validierung 13.12.2026 (Probelauf und Wiederherstellung)",
+   "kennungen": [
+    "path:POST /eq/match-target-settings",
+    "path:POST /eq/configurable-equaliser",
+    "path:POST /eq/default-equaliser",
+    "path:POST /eq/default-target-settings",
+    "path:POST /eq/default-target-level"
+   ]
+  },
+  "messung_zielwerte": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/{id}/target-settings, /measurements/{id}/target-level",
+   "datengrundlage": "Zielform und Zielpegel je Messung, ungerundet uebernommen",
+   "pflichtzustand": "nach dem Setzen zuruecklesen",
+   "fallen": [
+    "nicht gesetzte Felder kommen aus default-target-settings (Roll-off, Cutoff)"
+   ],
+   "beleg": "externe Validierung 13.12.2026",
+   "kennungen": [
+    "path:POST /measurements/{id}/target-settings",
+    "path:POST /measurements/{id}/target-level"
+   ]
+  },
+  "ir_fenster_setzen": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/{id}/ir-windows",
+   "datengrundlage": "Fenster wirkt auf lineare und ppo-Kurven; RMS-Mittel folgen nicht (Momentaufnahme)",
+   "pflichtzustand": "nach dem Setzen zuruecklesen",
+   "fallen": [],
+   "beleg": "externe Validierung 13.12.2026",
+   "kennungen": [
+    "path:POST /measurements/{id}/ir-windows"
+   ]
+  },
+  "filter_schreiben": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/{id}/filters",
+   "datengrundlage": "Filterliste der Messung; massgeblich sind die zurueckgelesenen Werte",
+   "pflichtzustand": "nach dem Schreiben zuruecklesen",
+   "fallen": [],
+   "beleg": "externe Validierung 13.12.2026",
+   "kennungen": [
+    "path:POST /measurements/{id}/filters"
+   ]
+  },
+  "messung_loeschen": {
+   "status": "belegt",
+   "zugriff": "DELETE /measurements/{uuid}",
+   "datengrundlage": "entfernt genau die adressierte Messung",
+   "pflichtzustand": "nur eigene Messungen, Adressierung per UUID",
+   "fallen": [
+    "Index verschiebt sich nach dem Loeschen"
+   ],
+   "beleg": "externe Validierung 13.12.2026",
+   "kennungen": [
+    "path:DELETE /measurements/{id}"
+   ]
+  },
+  "roomsim_einstellen": {
+   "status": "unbelegt",
+   "zugriff": "POST /roomsim/*",
+   "datengrundlage": "offen",
+   "pflichtzustand": "-",
+   "fallen": [],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /roomsim/room-size",
+    "path:POST /roomsim/absorptions",
+    "path:POST /roomsim/head-position",
+    "path:POST /roomsim/{src}/position",
+    "path:POST /roomsim/{src}/configuration",
+    "path:POST /roomsim/options"
+   ]
   }
  }
 }
