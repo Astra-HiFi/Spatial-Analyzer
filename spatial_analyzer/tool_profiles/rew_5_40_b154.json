@@ -137,19 +137,20 @@
    ]
   },
   "minimum_phase_version": {
-   "status": "unbelegt",
+   "status": "belegt",
    "zugriff": "POST /measurements/{id}/command {'command':'Minimum phase version','parameters':{'append lf tail':b,'append hf tail':b,'include cal':b,'replicate data':b}}",
-   "datengrundlage": "offen (Validierung geplant)",
-   "pflichtzustand": "-",
+   "datengrundlage": "lineares Raster (0,3662 Hz, ohne Glaettung) der Messung im Fensterzustand zum Bildungszeitpunkt; Ergebnis exakt minimalphasig (Phase <= 0,001 Grad gegen analytische Wahrheit), Betrag gleich Original; neue Messung '<Titel>-MP', refTime 0",
+   "pflichtzustand": "parameters: append lf tail, append hf tail, include cal, replicate data = false; Fenster vorher setzen und zuruecklesen; Abruf linear ohne ppo; Original bleibt unveraendert (IR-SHA geprueft)",
    "fallen": [
     "alle vier Parameter Pflicht, sonst HTTP 400 ohne Wirkung",
-    "'Excess phase version' liefert eigenes Raster (Start 2,197 Hz) und eigenes Fenster (Tukey 0,01)",
-    "'Generate minimum phase' erzeugt keine neue Messung (wirkt vermutlich an der Messung selbst) - nie an Anwenderdaten"
+    "'Generate minimum phase' erzeugt keine neue Messung (wirkt vermutlich an der Messung selbst) - nie an Anwenderdaten",
+    "Gruppenlaufzeit (/group-delay) ist die zentrale Differenz der Phase: an schmalen Resonanzen bis 0,13 ms von der exakten GD entfernt; Rasterweite angeben"
    ],
-   "beleg": "-",
+   "beleg": "externe Kontrollinstanz, Pruefung MP-DG v2 vom 13.12.2026 (synthetische Vollband-Sonden, 48 kHz): K1 erfuellt, deterministisch; nicht belegt fuer Raumdaten, Glaettung, ppo oder andere Parameter",
    "kennungen": [
     "mcmd:Minimum phase version"
-   ]
+   ],
+   "eingang_unveraendert": true
   },
   "rew_meldungen": {
    "status": "belegt",
@@ -290,6 +291,34 @@
    "kennungen": [
     "path:POST /measure/command",
     "path:POST /measure/level"
+   ]
+  },
+  "excess_phase_version": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Excess phase version','parameters':{...4 Pflichtparameter...}}",
+   "datengrundlage": "offen",
+   "pflichtzustand": "-",
+   "beleg": "-",
+   "fallen": [
+    "eigenes Fenster (Tukey 0,01) und eigenes Raster; Rasterversatz zum Original haengt von der IR-Laenge ab (4 bzw. 1 Bin)",
+    "Exzessphase stattdessen selbst rechnen: Gesamtphase minus REW-Minimalphase auf demselben linearen Raster"
+   ],
+   "kennungen": [
+    "mcmd:Excess phase version"
+   ],
+   "eingang_unveraendert": true
+  },
+  "generate_minimum_phase": {
+   "status": "gesperrt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Generate minimum phase',...}",
+   "datengrundlage": "-",
+   "pflichtzustand": "-",
+   "beleg": "-",
+   "fallen": [
+    "erzeugt keine neue Messung, wirkt vermutlich an der Messung selbst - nie an Anwenderdaten"
+   ],
+   "kennungen": [
+    "mcmd:Generate minimum phase"
    ]
   }
  }

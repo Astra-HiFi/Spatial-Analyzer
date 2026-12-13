@@ -30,7 +30,12 @@ def test_gesperrte_funktion_abgelehnt(funktion):
 
 def test_unbelegte_funktion_abgelehnt():
     with pytest.raises(ToolProfileError, match="unbelegt"):
-        load_profile(REW_PROFIL).require("minimum_phase_version", V)
+        load_profile(REW_PROFIL).require("excess_phase_version", V)
+
+
+def test_minimalphase_belegt_mit_pflichtparametern():
+    e = load_profile(REW_PROFIL).require("minimum_phase_version", V)
+    assert "replicate data" in e["zugriff"] and "false" in e["pflichtzustand"]
 
 
 def test_andere_version_macht_alles_unbelegt():
