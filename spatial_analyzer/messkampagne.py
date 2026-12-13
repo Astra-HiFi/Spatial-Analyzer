@@ -200,12 +200,10 @@ def sofortpruefung(ws: RewWorkspace, uuid: str, punkte: list[Pruefpunkt], timing
     if not isinstance(snr, (int, float)):
         b.gruende.append("REW nennt keinen Rauschabstand - Messung pruefen.")
     elif snr < min_snr_db - KEIN_SIGNAL_DB:
-        b.gruende.append(f"Der Pfeifton kommt kaum am Mikrofon an (Rauschabstand {snr:.0f} dB, noetig {min_snr_db:.0f} dB). "
-                         "Lautsprecher deutlich lauter (normale Unterhaltungslautstaerke), Mikrofon naeher heran. "
-                         "Hoerst du den Pfeifton gar nicht, ist der falsche Lautsprecher gewaehlt.")
+        b.gruende.append(f"Ton kommt kaum an ({snr:.1f} dB, nötig {min_snr_db:.1f} dB). -> Lautsprecher deutlich lauter, "
+                         "Mikrofon näher. Kein Pfeifton zu hören? Dann ist der falsche Lautsprecher gewählt.")
     elif snr < min_snr_db:
-        b.gruende.append(f"Knapp zu leise (Rauschabstand {snr:.0f} dB, noetig {min_snr_db:.0f} dB). "
-                         "Lautsprecher einen kleinen Tick lauter stellen, Ruhe im Raum, dann wiederholen.")
+        b.gruende.append(f"Knapp zu leise ({snr:.1f} dB, nötig {min_snr_db:.1f} dB). -> Lautsprecher etwas lauter stellen.")
     sr = m.get("sampleRate")
     if not isinstance(sr, (int, float)) or float(sr) != 48000.0:
         b.gruende.append(f"Falsche Abtastrate ({sr}) - Einstellungen pruefen.")
@@ -239,19 +237,55 @@ def fenster_nach_vorne() -> None:
         pass
 
 
+class Anzeige:
+    """Bildschirm der Kampagne (Nutzertest 13.12.2026: fortlaufender Text war unuebersichtlich).
+    Mit `leeren` wird das Fenster je Schritt geleert und nur Fortschritt, letzte Meldung und
+    der aktuelle Handgriff gezeigt; ohne `leeren` (Tests) wird nur zeilenweise ausgegeben."""
+
+    def __init__(self, ausgabe: Callable[[str], None] = print, leeren: Callable[[], None] | None = None,
+                 positionen: int = 1) -> None:
+        self.ausgabe, self.leeren = ausgabe, leeren
+        self.status = ["offen"] * positionen
+        self.letzte: list[str] = []
+
+    def fortschritt(self) -> str:
+        zeichen = {"offen": "○", "jetzt": "●", "gut": "✓", "abbruch": "✗"}
+        return "   ".join(f"Messung {i} {zeichen[s]}" for i, s in enumerate(self.status, 1))
+
+    def zeige(self, jetzt: list[str]) -> None:
+        if self.leeren is not None:
+            self.leeren()
+            self.ausgabe("SPATIAL - geführte Messung")
+            self.ausgabe(self.fortschritt())
+            self.ausgabe("-" * 60)
+        for z in self.letzte:
+            self.ausgabe(z)
+        if self.letzte and jetzt:
+            self.ausgabe("")
+        for z in jetzt:
+            self.ausgabe(z)
+
+
 def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Callable[[str], str] | None = None,
            ausgabe: Callable[[str], None] = print, timing_soll: str = "None", max_versuche: int = 3,
-           warten: Callable[[set[str]], list[str]] | None = None, kurzname: str | None = None) -> Messbefund:
+           warten: Callable[[set[str]], list[str]] | None = None, kurzname: str | None = None,
+           anzeige: Anzeige | None = None, nummer: int = 1, von: int = 1) -> Messbefund:
     """Eine Messposition: Handgriff ansagen, auf genau eine neue Messung warten, sofort pruefen.
     Die Messung gehoert dem Nutzer und wird nicht veraendert."""
     warten = warten or (lambda bek: warte_auf_messung(ws, bek))
+    anzeige = anzeige or Anzeige(ausgabe)
+    if 0 < nummer <= len(anzeige.status):
+        anzeige.status[nummer - 1] = "jetzt"
     befund = Messbefund(None)
     for versuch in range(1, max_versuche + 1):
         bekannt = {str(m.get("uuid")) for m in (ws._liste() or {}).values()}
-        ausgabe(f"TUN  {ansage}")
-        for schritt in MESS_SCHRITTE:
-            ausgabe(f"     {schritt}")
-        ausgabe("     Du musst hier nichts druecken: Spatial merkt die neue Messung von selbst und meldet sich dann.")
+        anzeige.zeige([
+            f"JETZT  Messung {nummer} von {von}" + (f"  (Versuch {versuch} von {max_versuche})" if versuch > 1 else ""),
+            f"   {ansage}",
+            "   In REW: 'Messen' (oben links) -> 'Start' (unten rechts). Still sein, bis der Ton aus ist.",
+            "   Kommt ein Hinweisfenster von REW: 'OK' klicken.",
+            "   Hier nichts drücken - Spatial meldet sich von selbst.",
+        ])
         if eingabe is not None:  # nur Tests: simuliert den Klick in REW
             eingabe("")
         neu = warten(bekannt)
@@ -259,24 +293,31 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
         if len(neu) != 1:
             befund = Messbefund(None, gruende=["Keine neue Messung gefunden." if not neu else
                                                 f"{len(neu)} neue Messungen gleichzeitig - bitte nur eine Messung starten."])
-            ausgabe(f"WIEDERHOLEN: {befund.gruende[0]}")
+            anzeige.letzte = [f"Letzte Messung: WIEDERHOLEN - {befund.gruende[0]}"]
             continue
         befund = sofortpruefung(ws, neu[0], punkte, timing_soll)
         if kurzname:
             try:
                 befund.titel = ws.benenne_kampagnenmessung(neu[0], f"{kurzname} V{versuch} {befund.urteil}")
             except (RewStepError, ToolProfileError) as x:
-                ausgabe(f"     (Hinweis: Messung konnte nicht benannt werden: {x})")
+                ausgabe(f"(Hinweis: Messung konnte in REW nicht benannt werden: {x})")
         if befund.urteil == "gut":
             snr = befund.werte["signalToNoisedB"]
-            ausgabe(f"GUT  Messung '{befund.titel}' ist in Ordnung (Rauschabstand {snr:.0f} dB).")
+            anzeige.letzte = [f"Messung {nummer}: GUT ({snr:.1f} dB Rauschabstand)."]
             if snr < MIN_SNR_DB + KNAPP_DB:
-                ausgabe("     Das war knapp. Fuer die naechste Messung den Lautsprecher einen kleinen Tick lauter stellen.")
+                anzeige.letzte.append("   Das war knapp. -> Für die nächste Messung den Lautsprecher etwas lauter stellen.")
+            if 0 < nummer <= len(anzeige.status):
+                anzeige.status[nummer - 1] = "gut"
+            if anzeige.leeren is None:
+                anzeige.zeige([])
             return befund
-        ausgabe(f"WIEDERHOLEN (Versuch {versuch} von {max_versuche}):")
-        for g in befund.gruende:
-            ausgabe(f"     - {g}")
-    ausgabe("ABBRUCH dieser Position: nach mehreren Versuchen keine gute Messung. Ursache klaeren, bevor es weitergeht.")
+        anzeige.letzte = ["Letzte Messung: WIEDERHOLEN"] + [f"   {g}" for g in befund.gruende]
+    if 0 < nummer <= len(anzeige.status):
+        anzeige.status[nummer - 1] = "abbruch"
+    anzeige.letzte = [f"Messung {nummer}: ABGEBROCHEN nach {max_versuche} Versuchen."] + \
+                     [f"   {g}" for g in befund.gruende] + ["   Ursache klären, bevor es weitergeht."]
+    if anzeige.leeren is None:
+        anzeige.zeige([])
     return befund
 
 
@@ -302,15 +343,17 @@ def main(argv: list[str] | None = None) -> int:
         if not a.kalibrierdatei:
             print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die 85-dB-Grenze nicht verlaesslich: "
                   "Lautsprecher auf normale Unterhaltungslautstaerke stellen, nicht lauter.")
+        import os
+        anzeige = Anzeige(print, lambda: os.system("cls" if os.name == "nt" else "clear"), a.positionen)
+        anzeige.letzte = ["Vorbereitung: REW ist richtig eingestellt."]
         for i in range(1, a.positionen + 1):
-            if a.kalibrierdatei:
-                ansage = f"Messung {i} von {a.positionen}: Messmikrofon an Position {i} laut Messplan stellen, Spitze zur Decke."
-            else:
-                ansage = (f"Messung {i} von {a.positionen}: nichts verstellen - das Mikrofon ist im Laptop eingebaut, "
-                          "Laptop und Lautsprecher bleiben, wo sie sind.")
-            befunde.append(messen(ws, punkte, ansage, timing_soll=a.timing, kurzname=f"Pos{i}"))
-    gut = sum(b.urteil == "gut" for b in befunde)
-    print(f"ERGEBNIS {gut} von {len(befunde)} Positionen gut gemessen. Die Messungen bleiben unveraendert in REW.")
+            ansage = (f"Messmikrofon an Position {i} laut Messplan stellen, Spitze zur Decke." if a.kalibrierdatei
+                      else "Nichts verstellen - das Mikrofon ist im Laptop.")
+            befunde.append(messen(ws, punkte, ansage, timing_soll=a.timing, kurzname=f"Pos{i}",
+                                  anzeige=anzeige, nummer=i, von=a.positionen))
+        gut = sum(b.urteil == "gut" for b in befunde)
+        anzeige.zeige([f"FERTIG  {gut} von {len(befunde)} Messungen gut.",
+                       "   Die Messungen stehen in REW unter '[SPATIAL ...] Pos...'."])
     return 0 if gut == len(befunde) else 1
 
 
