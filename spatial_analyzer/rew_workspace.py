@@ -11,7 +11,8 @@ Pflichten, hart im Code:
 - REW-Meldungen: neue REW-Fehler nach einem Schritt machen ihn ungueltig
   (RewStepError); neue Warnungen werden protokolliert.
 - Messungen: nur selbst angelegte Messungen werden geaendert oder geloescht
-  (per UUID). Fremde Messungen fasst diese Version nicht an.
+  (per UUID). Fremde Messungen (z. B. Nutzermessungen) sind nur Eingang fuer
+  Verarbeitungen, die laut Profil ihre Eingaenge unveraendert lassen.
 - Keine Messbefehle (Sweep, Generator): messen erst mit eigener Freigabe und
   Pegelgrenze.
 """
@@ -231,10 +232,20 @@ class RewWorkspace:
         return neu
 
     def prozess(self, uuids: list[str], name: str) -> str:
-        """Verarbeitung eigener Messungen zu einer neuen Messung (Kennung 'process:<name>')."""
-        for u in uuids:
-            self._nur_eigene(u)
+        """Verarbeitung zu einer neuen Messung (Kennung 'process:<name>').
+
+        Fremde Messungen (z. B. vom Nutzer geladene) duerfen Eingang sein, wenn jeder
+        passende Profileintrag 'eingang_unveraendert': true fuehrt (belegt: die
+        Verarbeitung erzeugt eine neue Messung und laesst die Eingaenge unveraendert).
+        """
         self._erlaube_kennung(f"process:{name}")
+        eintraege = [e for e in self.profil.funktionen.values() if f"process:{name}" in e.get("kennungen", [])]
+        lesend = all(e.get("eingang_unveraendert") is True for e in eintraege)
+        for u in uuids:
+            if u not in self.eigene and not lesend:
+                self._nur_eigene(u)
+            if u not in self.eigene:
+                self._log("fremde_eingabe", uuid=u, prozess=name)
         vorher = set(self._liste())
         self._t("POST", "/measurements/process-measurements", {"processName": name, "measurementUUIDs": uuids})
         neu = self._neue_messung(vorher, name)

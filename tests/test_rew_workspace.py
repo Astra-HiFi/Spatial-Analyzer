@@ -33,6 +33,10 @@ class FakeRew:
             uuid = path.rsplit("/", 1)[1]
             self.messungen = {k: v for k, v in self.messungen.items() if v["uuid"] != uuid}
             return None
+        if path == "/measurements/process-measurements":
+            self.n += 1
+            self.messungen[str(self.n)] = {"uuid": f"u{self.n}", "title": body["processName"]}
+            return None
         if method == "POST" and path.endswith("/command") and "/measurements/" in path:
             if body["command"] == "Fehler":
                 self.errors.append({"title": "x", "message": "kaputt"})
@@ -116,3 +120,22 @@ def test_befehl_ohne_profileintrag_abgelehnt():
         u = ws.import_ir("Sonde", H, 48000)
         with pytest.raises(ToolProfileError, match="keinen Profileintrag"):
             ws.messungsbefehl(u, "Generate waterfall")
+
+
+def test_fremde_messung_als_eingang_fuer_rms_mittel_erlaubt():
+    rew = FakeRew()
+    with RewWorkspace(rew, warte_s=0) as ws:
+        u = ws.import_ir("Sonde", H, 48000)
+        m = ws.prozess(["fremd-1", u], "RMS average")
+        assert m in ws.eigene
+        assert any(p["schritt"] == "fremde_eingabe" for p in ws.protokoll)
+    assert set(rew.messungen) == {"1"}  # Nutzermessung bleibt, eigene weg
+
+
+def test_fremde_messung_nicht_als_eingang_wenn_profil_es_nicht_belegt():
+    rew = FakeRew()
+    ws = RewWorkspace(rew, warte_s=0)
+    ws.profil.funktionen["rms_average"]["eingang_unveraendert"] = False
+    with ws:
+        with pytest.raises(RewStepError, match="nicht von dieser Arbeitsumgebung"):
+            ws.prozess(["fremd-1"], "RMS average")

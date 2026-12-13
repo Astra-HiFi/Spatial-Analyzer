@@ -54,7 +54,8 @@
    "beleg": "externe Validierung 13.12.2026",
    "kennungen": [
     "process:RMS average"
-   ]
+   ],
+   "eingang_unveraendert": true
   },
   "vector_average_gefenstert": {
    "status": "gesperrt",
