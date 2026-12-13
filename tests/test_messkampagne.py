@@ -13,7 +13,12 @@ class FakeRew:
             "/measure/level": {"value": -6.0, "unit": "dBFS"},
             "/measure/protection-options": {"splLimitAbort": True, "clippingAbort": True, "dBSPLLimit": 90},
             "/measure/sweep/configuration": {"startFrequency": 0, "endFrequency": 20000, "length": "256k"},
-            "/measure/timing/reference": "None",
+            "/measure/timing/reference": "Acoustic",
+            "/measure/number-of-repetitions": 1,
+            "/measure/sweep/repetitions": 1,
+            "/measure/measurement-mode": "Single",
+            "/measure/playback-mode": "From REW",
+            "/measure/start-delay": 0,
         }
         self.gesperrt = {p for p in self.s if p.startswith("/measure/")}
 
@@ -83,7 +88,7 @@ def _klick(rew, snr):
     n = str(len(rew.liste) + 1)
     rew.liste[n] = {"uuid": f"m{n}", "title": f"Messung {n}"}
     rew.s[f"/measurements/m{n}"] = {"title": f"Messung {n}", "signalToNoisedB": snr, "sampleRate": 48000,
-                                    "timingReference": "Keine Timing-Referenz"}
+                                    "timingReference": "Akustische Referenz"}
     rew.s[f"/measurements/m{n}/ir-windows"] = {"addFDW": False, "addMTW": False}
 
 
@@ -187,3 +192,15 @@ def test_fehlversuche_werden_entfernt_nur_gute_bleiben():
     assert b.urteil == "gut"
     assert titel == ["Messung alt", "[SPATIAL T] Pos1 V2 gut"]
     assert any(e["schritt"] == "fehlversuch_verworfen" for e in ws.protokoll)
+
+
+def test_ohne_timing_referenz_nicht_bereit():
+    rew = FakeRew()
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
+    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    rew.s["/measure/timing/reference"] = "None"
+    with RewWorkspace(rew, warte_s=0) as ws:
+        v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
+                        ausgabe=lambda _: None, max_versuche=1)
+    assert not v.bereit
+    assert [e.name for e in v.ergebnisse if e.status == "offen"] == ["Timing-Referenz akustisch"]

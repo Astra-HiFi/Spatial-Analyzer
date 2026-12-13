@@ -362,13 +362,13 @@
   },
   "messeinstellungen_api": {
    "status": "gesperrt",
-   "zugriff": "POST /measure/level, /measure/sweep/configuration, /measure/protection-options, /measure/timing/reference",
+   "zugriff": "POST /measure/* (Einstellungen: level, sweep/configuration, protection-options, timing/*, number-of-repetitions, sweep/repetitions, measurement-mode, playback-mode, start-delay, naming, notes)",
    "datengrundlage": "-",
    "pflichtzustand": "Handgriff in der REW-Oberflaeche ansagen, danach per GET pruefen",
    "fallen": [
-    "/measure/level antwortet ohne REW Pro mit HTTP 401; die uebrigen /measure-Schreibpfade gelten bis zum Beleg ebenso als gesperrt"
+    "ohne REW Pro antworten alle /measure-Schreibpfade mit HTTP 401 (13 Pfade belegt 13.12.2026, Schreiben des gleichen Werts); Lesen (GET) funktioniert"
    ],
-   "beleg": "-",
+   "beleg": "externe Kontrollinstanz 13.12.2026 (schreibrechte_measure.json)",
    "kennungen": [
     "path:POST /measure/level",
     "path:POST /measure/sweep/configuration",

@@ -51,7 +51,7 @@ class Vorbereitung:
         return all(e.status != "offen" for e in self.ergebnisse)
 
 
-def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: str = "None",
+def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: str = "Acoustic",
                 sweep_laenge: str = "256k") -> list[Pruefpunkt]:
     """Sollzustand einer Kampagne. kalibrierdatei=None: Funktionstest ohne Messmikrofon (kein akustischer Befund)."""
     def kal_ok(v: Any) -> bool:
@@ -90,9 +90,30 @@ def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: 
                    and int((v or {}).get("endFrequency", -1)) == 20000,
                    f"In REW: Messen-Fenster > Laenge {sweep_laenge}, Start 0 Hz, Ende 20000 Hz.",
                    beschreibe=lambda v: f"Laenge {(v or {}).get('length')}, {(v or {}).get('startFrequency')}-{(v or {}).get('endFrequency')} Hz"),
-        Pruefpunkt(f"Timing-Referenz {timing}", "/measure/timing/reference", lambda v: str(v) == timing,
-                   f"In REW: Messen-Fenster > Timing-Referenz auf '{timing}' stellen."),
+        Pruefpunkt(f"Timing-Referenz {TIMING_NAMEN.get(timing, timing)}", "/measure/timing/reference",
+                   lambda v: str(v) == timing, TIMING_ANWEISUNG.get(timing, f"Im Messen-Fenster: Timing-Referenz '{timing}'."),
+                   beschreibe=lambda v: f"'{TIMING_NAMEN.get(str(v), v)}'"),
+        Pruefpunkt("Eine Messung je Klick", "/measure/number-of-repetitions", lambda v: v == 1,
+                   "Im Messen-Fenster: Wiederholungen auf 1 stellen.", beschreibe=lambda v: f"{v} Wiederholungen"),
+        Pruefpunkt("Sweep ohne Wiederholung", "/measure/sweep/repetitions", lambda v: v == 1,
+                   "Im Messen-Fenster: Sweep-Wiederholungen auf 1 stellen.", beschreibe=lambda v: f"{v}"),
+        Pruefpunkt("Einzelmessung", "/measure/measurement-mode", lambda v: v == "Single",
+                   "Im Messen-Fenster: Messmodus 'Einzeln' (Single) waehlen.", beschreibe=lambda v: f"'{v}'"),
+        Pruefpunkt("Wiedergabe durch REW", "/measure/playback-mode", lambda v: v == "From REW",
+                   "Im Messen-Fenster: Wiedergabe 'von REW' waehlen (keine Datei).", beschreibe=lambda v: f"'{v}'"),
+        Pruefpunkt("Startverzoegerung 0", "/measure/start-delay", lambda v: v in (0, 0.0),
+                   "Im Messen-Fenster: Startverzoegerung auf 0 stellen.", beschreibe=lambda v: f"{v} s"),
     ]
+
+
+#: Begruendung: Bluetooth- und USB-Latenz schwankt; ohne Timing-Referenz sind Laufzeiten zwischen
+#: Messungen nicht vergleichbar (L/R, Summen, Subwoofer). REW-Wert -> Bezeichnung fuer den Menschen.
+TIMING_NAMEN = {"None": "keine", "Acoustic": "akustisch", "Loopback": "Loopback", "Wired": "Kabel"}
+TIMING_ANWEISUNG = {
+    "Acoustic": "Im Messen-Fenster: bei 'Timing-Referenz' 'Akustisch' waehlen. Als Referenz-Ausgang denselben "
+                "Lautsprecher (bzw. den Kanal, der zuerst gemessen wird) einstellen.",
+    "None": "Im Messen-Fenster: bei 'Timing-Referenz' 'Keine' waehlen.",
+}
 
 
 def _setzbar(ws: RewWorkspace, p: Pruefpunkt) -> bool:
@@ -190,7 +211,7 @@ def warte_auf_messung(ws: RewWorkspace, bekannt: set[str], timeout_s: float = 60
         schlaf(takt_s)
 
 
-def sofortpruefung(ws: RewWorkspace, uuid: str, punkte: list[Pruefpunkt], timing_soll: str = "None",
+def sofortpruefung(ws: RewWorkspace, uuid: str, punkte: list[Pruefpunkt], timing_soll: str = "Acoustic",
                    min_snr_db: float = MIN_SNR_DB) -> Messbefund:
     """Nur lesend. Urteil 'gut' nur, wenn alle Pruefungen bestehen; jeder Grund in einfachen Worten."""
     m = ws._lies(f"/measurements/{uuid}") or {}
@@ -324,7 +345,7 @@ class Anzeige:
 
 
 def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Callable[[str], str] | None = None,
-           ausgabe: Callable[[str], None] = print, timing_soll: str = "None", max_versuche: int = 3,
+           ausgabe: Callable[[str], None] = print, timing_soll: str = "Acoustic", max_versuche: int = 3,
            warten: Callable[[set[str]], list[str]] | None = None, kurzname: str | None = None,
            anzeige: Anzeige | None = None, nummer: int = 1, von: int = 1, verwerfen: bool = True) -> Messbefund:
     """Eine Messposition: Handgriff ansagen, auf genau eine neue Messung warten, sofort pruefen.
@@ -410,7 +431,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ausgang", required=True, help="REW-Ausgabegeraet, genau wie in REW angezeigt")
     ap.add_argument("--eingang", required=True, help="REW-Eingabegeraet, genau wie in REW angezeigt")
     ap.add_argument("--kalibrierdatei", default=None, help="Mikrofon-Kalibrierdatei; ohne: nur Funktionstest")
-    ap.add_argument("--timing", default="None", choices=sorted(TIMING_TEXTE))
+    ap.add_argument("--timing", default="Acoustic", choices=sorted(TIMING_TEXTE),
+                    help="Timing-Referenz (Standard akustisch: Laufzeiten bleiben vergleichbar)")
     ap.add_argument("--positionen", type=int, default=3)
     ap.add_argument("--url", default="http://localhost:4735")
     ap.add_argument("--berichtordner", default=None,
