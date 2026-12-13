@@ -58,7 +58,7 @@ import numpy as np
 from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.grid import interpolate_to_grid, coarse_phase_energy_fraction, is_log_equidistant, r160_grid
 from spatial_analyzer import __version__
-from spatial_analyzer.provenance import file_sha256, measurement_provenance
+from spatial_analyzer.provenance import file_sha256, ir_fingerprint, measurement_provenance
 from spatial_analyzer.rew_client import RewApiError
 
 REFERENCE_SOURCE_POSITION = "P01"
@@ -604,6 +604,33 @@ def _check_assignment(meta: dict[str, Any], entry: dict[str, Any], name: str, wa
     return "NICHT_VERIFIZIERBAR"
 
 
+def _check_identity(meta: dict[str, Any], ir: dict[str, Any], entry: dict[str, Any], name: str,
+                    warnings: list[str]) -> str:
+    """Sicherheitsregel 13.12.2026: REW-UUIDs sind nur sitzungsgebundene Zugriffsschluessel.
+    Jeder Import (neue Sitzung) prueft deshalb, ob hinter der UUID noch dieselben Messdaten
+    liegen wie bei der Aufnahme (`rew_provenance.identitaet` im Manifest).
+
+    BESTAETIGT: IR-Fingerabdruck (und Datum, falls erfasst) gleich. Abweichung sperrt.
+    NICHT_REVALIDIERBAR: Manifest ohne Identitaetsblock (vor 13.12.2026) - Hinweis.
+    """
+    prov = entry.get("rew_provenance")
+    ident = prov.get("identitaet") if isinstance(prov, dict) else None
+    if not isinstance(ident, dict) or not isinstance(ident.get("ir_sha256"), str):
+        warnings.append(
+            f"{name}: Identitaet nicht revalidierbar (Manifest ohne Daten-Fingerabdruck) - "
+            "die UUID ist nur ein Sitzungsschluessel, Zuordnung nur ueber den REW-Namen"
+        )
+        return "NICHT_REVALIDIERBAR"
+    if ir_fingerprint(ir) != ident["ir_sha256"]:
+        raise RewImportError(
+            f"{name}: hinter der UUID liegen andere IR-Daten als bei der Aufnahme "
+            "(neue REW-Sitzung, neu geladene oder geaenderte Messung) - Zuordnung erneut belegen"
+        )
+    if ident.get("date") is not None and meta.get("date") != ident["date"]:
+        raise RewImportError(f"{name}: Messdatum weicht von der Aufnahme ab - Zuordnung erneut belegen")
+    return "BESTAETIGT"
+
+
 def _check_ir_quality(ir: dict[str, Any], meta: dict[str, Any], name: str, warnings: list[str]) -> None:
     """R5 (Sperre): IR-Abtastrate passt zu sampleRate. R6 (Hinweis): Pre-Trigger-SNR wie
     in der Session-QC und REW-`signalToNoisedB` gegen dieselbe Schwelle."""
@@ -742,6 +769,7 @@ def build_pipeline_input(
                 ir_normalised = None
                 # #153: IR jeder Messung pruefen (Abtastrate gegen Angaben, Rauschabstand).
                 ir = client.get_impulse_response(entry["uuid"])
+                identity = _check_identity(meta, ir, entry, name, metadata_warnings)
                 _check_ir_quality(ir, meta, name, metadata_warnings)
                 if is_reference and channel in ("l", "r"):
                     data["impulse_response"] = _windowed_ir(ir, name, metadata_warnings)
@@ -764,6 +792,7 @@ def build_pipeline_input(
                     **measurement_provenance(meta, windows.get("raw")),
                     **cal_info,
                     "zuordnung": assignment,
+                    "identitaet": identity,
                     "_n_warn": (n_before, len(metadata_warnings)),
                     **({"ir_normalised": ir_normalised} if ir_normalised is not None else {}),
                 }

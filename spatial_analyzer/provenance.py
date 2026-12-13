@@ -102,3 +102,32 @@ def measurement_provenance(meta: dict[str, Any] | None, ir_windows_raw: dict[str
     result["soundcard_cal_sha256"] = file_sha256(soundcard_cal_full)
     result["ir_windows"] = dict(ir_windows_raw) if isinstance(ir_windows_raw, dict) else None
     return result
+
+
+# --- Identitaet einer Messung (Sicherheitsregel 13.12.2026) ---------------------------
+# REW-UUIDs sind ausschliesslich sitzungsgebundene Zugriffsschluessel: REW vergibt beim
+# Laden einer .mdat ohne gespeicherte UUID (REW 5.20) jedes Mal eine neue, kopierte
+# Dateien tragen gleiche UUIDs. Dauerhafte Identitaet: Fingerabdruck der Messdaten +
+# Merkmale, bei jeder neuen Sitzung (import-rew) erneut geprueft.
+UUID_ROLLE = "sitzungsgebundener Zugriffsschluessel, keine dauerhafte Identitaet"
+
+
+def ir_fingerprint(ir: dict[str, Any]) -> str:
+    """SHA-256 der Impulsantwort, wie `RewClient.get_impulse_response` sie liefert
+    (Samples float64, Startzeit, Abtastintervall, Normierungsflag)."""
+    import numpy as np
+
+    samples = np.ascontiguousarray(np.asarray(ir["samples"], dtype="<f8"))
+    head = f"{float(ir['start_time_s'])!r}|{float(ir['sample_interval_s'])!r}|{bool(ir.get('normalised', True))}|"
+    return hashlib.sha256(head.encode("ascii") + samples.tobytes()).hexdigest()
+
+
+def measurement_identity(meta: dict[str, Any] | None, ir: dict[str, Any]) -> dict[str, Any]:
+    """Identitaetsblock fuer das Session-Manifest (`rew_provenance.identitaet`)."""
+    meta = meta if isinstance(meta, dict) else {}
+    return {
+        "ir_sha256": ir_fingerprint(ir),
+        "date": meta.get("date") if isinstance(meta.get("date"), str) else None,
+        "uuid_rolle": UUID_ROLLE,
+    }
+

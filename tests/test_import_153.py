@@ -8,6 +8,7 @@ import pytest
 
 from spatial_analyzer import cli
 from spatial_analyzer.guided_session import KEF_EXPECTED_KEYS, write_integrity_sidecar
+from spatial_analyzer.provenance import measurement_identity
 from spatial_analyzer.rew_import import RewImportError, build_pipeline_input, import_from_manifest
 
 from tests.test_rew_import import FakeRewClient, _lr_entries, _manifest
@@ -57,8 +58,21 @@ def _write(tmp_path, manifest):
     return path
 
 
+def _with_identity(manifest, client):
+    """Wie eine Session-Aufnahme: Identitaetsblock aus denselben Daten (Sicherheitsregel 13.12.2026)."""
+    for e in manifest["entries"]:
+        prov = e.get("rew_provenance")
+        if e.get("uuid") and not (isinstance(prov, dict) and "identitaet" in prov):
+            try:
+                ident = measurement_identity(None, client.get_impulse_response(e["uuid"]))
+            except Exception:  # noqa: BLE001 - Testdaten ohne IR bleiben ohne Block
+                continue
+            e["rew_provenance"] = {**(prov or {}), "identitaet": ident}
+    return manifest
+
+
 def _import(tmp_path, manifest, client, serial=SERIAL):
-    path = _write(tmp_path, manifest)
+    path = _write(tmp_path, _with_identity(manifest, client))
     return import_from_manifest(path, tmp_path / "out.json", client, expected_mic_serial=serial)
 
 
@@ -339,3 +353,29 @@ def test_cli_prints_import_status(tmp_path, cal_file, monkeypatch, capsys):
     assert cli.main(["import-rew", str(path), str(tmp_path / "x.json")]) == 0
     out = capsys.readouterr().out
     assert "Importstatus: EINGESCHRAENKT (6 von 6 Messungen eingeschraenkt)" in out
+
+
+class TestIdentityRevalidation:
+    """Sicherheitsregel 13.12.2026: REW-UUIDs sind nur sitzungsgebundene Zugriffsschluessel."""
+
+    def test_identity_confirmed_when_same_data(self, tmp_path, cal_file):
+        manifest = _manifest(_proven_entries())
+        result = _import(tmp_path, manifest, _client(cal_file))
+        assert {r["identitaet"] for r in result["provenance"]["measurements"]} == {"BESTAETIGT"}
+
+    def test_other_data_behind_uuid_blocks_import(self, tmp_path, cal_file):
+        """Neue Sitzung: dieselbe UUID zeigt auf andere IR-Daten -> Sperre, keine Ersatzzuordnung."""
+        client = _client(cal_file)
+        manifest = _with_identity(_manifest(_proven_entries()), client)
+        first = manifest["entries"][0]
+        first["rew_provenance"]["identitaet"]["ir_sha256"] = "0" * 64
+        with pytest.raises(RewImportError, match="andere IR-Daten"):
+            import_from_manifest(_write(tmp_path, manifest), tmp_path / "out.json", client, expected_mic_serial=SERIAL)
+
+    def test_manifest_without_identity_warns(self, tmp_path, cal_file):
+        manifest = _manifest(_proven_entries())
+        result = import_from_manifest(_write(tmp_path, manifest), tmp_path / "out.json", _client(cal_file),
+                                      expected_mic_serial=SERIAL)
+        assert {r["identitaet"] for r in result["provenance"]["measurements"]} == {"NICHT_REVALIDIERBAR"}
+        assert any("nicht revalidierbar" in w for w in result["provenance"]["metadata_warnings"])
+

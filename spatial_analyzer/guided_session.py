@@ -101,6 +101,7 @@ from spatial_analyzer.rew_client import (
     find_rew_base_url,
 )
 from spatial_analyzer.device_files import DEVICES, capture_device_settings
+from spatial_analyzer.provenance import measurement_identity
 from spatial_analyzer.rew_notes_writer import RewNotesWriter
 
 # ---------------------------------------------------------------------------
@@ -2242,6 +2243,11 @@ def _detect_and_qc(
         ir_response = client.get_impulse_response(measurement.uuid)
         ir = ir_response["samples"]
         qc_data["ir_samples"] = ir
+        # Sicherheitsregel 13.12.2026: dauerhafte Identitaet fuer die Revalidierung in import-rew.
+        try:
+            qc_data["identitaet"] = measurement_identity(measurement.raw, ir_response)
+        except (KeyError, TypeError, ValueError):
+            qc_data["identitaet"] = None
         # Am echten REW V5.20.13 belegt (28.11.2026): die API liefert die IR
         # auf Peak 1.0 normiert (unit "percent"). `check_clipping` wuerde
         # dann immer 0 dBFS melden - Clipping ist aus der IR nicht pruefbar
@@ -2814,6 +2820,8 @@ def run_guided_session(
 
                 rew_chain = None if dry_run else read_rew_chain(client, print_fn)
                 rew_provenance = extract_rew_provenance(qc_data.get("rew_meta_raw"))
+                if qc_data.get("identitaet"):
+                    rew_provenance = {**(rew_provenance or {}), "identitaet": qc_data["identitaet"]}
                 if rew_provenance is not None and "rew_eq" in qc_data:
                     rew_provenance["rew_eq"] = qc_data["rew_eq"]
                 previous_chain = next(
@@ -2923,7 +2931,7 @@ def run_guided_session(
                     device_settings=manifest.device_settings,
                     device_file_lines=file_lines,
                     chain_lines=(
-                        chain_notes_lines(rew_chain, rew_provenance)
+                        chain_notes_lines(rew_chain, {k: v for k, v in (rew_provenance or {}).items() if k != "identitaet"} or None)
                         + ([f"  GEAENDERT seit voriger Messung: {', '.join(changed_blocks)}"] if changed_blocks else [])
                     )
                     if not dry_run
