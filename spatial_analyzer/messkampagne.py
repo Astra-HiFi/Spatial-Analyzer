@@ -18,6 +18,7 @@ from .rew_workspace import RewStepError, RewWorkspace
 from .tool_profile import ToolProfileError
 
 MAX_PEGEL_DBFS = -12.0
+MESSPEGEL_DBFS = MAX_PEGEL_DBFS  # fester Messpegel; die Lautstaerke wird am Lautsprecher eingestellt
 MAX_SPL_SCHUTZ_DB = 85  # Nutzerregel: hoechstens 85 dB SPL am Mikrofon
 
 
@@ -52,7 +53,7 @@ class Vorbereitung:
 
 
 def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: str = "Acoustic",
-                sweep_laenge: str = "256k") -> list[Pruefpunkt]:
+                sweep_laenge: str = "256k", kanal: str = "L+R", ref_kanal: str = "L") -> list[Pruefpunkt]:
     """Sollzustand einer Kampagne. kalibrierdatei=None: Funktionstest ohne Messmikrofon (kein akustischer Befund)."""
     def kal_ok(v: Any) -> bool:
         pfad = ((v or {}).get("calDataAllInputs") or {}).get("calFilePath", "")
@@ -74,20 +75,24 @@ def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: 
                    None, None, "PUT",
                    None if kalibrierdatei else "Ohne Kalibrierdatei: nur Funktionstest, kein akustischer Befund.",
                    beschreibe=lambda v: f"Datei '{((v or {}).get('calDataAllInputs') or {}).get('calFilePath') or 'keine'}'"),
-        Pruefpunkt(f"Messpegel hoechstens {MAX_PEGEL_DBFS:g} dBFS", "/measure/level",
-                   lambda v: float((v or {}).get("value", 0.0)) <= MAX_PEGEL_DBFS,
-                   f"In REW: Messen-Fenster oeffnen und den Pegel auf {MAX_PEGEL_DBFS:g} dBFS oder leiser stellen. Noch nicht starten.",
-                   beschreibe=lambda v: f"{(v or {}).get('value')} dBFS"),
+        Pruefpunkt(f"Messpegel {MESSPEGEL_DBFS:g} dBFS", "/measure/level",
+                   lambda v: abs(float((v or {}).get("value", 99.0)) - MESSPEGEL_DBFS) < 0.05
+                   and (v or {}).get("unit") == "dBFS",
+                   f"Im Messen-Fenster: Pegel genau {MESSPEGEL_DBFS:g} dBFS einstellen. Lauter wird nur am Lautsprecher gedreht.",
+                   beschreibe=lambda v: f"{(v or {}).get('value')} {(v or {}).get('unit')}"),
         Pruefpunkt(f"Lautstaerke-Schutz {MAX_SPL_SCHUTZ_DB} dB", "/measure/protection-options",
-                   lambda v: bool((v or {}).get("splLimitAbort")) and bool((v or {}).get("clippingAbort"))
-                   and int((v or {}).get("dBSPLLimit", 999)) <= MAX_SPL_SCHUTZ_DB,
-                   f"In REW: Messen-Fenster > Schutz: 'Abbruch bei SPL-Grenze' und 'Abbruch bei Uebersteuerung' "
-                   f"einschalten, Grenze {MAX_SPL_SCHUTZ_DB} dB.",
-                   beschreibe=lambda v: f"Grenze {(v or {}).get('dBSPLLimit')} dB, SPL-Abbruch {'an' if (v or {}).get('splLimitAbort') else 'aus'}, "
-                   f"Uebersteuerungs-Abbruch {'an' if (v or {}).get('clippingAbort') else 'aus'}"),
+                   lambda v: all(bool((v or {}).get(k)) for k in ("splLimitAbort", "clippingAbort", "warnForLowLevels",
+                                                                    "warnForHighDistortion", "warnForLowSNR"))
+                   and int((v or {}).get("dBSPLLimit", 999)) == MAX_SPL_SCHUTZ_DB,
+                   f"Im Messen-Fenster > Schutz: alle fuenf Haken setzen (Abbruch bei SPL-Grenze, Abbruch bei "
+                   f"Uebersteuerung/Clipping, Warnung bei zu leise, bei hoher Verzerrung, bei geringem Rauschabstand); "
+                   f"SPL-Grenze genau {MAX_SPL_SCHUTZ_DB} dB.",
+                   beschreibe=lambda v: f"Grenze {(v or {}).get('dBSPLLimit')} dB; aus: "
+                   + (", ".join(k for k in ("splLimitAbort", "clippingAbort", "warnForLowLevels", "warnForHighDistortion",
+                                            "warnForLowSNR") if not (v or {}).get(k)) or "nichts")),
         Pruefpunkt(f"Sweep {sweep_laenge}, 0-20000 Hz", "/measure/sweep/configuration",
                    lambda v: (v or {}).get("length") == sweep_laenge and int((v or {}).get("startFrequency", -1)) == 0
-                   and int((v or {}).get("endFrequency", -1)) == 20000,
+                   and int((v or {}).get("endFrequency", -1)) == 20000 and (v or {}).get("fillSilenceWithDither") is False,
                    f"In REW: Messen-Fenster > Laenge {sweep_laenge}, Start 0 Hz, Ende 20000 Hz.",
                    beschreibe=lambda v: f"Laenge {(v or {}).get('length')}, {(v or {}).get('startFrequency')}-{(v or {}).get('endFrequency')} Hz"),
         Pruefpunkt(f"Timing-Referenz {TIMING_NAMEN.get(timing, timing)}", "/measure/timing/reference",
@@ -103,7 +108,110 @@ def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: 
                    "Im Messen-Fenster: Wiedergabe 'von REW' waehlen (keine Datei).", beschreibe=lambda v: f"'{v}'"),
         Pruefpunkt("Startverzoegerung 0", "/measure/start-delay", lambda v: v in (0, 0.0),
                    "Im Messen-Fenster: Startverzoegerung auf 0 stellen.", beschreibe=lambda v: f"{v} s"),
+        *optionen_soll(kanal, ref_kanal, timing),
     ]
+
+
+def _gleich_wert(soll: Any) -> Callable[[Any], bool]:
+    return lambda v: v == soll
+
+
+def optionen_soll(kanal: str, ref_kanal: str, timing: str) -> list[Pruefpunkt]:
+    """Alle uebrigen per GET lesbaren Mess- und Audiooptionen mit festem Sollwert (Nutzervorgabe
+    13.12.2026: 'einfach alles muss stimmen'). Werte = REW-Standard fuer eine Einzelmessung mit
+    einem Eingang; Abweichung -> Handgriff. Name, Pfad, Sollwert, Anweisung."""
+    p: list[tuple[str, str, Any, str]] = [
+        (f"Mess-Ausgang {kanal}", "/audio/java/output-channel", {"channel": kanal},
+         f"Im Messen-Fenster: Ausgang (Kanal) '{kanal}' waehlen."),
+        ("Treiber Java", "/audio/driver", {"driver": "Java"}, "Einstellungen > Soundkarte: Treiber 'Java' waehlen."),
+        ("Keine Ausgangs-Kalibrierdatei", "/audio/output-cal", None, "Einstellungen > Kal.-Dateien: Soundkarten-Kalibrierung leeren."),
+        ("Eingang nicht C-bewertet, eine Kal.-Datei", "/audio/input-cal", None,
+         "Einstellungen > Kal.-Dateien: 'C-bewertet' aus, 'eigene Datei je Eingang' aus."),
+        ("32-Bit nicht als 24-Bit", "/audio/configuration", {"treat32Bitas24Bit": False},
+         "Einstellungen > Soundkarte: '32-Bit als 24-Bit behandeln' aus."),
+        ("Dither vor dem Sweep", "/measure/play-dither-before-sweep", True, "Im Messen-Fenster: 'Dither vor dem Sweep' ein."),
+        ("Rauschboden mitmessen", "/measure/capture-noise-floor", True, "Im Messen-Fenster: 'Rauschboden erfassen' ein."),
+        ("Relative Zeitlage erhalten", "/measure/preserve-relative-timing", True,
+         "Im Messen-Fenster: 'relative Zeitlage erhalten' ein."),
+        ("Keine Pause zwischen Messungen", "/measure/between-measurements-delay", 0,
+         "Im Messen-Fenster: Pause zwischen Messungen 0."),
+        ("Keine Kanalfolge", "/measure/sequential-channels", {"channels": []},
+         "Im Messen-Fenster: keine Kanaele fuer die Folge-Messung auswaehlen."),
+        ("Zweiter Ausgang nicht invertiert", "/measure/invert-second-output", False,
+         "Im Messen-Fenster: 'zweiten Ausgang invertieren' aus."),
+        ("Kein LFE-Tiefpass", "/measure/use-lfe-end-frequency", False, "Im Messen-Fenster: LFE-Endfrequenz aus."),
+        ("Kein LFE -10 dB", "/measure/lfe-minus-10-db", False, "Im Messen-Fenster: 'LFE -10 dB' aus."),
+        ("Mehrfacheingang: kein Ausrichten", "/measure/align-individual-measurements", False,
+         "Im Messen-Fenster (mehrere Eingaenge): 'Einzelmessungen ausrichten' aus."),
+        ("Mehrfacheingang: kein Vektormittel", "/measure/vector-average-individual-measurements", False,
+         "Im Messen-Fenster (mehrere Eingaenge): 'Vektormittel' aus."),
+        ("Mehrfacheingang: Gesamtmittel an", "/measure/no-overall-average", False,
+         "Im Messen-Fenster (mehrere Eingaenge): 'kein Gesamtmittel' aus."),
+        ("Mehrfacheingang: Gruppenmittel", "/measure/use-group-averages", True,
+         "Im Messen-Fenster (mehrere Eingaenge): 'Gruppenmittel verwenden' ein."),
+        ("UMIK-X-Module nicht mitteln", "/measure/average-umikx-modules", False, "Im Messen-Fenster: 'UMIK-X-Module mitteln' aus."),
+        ("Kein Zeitversatz", "/measure/timing/offset", 0.0, "Im Messen-Fenster > Timing: Versatz 0."),
+        ("Loopback-Kal nicht mischen", "/measure/timing/reference/looback-cal/merge", False,
+         "Im Messen-Fenster > Timing: Loopback-Kalibrierung zusammenfuehren aus."),
+        ("Bittiefe mindestens 16 Bit", "/audio/java/format", None, "Einstellungen > Soundkarte: Bittiefe 16 oder 24 Bit."),
+        ("Keine Eingangs-Verzerrungskompensation", "/audio/input-distortion-compensation-polynomial", None,
+         "Einstellungen > Verzerrung: Eingangs-Kompensation zuruecksetzen (neutral)."),
+        ("Keine Ausgangs-Verzerrungskompensation", "/audio/output-distortion-compensation-polynomial", None,
+         "Einstellungen > Verzerrung: Ausgangs-Kompensation zuruecksetzen (neutral)."),
+    ]
+    if timing == "Acoustic":
+        p += [
+            (f"Referenz-Ausgang {ref_kanal}", "/audio/java/ref-output-channel", {"channel": ref_kanal},
+             f"Im Messen-Fenster > Timing-Referenz: Referenz-Ausgang '{ref_kanal}' (immer derselbe Lautsprecher)."),
+            ("Akustische Referenz ohne Trimmung", "/measure/timing/reference/acoustic/trim", 0.0,
+             "Im Messen-Fenster > Timing-Referenz: Trimmung 0."),
+        ]
+    def neutral(v: Any) -> bool:
+        komp = (v or {}).get("compensations")
+        return isinstance(komp, dict) and all(
+            list(k.get("polyCoefficients", [])) == [1.0] and list(k.get("polyPhases", [0.0])) in ([0.0], [])
+            for k in komp.values())
+
+    def bittiefe(v: Any) -> bool:
+        return int((v or {}).get("inputBits", 0)) >= 16 and int((v or {}).get("outputBits", 0)) >= 16
+
+    def ohne_ausgangskal(v: Any) -> bool:
+        return not (((v or {}).get("calData") or {}).get("calFilePath"))
+
+    def eingangskal_einfach(v: Any) -> bool:
+        return (v or {}).get("inputDeviceIsCWeighted") is False and (v or {}).get("separateCalFileForEachInput") is False
+
+    erg = []
+    for name, pfad, soll, anweisung in p:
+        pr = {"/audio/output-cal": ohne_ausgangskal, "/audio/input-cal": eingangskal_einfach,
+              "/audio/input-distortion-compensation-polynomial": neutral,
+              "/audio/output-distortion-compensation-polynomial": neutral,
+              "/audio/java/format": bittiefe}.get(pfad) or _gleich_wert(soll)
+        erg.append(Pruefpunkt(name, pfad, pr, anweisung, beschreibe=lambda v: f"{v!r}"[:80]))
+    erg.append(Pruefpunkt("Mikrofon-Kanal", "/audio/java/input-channel", lambda v: isinstance(v, dict) and "channel" in v,
+                          "Einstellungen > Soundkarte: Eingangskanal waehlen.",
+                          hinweis_wenn_ok="Ob der Mikrofon-Kanal stimmt, zeigt erst die erste Messung (kommt der Ton an?)."))
+    return erg
+
+
+#: Nicht ueber REW lesbar (Windows/Geraet/Raum): einmal je Lauf ansagen und bestaetigen lassen.
+#: Ob es passt, zeigt indirekt die erste Messung (Rauschabstand, Uebersteuerungs-Abbruch).
+WINDOWS_CHECKLISTE = (
+    "Windows: Mikrofon-Lautstaerke hoch (80-100 %) - Einstellungen > System > Sound > Eingabe.",
+    "Windows: Audioverbesserungen und Rauschunterdrueckung fuer das Mikrofon AUS (gleiche Stelle, Eingabegeraet).",
+    "Lautsprecher: normale Unterhaltungslautstaerke, waehrend der Kampagne nicht mehr verstellen.",
+    "Keine anderen Programme mit Ton (Musik, Videos), Benachrichtigungstoene aus.",
+    "Raum ruhig: Fenster zu, Fernseher, Lueftung und Geraete mit Geraeusch aus.",
+)
+
+
+def windows_checkliste(ws: RewWorkspace, eingabe: Callable[[str], str] = input,
+                       ausgabe: Callable[[str], None] = print) -> None:
+    ausgabe("Ausserhalb von REW (kann Spatial nicht lesen) - bitte einmal pruefen:")
+    for i, punkt in enumerate(WINDOWS_CHECKLISTE, 1):
+        ausgabe(f"  {i}. {punkt}")
+    eingabe("Alles erledigt? Enter druecken. ")
+    ws._log("checkliste_ausserhalb_rew", punkte=list(WINDOWS_CHECKLISTE), bestaetigt=True)
 
 
 #: Begruendung: Bluetooth- und USB-Latenz schwankt; ohne Timing-Referenz sind Laufzeiten zwischen
@@ -134,7 +242,8 @@ def vorbereiten(ws: RewWorkspace, punkte: list[Pruefpunkt], eingabe: Callable[[s
         ist = ws._lies(p.pfad)
         if p.pruefe(ist):
             erg.ergebnisse.append(Ergebnis(p.name, "ok", ist, p.hinweis_wenn_ok or ""))
-            ausgabe(f"OK   {p.name}" + (f"  ({p.hinweis_wenn_ok})" if p.hinweis_wenn_ok else ""))
+            if p.hinweis_wenn_ok:
+                ausgabe(f"HINWEIS {p.hinweis_wenn_ok}")
             continue
         if _setzbar(ws, p):
             try:
@@ -158,6 +267,8 @@ def vorbereiten(ws: RewWorkspace, punkte: list[Pruefpunkt], eingabe: Callable[[s
             erg.ergebnisse.append(Ergebnis(p.name, "offen", ist, "nach Handgriff nicht erreicht"))
             ausgabe(f"OFFEN {p.name} - die Kampagne startet nicht, solange das offen ist.")
     ws._log("vorbereitung", ergebnisse=[e.__dict__ for e in erg.ergebnisse], bereit=erg.bereit)
+    ok = sum(e.status != "offen" for e in erg.ergebnisse)
+    ausgabe(f"{ok} von {len(erg.ergebnisse)} Einstellungen stimmen.")
     ausgabe("BEREIT fuer die erste Messung." if erg.bereit else "NICHT BEREIT - siehe OFFEN oben.")
     return erg
 
@@ -443,6 +554,7 @@ def main(argv: list[str] | None = None) -> int:
     with RewWorkspace(http_transport(a.url)) as ws:
         if not vorbereiten(ws, punkte).bereit:
             return 2
+        windows_checkliste(ws)
         if not a.kalibrierdatei:
             print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die 85-dB-Grenze nicht verlaesslich: "
                   "Lautsprecher auf normale Unterhaltungslautstaerke stellen, nicht lauter.")

@@ -9,16 +9,41 @@ class FakeRew:
             "/audio/samplerate": {"value": 44100.0, "unit": "Hz"},
             "/audio/java/output-device": {"device": "Lautsprecher A"},
             "/audio/java/input-device": {"device": "Mic X"},
-            "/audio/input-cal": {"calDataAllInputs": {"calFilePath": ""}},
+            "/audio/input-cal": {"calDataAllInputs": {"calFilePath": ""}, "inputDeviceIsCWeighted": False, "separateCalFileForEachInput": False},
             "/measure/level": {"value": -6.0, "unit": "dBFS"},
-            "/measure/protection-options": {"splLimitAbort": True, "clippingAbort": True, "dBSPLLimit": 90},
-            "/measure/sweep/configuration": {"startFrequency": 0, "endFrequency": 20000, "length": "256k"},
+            "/measure/protection-options": {"splLimitAbort": True, "clippingAbort": True, "dBSPLLimit": 90, "warnForLowLevels": True, "warnForHighDistortion": True, "warnForLowSNR": True},
+            "/measure/sweep/configuration": {"startFrequency": 0, "endFrequency": 20000, "length": "256k", "fillSilenceWithDither": False},
             "/measure/timing/reference": "Acoustic",
             "/measure/number-of-repetitions": 1,
             "/measure/sweep/repetitions": 1,
             "/measure/measurement-mode": "Single",
             "/measure/playback-mode": "From REW",
             "/measure/start-delay": 0,
+                        "/audio/java/output-channel": {"channel": "L+R"},
+            "/audio/driver": {"driver": "Java"},
+            "/audio/output-cal": {"calData": {"calFilePath": ""}},
+            "/audio/configuration": {"treat32Bitas24Bit": False},
+            "/measure/play-dither-before-sweep": True,
+            "/measure/capture-noise-floor": True,
+            "/measure/preserve-relative-timing": True,
+            "/measure/between-measurements-delay": 0,
+            "/measure/sequential-channels": {"channels": []},
+            "/measure/invert-second-output": False,
+            "/measure/use-lfe-end-frequency": False,
+            "/measure/lfe-minus-10-db": False,
+            "/measure/align-individual-measurements": False,
+            "/measure/vector-average-individual-measurements": False,
+            "/measure/no-overall-average": False,
+            "/measure/use-group-averages": True,
+            "/measure/average-umikx-modules": False,
+            "/measure/timing/offset": 0.0,
+            "/measure/timing/reference/looback-cal/merge": False,
+            "/audio/java/ref-output-channel": {"channel": "L"},
+            "/measure/timing/reference/acoustic/trim": 0.0,
+            "/audio/java/format": {"inputBits": 16, "outputBits": 16},
+            "/audio/input-distortion-compensation-polynomial": {"compensations": {"2": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
+            "/audio/output-distortion-compensation-polynomial": {"compensations": {"48000": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
+            "/audio/java/input-channel": {"channel": 2},
         }
         self.gesperrt = {p for p in self.s if p.startswith("/measure/")}
 
@@ -43,7 +68,7 @@ def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
         if "Pegel" in angesagt[-1]:
             rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
         if "Schutz" in angesagt[-1]:
-            rew.s["/measure/protection-options"] = {"splLimitAbort": True, "clippingAbort": True, "dBSPLLimit": 85}
+            rew.s["/measure/protection-options"] = {**rew.s["/measure/protection-options"], "dBSPLLimit": 85}
         if "Eingabegeraet" in angesagt[-1]:
             rew.s["/audio/java/input-device"] = {"device": "Mic Y"}
         return ""
@@ -55,7 +80,7 @@ def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
         assert v.bereit
         assert st["Abtastrate 48 kHz"] == "gesetzt" and st["Ausgang Lautsprecher B"] == "gesetzt"
         assert st["Eingang Mic Y"] == "handgriff_ok"  # Eingang unbelegt -> Handgriff statt Setzen
-        assert st["Messpegel hoechstens -12 dBFS"] == "handgriff_ok"
+        assert st["Messpegel -12 dBFS"] == "handgriff_ok"
         assert rew.s["/audio/samplerate"]["value"] == 48000.0
     assert rew.s["/audio/samplerate"]["value"] == 44100.0  # Workspace stellt am Ende wieder her
     assert rew.s["/audio/java/output-device"] == {"device": "Lautsprecher A"}
@@ -67,7 +92,7 @@ def test_offen_wenn_handgriff_nicht_erfolgt():
         v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
                         ausgabe=lambda _: None, max_versuche=2)
     assert not v.bereit
-    assert {e.name for e in v.ergebnisse if e.status == "offen"} == {"Messpegel hoechstens -12 dBFS", "Lautstaerke-Schutz 85 dB"}
+    assert {e.name for e in v.ergebnisse if e.status == "offen"} == {"Messpegel -12 dBFS", "Lautstaerke-Schutz 85 dB"}
 
 
 def _fake_mit_liste():
@@ -204,3 +229,17 @@ def test_ohne_timing_referenz_nicht_bereit():
                         ausgabe=lambda _: None, max_versuche=1)
     assert not v.bereit
     assert [e.name for e in v.ergebnisse if e.status == "offen"] == ["Timing-Referenz akustisch"]
+
+
+def test_verzerrungskompensation_muss_neutral_sein_und_checkliste_wird_protokolliert():
+    from spatial_analyzer.messkampagne import windows_checkliste
+    rew = FakeRew()
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
+    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    rew.s["/audio/input-distortion-compensation-polynomial"] = {"compensations": {"2": {"polyCoefficients": [1.0, 0.01], "polyPhases": [0.0, 0.0]}}}
+    with RewWorkspace(rew, warte_s=0) as ws:
+        v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
+                        ausgabe=lambda _: None, max_versuche=1)
+        windows_checkliste(ws, eingabe=lambda _: "", ausgabe=lambda _: None)
+    assert [e.name for e in v.ergebnisse if e.status == "offen"] == ["Keine Eingangs-Verzerrungskompensation"]
+    assert any(e["schritt"] == "checkliste_ausserhalb_rew" for e in ws.protokoll)
