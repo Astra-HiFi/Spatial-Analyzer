@@ -221,19 +221,76 @@ def sofortpruefung(ws: RewWorkspace, uuid: str, punkte: list[Pruefpunkt], timing
     return b
 
 
-def fenster_nach_vorne() -> None:
-    """Holt das eigene Konsolenfenster nach vorne (Windows; sonst nichts). Nutzertest 13.12.2026:
+FENSTERTITEL = "Spatial - geführte Messung"
+REW_TITEL_ANFANG = "REW V"
+ANTEIL_REW = 0.62  # linker Bildschirmteil fuer REW, rechts Spatial
+
+
+def _win_fenster(titel_anfang: str) -> int:
+    """Erstes sichtbares Fenster, dessen Titel so beginnt (Windows), sonst 0."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    gefunden: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # pyright: ignore[reportAttributeAccessIssue]  # nur Windows
+    def je_fenster(hwnd: int, _: int) -> bool:
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if buf.value.startswith(titel_anfang):
+                gefunden.append(hwnd)
+                return False
+        return True
+
+    user32.EnumWindows(je_fenster, 0)
+    return gefunden[0] if gefunden else 0
+
+
+def fenster_anordnen(eigener_titel: str = FENSTERTITEL) -> bool:
+    """REW links, Spatial rechts daneben (Nutzertest 13.12.2026: 'muss man auf REW oder das
+    schwarze Fenster schauen?'). Nur Fensterlage, keine REW-Einstellung; scheitert still."""
+    import sys
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        ctypes.windll.kernel32.SetConsoleTitleW(eigener_titel)  # type: ignore[attr-defined]
+        import time as _t
+        _t.sleep(0.3)  # Terminal uebernimmt den Titel verzoegert
+        rect = wintypes.RECT()
+        user32.SystemParametersInfoW(0x30, 0, ctypes.byref(rect), 0)  # SPI_GETWORKAREA
+        breite, hoehe = rect.right - rect.left, rect.bottom - rect.top
+        grenze = rect.left + int(breite * ANTEIL_REW)
+        rew, eigen = _win_fenster(REW_TITEL_ANFANG), _win_fenster(eigener_titel)
+        for hwnd, x, w in ((rew, rect.left, grenze - rect.left), (eigen, grenze, rect.right - grenze)):
+            if hwnd:
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE (aus Vollbild holen)
+                user32.MoveWindow(hwnd, x, rect.top, w, hoehe, True)
+        return bool(rew and eigen)
+    except Exception:  # noqa: BLE001 - reine Bequemlichkeit, nie ein Abbruchgrund
+        return False
+
+
+def fenster_nach_vorne(eigener_titel: str = FENSTERTITEL) -> None:
+    """Holt das Spatial-Fenster nach vorne (Windows; sonst nichts). Nutzertest 13.12.2026:
     das Fenster lag hinter REW und die Ansagen wurden nie gesehen."""
     import sys
     if sys.platform != "win32":
         return
     try:
         import ctypes
-        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        hwnd = _win_fenster(eigener_titel) or ctypes.windll.kernel32.GetConsoleWindow()  # type: ignore[attr-defined]
         if hwnd:
-            ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            ctypes.windll.user32.SetForegroundWindow(hwnd)
-    except Exception:  # noqa: BLE001 - reine Bequemlichkeit, nie ein Abbruchgrund
+            user32.keybd_event(0x12, 0, 0, 0)  # Alt kurz druecken: Windows erlaubt dann den Fokuswechsel
+            user32.keybd_event(0x12, 0, 2, 0)
+            user32.ShowWindow(hwnd, 9)
+            user32.SetForegroundWindow(hwnd)
+    except Exception:  # noqa: BLE001
         pass
 
 
@@ -250,14 +307,14 @@ class Anzeige:
 
     def fortschritt(self) -> str:
         zeichen = {"offen": "○", "jetzt": "●", "gut": "✓", "abbruch": "✗"}
-        return "   ".join(f"Messung {i} {zeichen[s]}" for i, s in enumerate(self.status, 1))
+        return "Messungen:  " + "  ".join(f"{i} {zeichen[s]}" for i, s in enumerate(self.status, 1))
 
     def zeige(self, jetzt: list[str]) -> None:
         if self.leeren is not None:
             self.leeren()
             self.ausgabe("SPATIAL - geführte Messung")
             self.ausgabe(self.fortschritt())
-            self.ausgabe("-" * 60)
+            self.ausgabe("-" * 40)
         for z in self.letzte:
             self.ausgabe(z)
         if self.letzte and jetzt:
@@ -282,9 +339,11 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
         anzeige.zeige([
             f"JETZT  Messung {nummer} von {von}" + (f"  (Versuch {versuch} von {max_versuche})" if versuch > 1 else ""),
             f"   {ansage}",
-            "   In REW: 'Messen' (oben links) -> 'Start' (unten rechts). Still sein, bis der Ton aus ist.",
-            "   Kommt ein Hinweisfenster von REW: 'OK' klicken.",
-            "   Hier nichts drücken - Spatial meldet sich von selbst.",
+            "   1. In REW links oben: 'Messen'",
+            "   2. Im Messen-Fenster unten rechts: 'Start'",
+            "   3. Still sein, bis der Ton aus ist",
+            "   4. Hinweisfenster von REW? -> 'OK'",
+            "   Hier nichts drücken - Spatial meldet sich.",
         ])
         if eingabe is not None:  # nur Tests: simuliert den Klick in REW
             eingabe("")
@@ -348,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
             os.system("cls" if os.name == "nt" else "clear")
 
         anzeige = Anzeige(print, leeren, a.positionen)
+        fenster_anordnen()
         anzeige.letzte = ["Vorbereitung: REW ist richtig eingestellt."]
         for i in range(1, a.positionen + 1):
             ansage = (f"Messmikrofon an Position {i} laut Messplan stellen, Spitze zur Decke." if a.kalibrierdatei
