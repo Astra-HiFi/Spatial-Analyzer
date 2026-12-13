@@ -344,7 +344,10 @@ def main(argv: list[str] | None = None) -> int:
             print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die 85-dB-Grenze nicht verlaesslich: "
                   "Lautsprecher auf normale Unterhaltungslautstaerke stellen, nicht lauter.")
         import os
-        anzeige = Anzeige(print, lambda: os.system("cls" if os.name == "nt" else "clear"), a.positionen)
+        def leeren() -> None:
+            os.system("cls" if os.name == "nt" else "clear")
+
+        anzeige = Anzeige(print, leeren, a.positionen)
         anzeige.letzte = ["Vorbereitung: REW ist richtig eingestellt."]
         for i in range(1, a.positionen + 1):
             ansage = (f"Messmikrofon an Position {i} laut Messplan stellen, Spitze zur Decke." if a.kalibrierdatei
