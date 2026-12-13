@@ -150,6 +150,14 @@ MIN_SNR_DB = 20.0
 TIMING_TEXTE = {"None": ("keine timing-referenz",), "Acoustic": ("akustische referenz",)}
 
 
+#: Jeder Handgriff einzeln, mit Ort der Klickstelle (Bedienung ohne Vorkenntnisse).
+MESS_SCHRITTE = (
+    "1. In REW oben links auf 'Messen' klicken (Mikrofon-Symbol). Das Messen-Fenster geht auf.",
+    "2. Im Messen-Fenster unten rechts auf 'Start' klicken.",
+    "3. Still sein, bis der Pfeifton (tief nach hoch, einige Sekunden) aufhoert.",
+)
+
+
 @dataclass
 class Messbefund:
     uuid: str | None
@@ -216,8 +224,9 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
     for versuch in range(1, max_versuche + 1):
         bekannt = {str(m.get("uuid")) for m in (ws._liste() or {}).values()}
         ausgabe(f"TUN  {ansage}")
-        ausgabe("     Dann in REW im Messen-Fenster auf 'Start' klicken. Spatial wartet auf die Messung ...")
-        eingabe("     (Enter, sobald REW fertig gemessen hat) ")
+        for schritt in MESS_SCHRITTE:
+            ausgabe(f"     {schritt}")
+        eingabe("     -> Erst wenn der Ton aus ist und die neue Messung links in REW steht: hier Enter druecken. ")
         neu = warten(bekannt)
         if len(neu) != 1:
             befund = Messbefund(None, gruende=["Keine neue Messung gefunden." if not neu else
@@ -258,7 +267,12 @@ def main(argv: list[str] | None = None) -> int:
             print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die 85-dB-Grenze nicht verlaesslich: "
                   "Lautsprecher nur auf leise Zimmerlautstaerke stellen.")
         for i in range(1, a.positionen + 1):
-            befunde.append(messen(ws, punkte, f"Mikrofon auf Position {i} stellen und still sein.", timing_soll=a.timing))
+            if a.kalibrierdatei:
+                ansage = f"Messung {i} von {a.positionen}: Messmikrofon an Position {i} laut Messplan stellen, Spitze zur Decke."
+            else:
+                ansage = (f"Messung {i} von {a.positionen}: nichts verstellen - das Mikrofon ist im Laptop eingebaut, "
+                          "Laptop und Lautsprecher bleiben, wo sie sind.")
+            befunde.append(messen(ws, punkte, ansage, timing_soll=a.timing))
     gut = sum(b.urteil == "gut" for b in befunde)
     print(f"ERGEBNIS {gut} von {len(befunde)} Positionen gut gemessen. Die Messungen bleiben unveraendert in REW.")
     return 0 if gut == len(befunde) else 1
