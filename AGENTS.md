@@ -81,6 +81,13 @@
 ## 3. Git- & Sicherheitsregeln (verbindlich)
 1. **Branch-Schutz:** Entwicklung ausschließlich auf Arbeits-Branches. Kein direkter Push in `main`; Merge in `main` ausschließlich durch den Projektleiter.
 2. **Strikt `GET-only`:** `ReadOnlyRewClient` führt ausschließlich `GET`-Anfragen aus. Keine Schreib-, Sweep- oder Konfigurationsänderungen in REW auslösen **Einzige Ausnahme (05.12.2026, Nutzerentscheidung):** `rew_notes_writer.RewNotesWriter` setzt in der geführten Session Name und Notes der gerade erkannten Messung (`PUT /measurements/<uuid>`, nur `title`/`notes`, mit Rücklese-Prüfung). Grund: alle Mess- und Geräteeinstellungen (KEF, Saxx) müssen an der Messung in der `.mdat` stehen. Weitere Schreibzugriffe nur mit neuer Entscheidung.
+   **Neue Entscheidung (13.12.2026, Nutzer): Spatial darf REW vollständig bedienen** (importieren, einrichten, Befehle ausführen, messen). Damit gelten verbindlich:
+   - **Werkzeugprofil:** Jede REW-Funktion wird nur über `tool_profile.require(funktion, laufende_version)` genutzt. Erlaubt ist nur Status `belegt` bei gleicher REW-Version. Ein `belegt` entsteht nur durch unabhängige Validierung außerhalb von Spatial. Spatial setzt es nie selbst.
+   - **Einrichten:** Einstellungen vor der Änderung sichern, danach zurücklesen. Am Ende wiederherstellen und erneut zurücklesen.
+   - **Kontrolle:** `get_rew_messages()` vor und nach jedem Schritt; ein neuer REW-Fehler macht den Schritt ungültig. Werkzeugstand am Anfang und am Ende gleich.
+   - **Messungen des Nutzers:** Vor dem Ändern oder Löschen fremder Messungen wird eine `.mdat`-Sicherung angelegt (Save all) und ihr Pfad protokolliert. Identität nur über Quelldaten-Hash und Merkmale, UUIDs nur als Sitzungsschlüssel.
+   - **Pegel:** Messbefehle nur mit Pegelgrenze ≤ 85 dB SPL am Mikrofon (Nutzervorgabe) und vorab festgelegtem Generatorpegel.
+   - `ReadOnlyRewClient` bleibt rein lesend. Schreibzugriffe kommen in ein eigenes Modul.
 3. **Do-No-Harm-Gate:** Die Prüflogik (`SAFE`, `UNSAFE`, `INCONCLUSIVE`) in `eq_solver.py` und `pipeline.py` bleibt unverändert; nicht freigegebene Zustände müssen Exporte blockieren. Änderungen an den Kriterien nur mit Entscheidung des Projektleiters und vorab festgelegtem Abnahmetest (zuletzt #142, Stufe 5).
 4. **Datenschutz & `.gitignore`:** Niemals Original-Executables (`.exe`), Firmware-Dumps oder echte Subwoofer-Backups (`.datdsp`, `.datgrp`) committen oder in öffentliche Repositories laden. Tests nutzen ausschließlich synthetische Testvektoren.
 

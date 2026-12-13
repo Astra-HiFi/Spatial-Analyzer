@@ -1,0 +1,112 @@
+{
+ "werkzeug": "REW",
+ "version": "5.40 Beta 154 API 0.9.9",
+ "stand": "2026-12-13",
+ "hinweis": "Status 'belegt' setzt nur eine unabhaengige Validierung ausserhalb von Spatial. Spatial schreibt sich nie selbst 'belegt'. Bei anderer REW-Version gilt jede Funktion als 'unbelegt'.",
+ "funktionen": {
+  "fr_abruf_ohne_parameter": {
+   "status": "belegt",
+   "zugriff": "GET /measurements/{id}/frequency-response ohne ppo/smoothing",
+   "datengrundlage": "Kurve im aktuellen Zustand der Messung; bei Import mit Rechteckfenster linear 0,3662 Hz ungeglaettet",
+   "pflichtzustand": "keine Abrufparameter; Glaettungszustand der Messung protokollieren",
+   "fallen": [],
+   "beleg": "externe Validierung 12./13.12.2026 (IR-FFT-Abgleich 6/6, Datengrundlage Mittelung)"
+  },
+  "fr_abruf_mit_ppo": {
+   "status": "gesperrt",
+   "zugriff": "GET /measurements/{id}/frequency-response?ppo=N",
+   "datengrundlage": "ppo-Raster mit erzwungener Glaettung; bei bereits geglaetteten abgeleiteten Messungen zusaetzliche 1/48-Glaettung",
+   "pflichtzustand": "-",
+   "fallen": ["doppelte 1/48-Glaettung beim Abruf eines RMS-Mittels (bis 1,17 dB)", "ppo=48 liefert still 1/24-Glaettung"],
+   "beleg": "externe Validierung 13.12.2026"
+  },
+  "ir_import": {
+   "status": "belegt",
+   "zugriff": "POST /import/impulse-response-data",
+   "datengrundlage": "IR float32 big-endian, Fenster explizit rechteckig ueber die ganze IR, refTime an der Spitze",
+   "pflichtzustand": "Einheit vorab festlegen und am Betrag gegen eigene DTFT pruefen; Fenster nach dem Import explizit setzen",
+   "fallen": ["Einheit 'percent' wirkt als Faktor 100 (+40 dB)", "Standardfenster nach Import Tukey 0,25 / 500 ms"],
+   "beleg": "externe Validierung 13.12.2026"
+  },
+  "rms_average": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/process-measurements processName 'RMS average'",
+   "datengrundlage": "geladene mdat: energetisches Mittel der 1/48-geglaetteten ppo96-Kurven, gespeichert ppo96; importierte IRs: linear, ungeglaettet",
+   "pflichtzustand": "Abruf ohne ppo; nach Fenster-/Kalibrieraenderung der Eingaenge neu bilden",
+   "fallen": ["statische Momentaufnahme: folgt spaeteren Fensteraenderungen nicht"],
+   "beleg": "externe Validierung 13.12.2026"
+  },
+  "vector_average_gefenstert": {
+   "status": "gesperrt",
+   "zugriff": "POST /measurements/process-measurements processName 'Vector average'",
+   "datengrundlage": "-",
+   "pflichtzustand": "-",
+   "fallen": ["bekannter Fehler bei gefensterten Eingaengen (Issue #119)"],
+   "beleg": "Issue #119"
+  },
+  "smooth_befehl": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Smooth','parameters':{'smoothing':...}}",
+   "datengrundlage": "aendert die Messung selbst; danach ppo96-Raster mit der gewaehlten Glaettung; 'None' stellt das lineare Raster wieder her",
+   "pflichtzustand": "nur an eigenen Messungen; Zustand am Inhalt pruefen, nicht am Feld 'smoothing'",
+   "fallen": ["Feld 'smoothing' der Antwort spiegelt bei Abruf mit Parameter nur die Anfrage"],
+   "beleg": "externe Validierung 13.12.2026"
+  },
+  "match_target": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/{id}/eq/command {'command':'Match target'}",
+   "datengrundlage": "Frequenzantwort im aktuellen Glaettungszustand der Messung; Ziel = target-level fest und ungerundet im Match-Bereich",
+   "pflichtzustand": "Glaettung zum Befehlszeitpunkt protokollieren; target-settings und target-level je Messung setzen und zuruecklesen; Filterliste vorher leer; REW-Warnungen protokollieren",
+   "fallen": ["Warnungen zu Zielpegel/Lautsprechertyp sind Plausibilitaetshinweise, keine Fehler"],
+   "beleg": "externe Validierung 13.12.2026 (Reproduktion 18/18, deterministisch)"
+  },
+  "generate_predicted_measurement": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/eq/command {'command':'Generate predicted measurement'}",
+   "datengrundlage": "Uebereinstimmung mit eigener Rechnung 0,008 dB beobachtet (nur Bericht)",
+   "pflichtzustand": "nur mit eigener Nachrechnung verwenden",
+   "fallen": [],
+   "beleg": "-"
+  },
+  "align_spl": {
+   "status": "gesperrt",
+   "zugriff": "POST /measurements/process-measurements processName 'Align SPL'",
+   "datengrundlage": "-",
+   "pflichtzustand": "-",
+   "fallen": ["Abgleich gegen eigene Rechnung nur 1 von 4 bestanden"],
+   "beleg": "externe Validierung 12.12.2026"
+  },
+  "rt60": {
+   "status": "gesperrt",
+   "zugriff": "GET /measurements/{id}/rt60",
+   "datengrundlage": "-",
+   "pflichtzustand": "-",
+   "fallen": ["HTTP 500 bei Teilband-IRs", "Terzbaender im Bass nicht reproduzierbar"],
+   "beleg": "externe Pruefung 07.12.2026"
+  },
+  "minimum_phase_version": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Minimum phase version'}",
+   "datengrundlage": "offen (Validierung geplant)",
+   "pflichtzustand": "-",
+   "fallen": [],
+   "beleg": "-"
+  },
+  "rew_meldungen": {
+   "status": "belegt",
+   "zugriff": "GET /application/warnings, GET /application/errors",
+   "datengrundlage": "Listen je REW-Sitzung; API-Fehlerantworten erscheinen dort nicht",
+   "pflichtzustand": "vor und nach jedem Schritt lesen, neue Eintraege protokollieren; neuer Fehler macht den Schritt ungueltig",
+   "fallen": [],
+   "beleg": "externe Pruefung 09.12. und 13.12.2026"
+  },
+  "uuid": {
+   "status": "belegt",
+   "zugriff": "Feld uuid der Messung",
+   "datengrundlage": "nur Sitzungsschluessel; mdat 5.20 ohne UUID erhaelt je Laden neue",
+   "pflichtzustand": "dauerhafte Identitaet nur ueber Quelldaten-Hash plus Merkmale, je Sitzung neu validieren",
+   "fallen": ["UUID als Daueridentitaet verwenden"],
+   "beleg": "externe Validierung 13.12.2026"
+  }
+ }
+}

@@ -29,7 +29,7 @@ dev = [
 include = ["spatial_analyzer*"]
 
 [tool.setuptools.package-data]
-spatial_analyzer = ["adapters/schemas/*.json", "adapters/saxx_ds120/*.json"]
+spatial_analyzer = ["adapters/schemas/*.json", "adapters/saxx_ds120/*.json", "tool_profiles/*.json"]
 
 [tool.ruff]
 line-length = 100

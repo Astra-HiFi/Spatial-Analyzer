@@ -142,6 +142,20 @@
 - **Equalizer-APO-Textformat (Issue #60, `apo_export.py`, CLI `apo-export`):** liest nur ein validiertes `filter_export.json` (Kopplung zu KEFplayer nur über die Datei). Nur KEF-Satellitenziel und nur Peaking-Filter (Shelves werden abgelehnt: Abbildung auf APO `LS`/`LSC` nicht verifiziert); Standard fail-closed (nur `approval.status == RELEASED`); mit `--allow-unreleased` entsteht eine reine Sichtungsdatei: `# NICHT FREIGEGEBEN`-Kopf, Sperrzeile ohne `#` (KEFplayer lehnt sie ab), alle Filter `OFF` (auch Equalizer APO wendet sie nicht an) und `_NICHT_FREIGEGEBEN` im Dateinamen; `export_apo_txt` gibt den tatsächlich geschriebenen Pfad zurück, die CLI nennt ihn (Review 03.12.2026). Ein gemeinsamer `Preamp` aus den bereits gerundeten Filtern (kein Clipping durch Rundung); Fc/Gain 2, Q 3 Nachkommastellen; kein Delay.
 - **Berichte:** Nachvollziehbare CSV-, JSON- und HTML-Berichte mit klarer Trennung von Messwerten, Modellannahmen und Filterempfehlungen.
 
+### H. Werkzeugkompetenz und Werkzeugprofil (13.12.2026)
+
+- Spatial nutzt externe Werkzeuge wie ein Fachanwender: **erschließen, einrichten, ausführen, kontrollieren**. REW ist der erste Fall. Dieselbe Struktur gilt später für weitere Messprogramme, Analysepakete, Optimierer und DSP-Systeme.
+- Je Werkzeug und Version gibt es ein maschinenlesbares Profil (`spatial_analyzer/tool_profiles/*.json`). Je Funktion enthält es:
+  - Status (`belegt` / `unbelegt` / `gesperrt`);
+  - Zugriffsweg;
+  - Datengrundlage;
+  - Pflichtzustand;
+  - bekannte Fallen;
+  - Beleg.
+- **Regel:** Eine Funktion wird nur genutzt, wenn `tool_profile.require()` sie freigibt. Das verlangt Status `belegt` und dieselbe Werkzeugversion. Bei einem Versionswechsel gilt jede Funktion als `unbelegt`.
+- `belegt` entsteht nur durch eine unabhängige Validierung außerhalb von Spatial. Spatial setzt diesen Status nie selbst.
+- **Erschließen aus dem Werkzeug selbst** (Nutzer 13.12.2026): Wissen über ein Werkzeug stammt aus seiner Schnittstelle (API-Spezifikation, Befehls- und Auswahllisten, Versionsangabe) und aus Sonden mit bekannter Wahrheit. Anleitungen, Foren und Videos werden nicht mehr gebraucht. Sie sind höchstens ein Hinweis auf eine Prüffrage, nie ein Beleg.
+
 ### G. Offene Punkte (als GitHub-Issues im neuen Repo anlegen)
 1. Lesende Prüfung der REW-API-Metadaten auf aktive FDW-/Window-Kennzeichnung.
 2. Kalibrierung des Reflexions-Schwellenwerts (`ETC`) anhand realer Wohnzimmer-Messdaten.
