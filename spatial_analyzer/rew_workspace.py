@@ -55,6 +55,12 @@ def http_transport(base_url: str, timeout_s: float = 60.0) -> Transport:
     return call
 
 
+#: Globale REW-Voreinstellungen, die am Ende auf unerklaerte Aenderungen geprueft werden.
+#: Belegt 13.12.2026: Laden einer .mdat uebernimmt z. B. die Raumkurven-Einstellung der Datei global.
+VOREINSTELLUNGEN = ("/eq/default-equaliser", "/eq/default-target-settings", "/eq/default-target-level",
+                    "/eq/default-room-curve-settings", "/eq/match-target-settings", "/audio/input-cal")
+
+
 def _key(x: Any) -> str:
     return json.dumps(x, sort_keys=True, ensure_ascii=False)
 
@@ -100,6 +106,7 @@ class RewWorkspace:
         self.version = (msg.get("message", "") if isinstance(msg, dict) else str(msg)).strip()
         self._meldungen = {p: {_key(e) for e in (self._t("GET", p, None) or [])}
                            for p in ("/application/warnings", "/application/errors")}
+        self._voreinst = {p: self._lies(p) for p in VOREINSTELLUNGEN}
         for m in self._liste().values():
             uuid, titel = str(m.get("uuid")), str(m.get("title", ""))
             (self.reste if titel.startswith(self.KENNUNG) else self.anwender)[uuid] = titel
@@ -124,15 +131,27 @@ class RewWorkspace:
             self._log("wiederhergestellt", pfad=pfad, ok=ok)
             if not ok:
                 fehler.append(f"wiederherstellen {pfad}: Ruecklesen weicht ab")
+        fremd_geaendert = {p: (alt, self._lies(p)) for p, alt in self._voreinst.items()
+                           if p not in self._gesichert and _key(self._lies(p)) != _key(alt)}
+        if fremd_geaendert:
+            # nicht automatisch zuruecksetzen: die Aenderung kann vom Nutzer stammen
+            fehler.append(f"globale Voreinstellungen unerklaert veraendert (nicht zurueckgesetzt): {fremd_geaendert}")
         jetzt = {str(m.get("uuid")): str(m.get("title", "")) for m in self._liste().values()}
         veraendert = {u: (t, jetzt.get(u)) for u, t in self.anwender.items() if jetzt.get(u) != t}
         if veraendert:
             fehler.append(f"Anwendermessungen veraendert oder fehlend: {veraendert}")
-        self._log("ende", fehler=fehler, anwender_unveraendert=not veraendert)
+        self._log("ende", fehler=fehler, anwender_unveraendert=not veraendert,
+                  voreinstellungen_unveraendert=not fremd_geaendert)
         if fehler and exc[0] is None:
             raise RewStepError("; ".join(fehler))
 
     # ---------------------------------------------------------------- Hilfen
+    def _lies(self, pfad: str) -> Any:
+        try:
+            return self._t("GET", pfad, None)
+        except Exception as x:  # noqa: BLE001 - nicht lesbar ist ein eigener, stabiler Zustand
+            return f"nicht lesbar: {type(x).__name__}"
+
     def _log(self, schritt: str, **daten: Any) -> None:
         self.protokoll.append({"schritt": schritt, "zeit": time.time(), **daten})
 

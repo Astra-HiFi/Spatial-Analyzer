@@ -182,3 +182,19 @@ def test_kopie_gesperrt_solange_unbelegt():
     with RewWorkspace(FakeRew(), warte_s=0) as ws:
         with pytest.raises(ToolProfileError, match="unbelegt"):
             ws.kopie("fremd-1")
+
+
+def test_unerklaerte_aenderung_globaler_voreinstellung_wird_gemeldet_nicht_zurueckgesetzt():
+    rew = FakeRew()
+    rew.settings["/eq/default-room-curve-settings"] = {"addRoomCurve": False}
+    with pytest.raises(RewStepError, match="globale Voreinstellungen"):
+        with RewWorkspace(rew, warte_s=0):
+            rew.settings["/eq/default-room-curve-settings"] = {"addRoomCurve": True}  # z. B. durch .mdat-Laden
+    assert rew.settings["/eq/default-room-curve-settings"] == {"addRoomCurve": True}
+
+
+def test_eigene_gesicherte_aenderung_ist_keine_fremde():
+    rew = FakeRew()
+    with RewWorkspace(rew, warte_s=0) as ws:
+        ws.setze("/eq/match-target-settings", {"startFrequency": 30}, "eq_einstellungen")
+    assert rew.settings["/eq/match-target-settings"] == {"startFrequency": 20}
