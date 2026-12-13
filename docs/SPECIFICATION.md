@@ -154,6 +154,12 @@
   - Beleg.
 - **Regel:** Eine Funktion wird nur genutzt, wenn `tool_profile.require()` sie freigibt. Das verlangt Status `belegt` und dieselbe Werkzeugversion. Bei einem Versionswechsel gilt jede Funktion als `unbelegt`.
 - `belegt` entsteht nur durch eine unabhängige Validierung außerhalb von Spatial. Spatial setzt diesen Status nie selbst.
+- **Bedienung ohne Vorkenntnisse** (Nutzer 13.12.2026): Wer REW nicht kennt, kann über Spatial trotzdem korrekt messen und auswerten.
+  - Spatial trifft **alle Fachentscheidungen** selbst: Einstellungen, Fenster, Glättung, Abrufwege, Pegel. Grundlage sind nur belegte Profileinträge.
+  - Der Mensch übernimmt nur, was Spatial physisch nicht kann: Mikrofon aufstellen, Lautsprecher bzw. Gerät bedienen, Raumzustand herstellen (Tür, Fenster), bestätigen.
+  - Jede Anweisung ist ein einzelner, prüfbarer Handgriff in Alltagssprache, ohne Fachbegriffe oder mit kurzer Erklärung.
+  - Spatial prüft jeden Schritt sofort: Pegel, Plausibilität, REW-Meldungen, Rücklesen. Bei einem Problem sagt es verständlich, was nicht stimmt und was zu tun ist. Es gibt keine stillen Fehler und keine Fachrückfragen an den Nutzer.
+  - Grenzen gelten unabhängig vom Wissen des Nutzers: max. 85 dB SPL am Mikrofon, Gerätegrenzen, keine Änderung fremder Daten ohne Sicherung.
 - **Erschließen aus dem Werkzeug selbst** (Nutzer 13.12.2026): Wissen über ein Werkzeug stammt aus seiner Schnittstelle (API-Spezifikation, Befehls- und Auswahllisten, Versionsangabe) und aus Sonden mit bekannter Wahrheit. Anleitungen, Foren und Videos werden nicht mehr gebraucht. Sie sind höchstens ein Hinweis auf eine Prüffrage, nie ein Beleg.
 
 ### G. Offene Punkte (als GitHub-Issues im neuen Repo anlegen)
