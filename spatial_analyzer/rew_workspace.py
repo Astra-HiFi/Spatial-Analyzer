@@ -98,6 +98,7 @@ class RewWorkspace:
         self._methode: dict[str, str] = {}
         self.version = ""
         self.eigene: dict[str, str] = {}  # uuid -> Titel
+        self.kampagne: dict[str, str] = {}  # uuid -> Titel (vom Menschen ausgeloest, benannt, nie geloescht)
         self._gesichert: dict[str, Any] = {}
         self._meldungen: dict[str, set[str]] = {}
         self.protokoll: list[dict[str, Any]] = []
@@ -218,6 +219,17 @@ class RewWorkspace:
             if str(m.get("uuid")) == uuid:
                 return idx
         raise RewStepError(f"Messung {uuid} nicht gefunden")
+
+    def benenne_kampagnenmessung(self, uuid: str, kurzname: str) -> str:
+        """Eine waehrend dieser Sitzung vom Menschen ausgeloeste Messung eindeutig benennen
+        (Praefix des Laufs). Nie fuer Messungen, die vor Sitzungsbeginn existierten; nie geloescht."""
+        if uuid in self.anwender or uuid in self.reste or uuid in self.eigene:
+            raise RewStepError(f"Messung {uuid} bestand vor der Kampagne oder ist Spatial-Rechengut - nicht umbenennen")
+        titel = self._umbenennen(uuid, f"{self.praefix}{kurzname}")
+        self.eigene.pop(uuid, None)  # _umbenennen traegt ein; Kampagnenmessungen werden nie geloescht
+        self.kampagne[uuid] = titel
+        self._log("kampagnenmessung_benannt", uuid=uuid, titel=titel)
+        return titel
 
     def _nur_eigene(self, uuid: str) -> None:
         if uuid not in self.eigene:

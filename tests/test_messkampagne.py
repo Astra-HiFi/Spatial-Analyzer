@@ -115,4 +115,44 @@ def test_messen_wiederholt_bei_stoergeraeusch_und_bei_umgeschaltetem_geraet():
                    warten=lambda bek: [u["uuid"] for u in rew.liste.values() if u["uuid"] not in bek])
     assert b.urteil == "gut" and b.titel == "Messung 3"
     alles = "\n".join(texte)
-    assert "Stoergeraeusch" in alles and "Einstellung hat sich geaendert: Ausgang" in alles
+    assert "zu leise" in alles and "Einstellung hat sich geaendert: Ausgang" in alles
+
+
+def test_kampagnenmessung_eindeutig_benannt_alte_messung_unberuehrt_und_knapp_hinweis():
+    from spatial_analyzer.messkampagne import messen
+    rew, call = _fake_mit_liste()
+    rew.liste["0"] = {"uuid": "alt", "title": "Messung alt"}
+    rew.s["/measurements/alt"] = {"title": "Messung alt"}
+
+    def call2(method, path, body):
+        if method == "PUT" and path.startswith("/measurements/"):
+            u = path.split("/")[2]
+            for v in rew.liste.values():
+                if v["uuid"] == u:
+                    v["title"] = body["title"]
+            rew.s[path]["title"] = body["title"]
+            return None
+        return call(method, path, body)
+    texte = []
+    with RewWorkspace(call2, warte_s=0, lauf="T") as ws:
+        b = messen(ws, sollzustand("Lautsprecher A", "Mic X", None), "Pos 1.", eingabe=lambda _: _klick(rew, 21.0) or "",
+                   ausgabe=texte.append, kurzname="Pos1",
+                   warten=lambda bek: [u["uuid"] for u in rew.liste.values() if u["uuid"] not in bek])
+        import pytest
+        with pytest.raises(Exception):
+            ws.benenne_kampagnenmessung("alt", "x")
+    assert b.urteil == "gut" and b.titel == "[SPATIAL T] Pos1 V1 gut"
+    assert rew.liste["0"]["title"] == "Messung alt"
+    assert any("knapp" in t for t in texte)
+    assert "m2" in ws.kampagne and "m2" not in ws.eigene  # nie geloescht
+
+
+def test_kein_signal_wird_anders_erklaert_als_knapp():
+    from spatial_analyzer.messkampagne import sofortpruefung
+    rew, call = _fake_mit_liste()
+    with RewWorkspace(call, warte_s=0) as ws:
+        _klick(rew, 9.0)
+        a = sofortpruefung(ws, "m1", [])
+        _klick(rew, 19.0)
+        b = sofortpruefung(ws, "m2", [])
+    assert "kommt kaum" in a.gruende[0] and "Knapp" in b.gruende[0]
