@@ -386,6 +386,20 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
     return befund
 
 
+def _bericht_speichern(bericht: dict[str, Any], ordner: str | None) -> str | None:
+    import json
+    from pathlib import Path
+    try:
+        ziel = Path(ordner) if ordner else Path.home() / "Documents" / "Spatial-Kampagnen"
+        ziel.mkdir(parents=True, exist_ok=True)
+        datei = ziel / f"kampagne_{bericht['lauf']}.json"
+        with open(datei, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(bericht, fh, indent=1, ensure_ascii=False, default=str)
+        return str(datei)
+    except OSError:
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     """Funktionstest/Kampagne: python -m spatial_analyzer.messkampagne --ausgang ... --eingang ... --positionen 3"""
     import argparse
@@ -399,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timing", default="None", choices=sorted(TIMING_TEXTE))
     ap.add_argument("--positionen", type=int, default=3)
     ap.add_argument("--url", default="http://localhost:4735")
+    ap.add_argument("--berichtordner", default=None,
+                    help="Ordner fuer den Kampagnenbericht (Standard: Dokumente/Spatial-Kampagnen)")
     a = ap.parse_args(argv)
     punkte = sollzustand(a.ausgang, a.eingang, a.kalibrierdatei, a.timing)
     befunde: list[Messbefund] = []
@@ -423,6 +439,22 @@ def main(argv: list[str] | None = None) -> int:
         gut = sum(b.urteil == "gut" for b in befunde)
         anzeige.letzte = [f"Messung {i}: {'gut' if b.urteil == 'gut' else 'NICHT gut'}"
                           for i, b in enumerate(befunde, 1)]
+        bericht: dict[str, Any] = {"lauf": ws.lauf, "kalibrierdatei": a.kalibrierdatei,
+                                   "messungen": [{"titel": b.titel, "urteil": b.urteil, "gruende": b.gruende,
+                                                  "werte": b.werte} for b in befunde]}
+        try:
+            from . import kampagne_auswertung as ka
+            gute = [b.uuid for b in befunde if b.urteil == "gut" and b.uuid]
+            aw = ka.auswerten(ka.lies_kurven(ws, gute), gleiche_stelle=not a.kalibrierdatei)
+            anzeige.letzte += [""] + ka.seite(aw)
+            bericht["auswertung"] = ka.als_json(aw)
+        except Exception as x:  # noqa: BLE001 - Auswertung darf das Ergebnis der Messungen nicht verdecken
+            anzeige.letzte += ["", f"AUSWERTUNG nicht moeglich: {x}"]
+            bericht["auswertung_fehler"] = str(x)
+        bericht["protokoll"] = ws.protokoll
+        datei = _bericht_speichern(bericht, a.berichtordner)
+        if datei:
+            anzeige.letzte.append(f"   Bericht: {datei}")
         anzeige.zeige([f"ERGEBNIS: {gut} von {len(befunde)} Messungen gut.",
                        "   " + ("Alles in Ordnung." if gut == len(befunde)
                                 else "Nicht alle Messungen waren gut - Ursache klären, bevor ausgewertet wird."),

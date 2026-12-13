@@ -177,6 +177,14 @@
 
 **Stufe 2 Messen (13.12.2026):** Je Position wird ein Handgriff angesagt. Danach wartet Spatial auf genau eine neue Messung und prüft sie sofort, nur lesend: Rauschabstand ≥ 20 dB (Arbeitshypothese), 48 kHz, Timing-Referenz wie vorgegeben, kein FDW/MTW, Kette weiter im Sollzustand. Das Urteil lautet „gut“ oder „wiederholen“ mit dem Grund in einfachen Worten, nach höchstens 3 Versuchen Abbruch der Position. Die Messung gehört dem Nutzer und wird nicht verändert. Aufruf: `python -m spatial_analyzer.messkampagne`.
 
+**Stufe 3 Auswertung (`kampagne_auswertung.py`, 13.12.2026):** Die Auswertung ist beschreibend, ohne Korrekturvorschlag. Bei mehreren Positionen steht zuerst die Streuung je Frequenzbereich. Liegen alle Messungen an derselben Stelle, wird die Wiederholbarkeit bewertet.
+- **Bezug:** Jede Kurve wird auf ihren Pegel zwischen 500 Hz und 2 kHz bezogen. Der Gesamtpegel-Unterschied steht getrennt.
+- **Grenzen:** 3 und 6 dB, beides Arbeitshypothesen.
+- **Mittelung:** Ein Mittel mit Phase über Positionen ist ausgeschlossen. REW-Mittelwerte werden erst genutzt, wenn ihre Definition belegt ist.
+- **Daten:** Frequenzgang ohne Abrufparameter. Raster, Glättung und IR-Fenster jeder Messung stehen im Bericht.
+- **Bericht:** JSON unter Dokumente/Spatial-Kampagnen.
+- **Fehlversuche:** Sie werden sofort aus REW entfernt; ihre Kennwerte bleiben im Protokoll.
+
 ## 4. Dein konkreter Start-Auftrag für Phase 1
 Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein und setze **Phase 1** um:
 1. Lege die Projektstruktur (`spatial_analyzer/`, `tests/`, `docs/`, `pyproject.toml`, GitHub-Actions-CI für Ubuntu & Windows unter Python 3.12) an und speichere diese Spezifikation als `docs/SPECIFICATION.md`.
