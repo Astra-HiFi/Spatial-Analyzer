@@ -156,3 +156,34 @@ def test_kein_signal_wird_anders_erklaert_als_knapp():
         _klick(rew, 19.0)
         b = sofortpruefung(ws, "m2", [])
     assert "kommt kaum" in a.gruende[0] and "Knapp" in b.gruende[0]
+
+
+def test_fehlversuche_werden_entfernt_nur_gute_bleiben():
+    from spatial_analyzer.messkampagne import messen
+    rew, call = _fake_mit_liste()
+    rew.liste["0"] = {"uuid": "alt", "title": "Messung alt"}
+    rew.s["/measurements/alt"] = {"title": "Messung alt"}
+
+    def call2(method, path, body):
+        if method == "PUT" and path.startswith("/measurements/"):
+            u = path.split("/")[2]
+            for v in rew.liste.values():
+                if v["uuid"] == u:
+                    v["title"] = body["title"]
+            rew.s[path]["title"] = body["title"]
+            return None
+        if method == "DELETE":
+            u = path.split("/")[2]
+            for k in [k for k, v in rew.liste.items() if v["uuid"] == u]:
+                del rew.liste[k]
+            return None
+        return call(method, path, body)
+    folge = iter([12.0, 30.0])
+    with RewWorkspace(call2, warte_s=0, lauf="T") as ws:
+        b = messen(ws, sollzustand("Lautsprecher A", "Mic X", None), "Pos 1.",
+                   eingabe=lambda _: _klick(rew, next(folge)) or "", ausgabe=lambda _: None, kurzname="Pos1",
+                   warten=lambda bek: [u["uuid"] for u in rew.liste.values() if u["uuid"] not in bek])
+    titel = sorted(v["title"] for v in rew.liste.values())
+    assert b.urteil == "gut"
+    assert titel == ["Messung alt", "[SPATIAL T] Pos1 V2 gut"]
+    assert any(e["schritt"] == "fehlversuch_verworfen" for e in ws.protokoll)

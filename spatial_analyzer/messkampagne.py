@@ -326,7 +326,7 @@ class Anzeige:
 def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Callable[[str], str] | None = None,
            ausgabe: Callable[[str], None] = print, timing_soll: str = "None", max_versuche: int = 3,
            warten: Callable[[set[str]], list[str]] | None = None, kurzname: str | None = None,
-           anzeige: Anzeige | None = None, nummer: int = 1, von: int = 1) -> Messbefund:
+           anzeige: Anzeige | None = None, nummer: int = 1, von: int = 1, verwerfen: bool = True) -> Messbefund:
     """Eine Messposition: Handgriff ansagen, auf genau eine neue Messung warten, sofort pruefen.
     Die Messung gehoert dem Nutzer und wird nicht veraendert."""
     warten = warten or (lambda bek: warte_auf_messung(ws, bek))
@@ -371,6 +371,12 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
                 anzeige.zeige([])
             return befund
         anzeige.letzte = ["Letzte Messung: WIEDERHOLEN"] + [f"   {g}" for g in befund.gruende]
+        if verwerfen and befund.uuid and befund.uuid in ws.kampagne:
+            try:
+                ws.verwerfe_kampagnenmessung(befund.uuid, "; ".join(befund.gruende))
+                anzeige.letzte.append("   (Der Fehlversuch wurde aus REW entfernt.)")
+            except (RewStepError, ToolProfileError) as x:
+                anzeige.letzte.append(f"   (Fehlversuch konnte nicht entfernt werden: {x})")
     if 0 < nummer <= len(anzeige.status):
         anzeige.status[nummer - 1] = "abbruch"
     anzeige.letzte = [f"Messung {nummer}: ABGEBROCHEN nach {max_versuche} Versuchen."] + \

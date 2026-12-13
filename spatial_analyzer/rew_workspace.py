@@ -231,6 +231,18 @@ class RewWorkspace:
         self._log("kampagnenmessung_benannt", uuid=uuid, titel=titel)
         return titel
 
+    def verwerfe_kampagnenmessung(self, uuid: str, grund: str) -> None:
+        """Einen als 'wiederholen' beurteilten Kampagnen-Fehlversuch aus REW entfernen (Nutzervorgabe
+        13.12.2026: in REW stehen am Ende nur die guten Messungen). Nur Messungen dieser Sitzung;
+        Kennwerte bleiben im Protokoll."""
+        if uuid not in self.kampagne:
+            raise RewStepError(f"Messung {uuid} ist keine Kampagnenmessung dieser Sitzung - nicht entfernen")
+        self._erlaube("messung_loeschen")
+        self._t("DELETE", f"/measurements/{uuid}", None)
+        if any(str(m.get("uuid")) == uuid for m in self._liste().values()):
+            raise RewStepError(f"verwerfen {uuid}: Messung noch vorhanden")
+        self._log("fehlversuch_verworfen", uuid=uuid, titel=self.kampagne.pop(uuid), grund=grund)
+
     def _nur_eigene(self, uuid: str) -> None:
         if uuid not in self.eigene:
             raise RewStepError(f"Messung {uuid} ist nicht von dieser Arbeitsumgebung angelegt")
