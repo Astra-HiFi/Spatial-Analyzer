@@ -170,6 +170,11 @@
 5. Export-Review PR #81 (03.12.2026), ungeprüft: Die Sperrzeile ist nur für den KEFplayer belegt (er lehnt sie ab), keine universelle Schutzmaßnahme. Wie Equalizer APO die Sperrzeile `NICHT_FREIGEGEBEN:` einer Sichtungsdatei behandelt (Annahme: unbekannte Zeile wird ignoriert); die `Preamp`-Zeile bleibt dort aktiv, kann aber nur absenken (Filter `OFF`) und bleibt deshalb vorerst stehen.
 6. ~~REW-Filterübernahme: Umgang mit exakten Doppelten.~~ Entschieden 04.12.2026: `rew_filters.py` übernimmt exakte Doppelte standardmäßig beide (REW-Semantik, Wirkung addiert sich) und meldet sie; entfernt wird nur mit ausdrücklicher Bestätigung (`drop_exact_duplicates=True`). Die Anbindung an Produktivcode muss diese Bestätigung als bewusste Nutzerentscheidung führen.
 
+**Geführte Messkampagne, Stufe 1 Vorbereitung (`messkampagne.py`, 13.12.2026):** Spatial prüft den Sollzustand einer Kampagne: Abtastrate, Geräte, Kalibrierdatei, Messpegel ≤ −12 dBFS, Lautstärke-Schutz ≤ 85 dB, Sweep und Timing-Referenz.
+- **Was Spatial selbst setzt:** alles, was laut Werkzeugprofil belegt per API setzbar ist. Das läuft über `RewWorkspace.setze`: sichern, zurücklesen (bei verzögerter Übernahme bis 5 s), am Ende wiederherstellen.
+- **Was der Mensch tut:** Die Einstellungen unter `/measure/*` sind ohne REW Pro gesperrt. Sie sagt Spatial als einzelnen Handgriff an und prüft sie danach per Lesezugriff. Nicht belegte Funktionen fallen automatisch auf den Handgriff zurück.
+- **Start:** Die Kampagne startet erst, wenn kein Punkt mehr offen ist.
+
 ## 4. Dein konkreter Start-Auftrag für Phase 1
 Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein und setze **Phase 1** um:
 1. Lege die Projektstruktur (`spatial_analyzer/`, `tests/`, `docs/`, `pyproject.toml`, GitHub-Actions-CI für Ubuntu & Windows unter Python 3.12) an und speichere diese Spezifikation als `docs/SPECIFICATION.md`.

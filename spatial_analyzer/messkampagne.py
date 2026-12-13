@@ -1,0 +1,141 @@
+"""Gefuehrte REW-Messkampagne, Stufe 1: Vorbereitung (docs/SPECIFICATION.md Abschnitt 3.H).
+
+Spatial bringt REW in den Sollzustand einer Kampagne. Was laut Werkzeugprofil belegt per API
+setzbar ist, setzt Spatial selbst (ueber `RewWorkspace.setze`: sichern, zuruecklesen,
+am Ende wiederherstellen). Alles andere - z. B. Messpegel, Sweep und Schutz unter /measure/*,
+ohne REW Pro gesperrt - wird dem Menschen als ein einziger, verstaendlicher Handgriff angesagt
+und danach per Lesezugriff geprueft. Ist eine Funktion nicht belegt, faellt Spatial
+automatisch auf den Handgriff zurueck (fail-closed). Kein Sweep wird ausgeloest.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from .rew_workspace import RewStepError, RewWorkspace
+from .tool_profile import ToolProfileError
+
+MAX_PEGEL_DBFS = -12.0
+MAX_SPL_SCHUTZ_DB = 85  # Nutzerregel: hoechstens 85 dB SPL am Mikrofon
+
+
+@dataclass(frozen=True)
+class Pruefpunkt:
+    name: str
+    pfad: str
+    pruefe: Callable[[Any], bool]
+    anweisung: str
+    soll_wert: Any = None
+    funktion: str | None = None
+    methode: str = "POST"
+    hinweis_wenn_ok: str | None = None
+    beschreibe: Callable[[Any], str] = repr  # Ist-Zustand in Worten fuer den Menschen
+
+
+@dataclass
+class Ergebnis:
+    name: str
+    status: str  # ok | gesetzt | handgriff_ok | offen
+    ist: Any = None
+    meldung: str = ""
+
+
+@dataclass
+class Vorbereitung:
+    ergebnisse: list[Ergebnis] = field(default_factory=list)
+
+    @property
+    def bereit(self) -> bool:
+        return all(e.status != "offen" for e in self.ergebnisse)
+
+
+def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: str = "None",
+                sweep_laenge: str = "256k") -> list[Pruefpunkt]:
+    """Sollzustand einer Kampagne. kalibrierdatei=None: Funktionstest ohne Messmikrofon (kein akustischer Befund)."""
+    def kal_ok(v: Any) -> bool:
+        pfad = ((v or {}).get("calDataAllInputs") or {}).get("calFilePath", "")
+        return (pfad or "") == (kalibrierdatei or "")
+    return [
+        Pruefpunkt("Abtastrate 48 kHz", "/audio/samplerate", lambda v: float((v or {}).get("value", 0)) == 48000.0,
+                   "In REW: Einstellungen > Soundkarte > Abtastrate auf 48 kHz stellen.",
+                   {"value": 48000.0, "unit": "Hz"}, "audio_ausgang_samplerate",
+                   beschreibe=lambda v: f"{float((v or {}).get('value', 0)) / 1000:g} kHz"),
+        Pruefpunkt(f"Ausgang {ausgang}", "/audio/java/output-device", lambda v: (v or {}).get("device") == ausgang,
+                   f"In REW: Einstellungen > Soundkarte > Ausgabegeraet '{ausgang}' waehlen.",
+                   {"device": ausgang}, "audio_ausgang_samplerate", beschreibe=lambda v: f"'{(v or {}).get('device')}'"),
+        Pruefpunkt(f"Eingang {eingang}", "/audio/java/input-device", lambda v: (v or {}).get("device") == eingang,
+                   f"In REW: Einstellungen > Soundkarte > Eingabegeraet '{eingang}' waehlen.",
+                   {"device": eingang}, "audio_eingang_treiber", beschreibe=lambda v: f"'{(v or {}).get('device')}'"),
+        Pruefpunkt("Mikrofon-Kalibrierdatei", "/audio/input-cal", kal_ok,
+                   "In REW: Einstellungen > Kal.-Dateien > Mikrofon-Kalibrierdatei waehlen." if kalibrierdatei
+                   else "In REW: Einstellungen > Kal.-Dateien > Mikrofon-Kalibrierdatei leeren.",
+                   None, None, "PUT",
+                   None if kalibrierdatei else "Ohne Kalibrierdatei: nur Funktionstest, kein akustischer Befund.",
+                   beschreibe=lambda v: f"Datei '{((v or {}).get('calDataAllInputs') or {}).get('calFilePath') or 'keine'}'"),
+        Pruefpunkt(f"Messpegel hoechstens {MAX_PEGEL_DBFS:g} dBFS", "/measure/level",
+                   lambda v: float((v or {}).get("value", 0.0)) <= MAX_PEGEL_DBFS,
+                   f"In REW: Messen-Fenster oeffnen und den Pegel auf {MAX_PEGEL_DBFS:g} dBFS oder leiser stellen. Noch nicht starten.",
+                   beschreibe=lambda v: f"{(v or {}).get('value')} dBFS"),
+        Pruefpunkt(f"Lautstaerke-Schutz {MAX_SPL_SCHUTZ_DB} dB", "/measure/protection-options",
+                   lambda v: bool((v or {}).get("splLimitAbort")) and bool((v or {}).get("clippingAbort"))
+                   and int((v or {}).get("dBSPLLimit", 999)) <= MAX_SPL_SCHUTZ_DB,
+                   f"In REW: Messen-Fenster > Schutz: 'Abbruch bei SPL-Grenze' und 'Abbruch bei Uebersteuerung' "
+                   f"einschalten, Grenze {MAX_SPL_SCHUTZ_DB} dB.",
+                   beschreibe=lambda v: f"Grenze {(v or {}).get('dBSPLLimit')} dB, SPL-Abbruch {'an' if (v or {}).get('splLimitAbort') else 'aus'}, "
+                   f"Uebersteuerungs-Abbruch {'an' if (v or {}).get('clippingAbort') else 'aus'}"),
+        Pruefpunkt(f"Sweep {sweep_laenge}, 0-20000 Hz", "/measure/sweep/configuration",
+                   lambda v: (v or {}).get("length") == sweep_laenge and int((v or {}).get("startFrequency", -1)) == 0
+                   and int((v or {}).get("endFrequency", -1)) == 20000,
+                   f"In REW: Messen-Fenster > Laenge {sweep_laenge}, Start 0 Hz, Ende 20000 Hz.",
+                   beschreibe=lambda v: f"Laenge {(v or {}).get('length')}, {(v or {}).get('startFrequency')}-{(v or {}).get('endFrequency')} Hz"),
+        Pruefpunkt(f"Timing-Referenz {timing}", "/measure/timing/reference", lambda v: str(v) == timing,
+                   f"In REW: Messen-Fenster > Timing-Referenz auf '{timing}' stellen."),
+    ]
+
+
+def _setzbar(ws: RewWorkspace, p: Pruefpunkt) -> bool:
+    if p.funktion is None or p.soll_wert is None:
+        return False
+    try:
+        ws.profil.require(p.funktion, ws.version)
+        return True
+    except ToolProfileError:
+        return False
+
+
+def vorbereiten(ws: RewWorkspace, punkte: list[Pruefpunkt], eingabe: Callable[[str], str] = input,
+                ausgabe: Callable[[str], None] = print, max_versuche: int = 3) -> Vorbereitung:
+    """Jeden Prueftpunkt lesen; setzen (belegt) oder als Handgriff ansagen und nachpruefen."""
+    erg = Vorbereitung()
+    for p in punkte:
+        ist = ws._lies(p.pfad)
+        if p.pruefe(ist):
+            erg.ergebnisse.append(Ergebnis(p.name, "ok", ist, p.hinweis_wenn_ok or ""))
+            ausgabe(f"OK   {p.name}" + (f"  ({p.hinweis_wenn_ok})" if p.hinweis_wenn_ok else ""))
+            continue
+        if _setzbar(ws, p):
+            try:
+                ist = ws.setze(p.pfad, p.soll_wert, p.funktion, p.methode)  # type: ignore[arg-type]
+                if p.pruefe(ist):
+                    erg.ergebnisse.append(Ergebnis(p.name, "gesetzt", ist, "von Spatial eingestellt"))
+                    ausgabe(f"OK   {p.name}  (von Spatial eingestellt)")
+                    continue
+            except RewStepError as x:
+                ausgabe(f"...  {p.name}: Einstellen per Spatial gescheitert ({x}) - bitte von Hand.")
+        for versuch in range(1, max_versuche + 1):
+            ausgabe(f"TUN  {p.anweisung}")
+            eingabe("     Fertig? Enter druecken. ")
+            ist = ws._lies(p.pfad)
+            if p.pruefe(ist):
+                erg.ergebnisse.append(Ergebnis(p.name, "handgriff_ok", ist, f"nach Versuch {versuch}"))
+                ausgabe(f"OK   {p.name}")
+                break
+            ausgabe(f"NOCH NICHT: {p.name} - in REW steht noch: {p.beschreibe(ist)}.")
+        else:
+            erg.ergebnisse.append(Ergebnis(p.name, "offen", ist, "nach Handgriff nicht erreicht"))
+            ausgabe(f"OFFEN {p.name} - die Kampagne startet nicht, solange das offen ist.")
+    ws._log("vorbereitung", ergebnisse=[e.__dict__ for e in erg.ergebnisse], bereit=erg.bereit)
+    ausgabe("BEREIT fuer die erste Messung." if erg.bereit else "NICHT BEREIT - siehe OFFEN oben.")
+    return erg

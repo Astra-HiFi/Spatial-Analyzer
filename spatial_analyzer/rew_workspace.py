@@ -94,6 +94,8 @@ class RewWorkspace:
         self.reste: dict[str, str] = {}  # uuid -> Titel (Spatial-Reste frueherer Laeufe, unberuehrt)
         self.profil = profil or load_profile(REW_PROFIL)
         self._warte_s, self._max_warten_s = warte_s, max_warten_s
+        self._setz_warten_s = min(5.0, max_warten_s)
+        self._methode: dict[str, str] = {}
         self.version = ""
         self.eigene: dict[str, str] = {}  # uuid -> Titel
         self._gesichert: dict[str, Any] = {}
@@ -123,8 +125,14 @@ class RewWorkspace:
                 fehler.append(f"loeschen {uuid}: {x}")
         for pfad, wert in reversed(list(self._gesichert.items())):
             try:
-                self._t("POST", pfad, wert)
-                ok = _key(self._t("GET", pfad, None)) == _key(wert)
+                self._t(self._methode.get(pfad, "POST"), pfad, wert)
+                ok = False
+                t0 = time.monotonic()
+                while not ok:
+                    ok = _key(self._t("GET", pfad, None)) == _key(wert)
+                    if ok or time.monotonic() - t0 >= self._setz_warten_s:
+                        break
+                    time.sleep(min(self._warte_s, 0.2) or 0.01)
             except Exception as x:  # noqa: BLE001
                 ok = False
                 fehler.append(f"wiederherstellen {pfad}: {x}")
@@ -216,8 +224,10 @@ class RewWorkspace:
             raise RewStepError(f"Messung {uuid} ist nicht von dieser Arbeitsumgebung angelegt")
 
     # ---------------------------------------------------------------- Operationen
-    def setze(self, pfad: str, wert: Any, funktion: str) -> Any:
-        """Einstellung setzen (vorher sichern), zuruecklesen; Abweichung -> RewStepError."""
+    def setze(self, pfad: str, wert: Any, funktion: str, methode: str = "POST") -> Any:
+        """Einstellung setzen (vorher sichern), zuruecklesen; Abweichung -> RewStepError.
+        REW uebernimmt manche Einstellungen verzoegert (HTTP 202, z. B. Geraete, Abtastrate):
+        Ruecklesen wird bis zu 5 s (hoechstens max_warten_s) wiederholt, bis der Wert passt."""
         self._erlaube(funktion)
         if pfad.startswith("/measurements/"):
             idx = pfad.split("/")[2]
@@ -225,14 +235,20 @@ class RewWorkspace:
             self._nur_eigene(uuid)
         elif pfad not in self._gesichert:
             self._gesichert[pfad] = self._t("GET", pfad, None)
-        self._t("POST", pfad, wert)
-        zurueck = self._t("GET", pfad, None)
+            self._methode[pfad] = methode
+        self._t(methode, pfad, wert)
+        t0 = time.monotonic()
+        while True:
+            zurueck = self._t("GET", pfad, None)
+            if isinstance(wert, dict) and isinstance(zurueck, dict):
+                abw = {k: (v, zurueck.get(k)) for k, v in wert.items() if not _gleich(v, zurueck.get(k))}
+            else:
+                abw = {} if _gleich(wert, zurueck) else {"wert": (wert, zurueck)}
+            if not abw or time.monotonic() - t0 >= self._setz_warten_s:
+                break
+            time.sleep(min(self._warte_s, 0.2) or 0.01)
         self._pruefe_meldungen(f"setze {pfad}")
         self._log("setze", pfad=pfad, wert=wert, zurueck=zurueck)
-        if isinstance(wert, dict) and isinstance(zurueck, dict):
-            abw = {k: (v, zurueck.get(k)) for k, v in wert.items() if not _gleich(v, zurueck.get(k))}
-        else:
-            abw = {} if _gleich(wert, zurueck) else {"wert": (wert, zurueck)}
         if abw:
             raise RewStepError(f"setze {pfad}: Ruecklesen weicht ab {abw}")
         return zurueck

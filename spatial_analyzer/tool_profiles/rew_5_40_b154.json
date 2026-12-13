@@ -320,6 +320,61 @@
    "kennungen": [
     "mcmd:Generate minimum phase"
    ]
+  },
+  "audio_ausgang_samplerate": {
+   "status": "belegt",
+   "zugriff": "POST /audio/java/output-device {'device': name}, POST /audio/samplerate {'value': Hz, 'unit': 'Hz'}",
+   "datengrundlage": "globale Audioeinstellungen; REW antwortet 202 und uebernimmt verzoegert (< 1,5 s)",
+   "pflichtzustand": "vorher sichern; nach dem Setzen bis 5 s zuruecklesen; am Ende wiederherstellen",
+   "fallen": [
+    "Bluetooth-Geraete koennen von REW selbst umgeschaltet werden (Neuverbindung): vor jeder Messung erneut pruefen"
+   ],
+   "beleg": "externe Kontrollinstanz 13.12.2026: Wechsel Ausgang JBL->Realtek->JBL und 48->44,1->48 kHz, zurueckgelesen und wiederhergestellt",
+   "kennungen": [
+    "path:POST /audio/java/output-device",
+    "path:POST /audio/samplerate"
+   ]
+  },
+  "audio_eingang_treiber": {
+   "status": "unbelegt",
+   "zugriff": "POST /audio/java/input-device, POST /audio/driver",
+   "datengrundlage": "offen: nur Schreiben des gleichen Werts angenommen (13.12.2026), kein Wechsel geprueft",
+   "pflichtzustand": "-",
+   "fallen": [],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /audio/java/input-device",
+    "path:POST /audio/driver"
+   ]
+  },
+  "eingangskalibrierung": {
+   "status": "belegt",
+   "zugriff": "PUT /audio/input-cal {calDataAllInputs: {calFilePath, ...}}",
+   "datengrundlage": "globale Eingangskalibrierung (Datei, dBFS bei 94 dB SPL)",
+   "pflichtzustand": "Methode PUT; vorher sichern, nachher wiederherstellen",
+   "fallen": [
+    "Kalibrierpfade stehen nicht in der .mdat, nur im MeasurementSummary (micCalPath)"
+   ],
+   "beleg": "externe Kontrollinstanz 13.12.2026 (Z7 T0: Pfad gesetzt, Wirkung belegt, zurueckgesetzt)",
+   "kennungen": [
+    "path:PUT /audio/input-cal"
+   ]
+  },
+  "messeinstellungen_api": {
+   "status": "gesperrt",
+   "zugriff": "POST /measure/level, /measure/sweep/configuration, /measure/protection-options, /measure/timing/reference",
+   "datengrundlage": "-",
+   "pflichtzustand": "Handgriff in der REW-Oberflaeche ansagen, danach per GET pruefen",
+   "fallen": [
+    "/measure/level antwortet ohne REW Pro mit HTTP 401; die uebrigen /measure-Schreibpfade gelten bis zum Beleg ebenso als gesperrt"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /measure/level",
+    "path:POST /measure/sweep/configuration",
+    "path:POST /measure/protection-options",
+    "path:POST /measure/timing/reference"
+   ]
   }
  }
 }
