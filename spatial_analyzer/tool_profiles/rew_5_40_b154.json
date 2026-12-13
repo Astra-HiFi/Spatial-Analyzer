@@ -138,10 +138,14 @@
   },
   "minimum_phase_version": {
    "status": "unbelegt",
-   "zugriff": "POST /measurements/{id}/command {'command':'Minimum phase version'}",
+   "zugriff": "POST /measurements/{id}/command {'command':'Minimum phase version','parameters':{'append lf tail':b,'append hf tail':b,'include cal':b,'replicate data':b}}",
    "datengrundlage": "offen (Validierung geplant)",
    "pflichtzustand": "-",
-   "fallen": [],
+   "fallen": [
+    "alle vier Parameter Pflicht, sonst HTTP 400 ohne Wirkung",
+    "'Excess phase version' liefert eigenes Raster (Start 2,197 Hz) und eigenes Fenster (Tukey 0,01)",
+    "'Generate minimum phase' erzeugt keine neue Messung (wirkt vermutlich an der Messung selbst) - nie an Anwenderdaten"
+   ],
    "beleg": "-",
    "kennungen": [
     "mcmd:Minimum phase version"
@@ -272,6 +276,21 @@
     "mcmd:Response copy"
    ],
    "eingang_unveraendert": true
+  },
+  "messung_starten_api": {
+   "status": "gesperrt",
+   "zugriff": "POST /measure/command, POST /measure/level u. a. /measure/*",
+   "datengrundlage": "-",
+   "pflichtzustand": "Messung startet der Nutzer per Klick in REW; Spatial erkennt, liest und prueft die neue Messung",
+   "fallen": [
+    "HTTP 401 in REW ohne Pro-Lizenz: automatisierte Sweep-Messungen per API sind laut REW-API-Dokumentation eine Pro-Funktion",
+    "Ab Pro-Lizenz neu zu belegen (Pegel <= 85 dB SPL, Schutzoptionen)"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /measure/command",
+    "path:POST /measure/level"
+   ]
   }
  }
 }
