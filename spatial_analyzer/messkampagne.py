@@ -352,8 +352,14 @@ def main(argv: list[str] | None = None) -> int:
             befunde.append(messen(ws, punkte, ansage, timing_soll=a.timing, kurzname=f"Pos{i}",
                                   anzeige=anzeige, nummer=i, von=a.positionen))
         gut = sum(b.urteil == "gut" for b in befunde)
-        anzeige.zeige([f"FERTIG  {gut} von {len(befunde)} Messungen gut.",
-                       "   Die Messungen stehen in REW unter '[SPATIAL ...] Pos...'."])
+        anzeige.letzte = [f"Messung {i}: {'gut' if b.urteil == 'gut' else 'NICHT gut'}"
+                          for i, b in enumerate(befunde, 1)]
+        anzeige.zeige([f"ERGEBNIS: {gut} von {len(befunde)} Messungen gut.",
+                       "   " + ("Alles in Ordnung." if gut == len(befunde)
+                                else "Nicht alle Messungen waren gut - Ursache klären, bevor ausgewertet wird."),
+                       "   In REW heißen die Messungen '[SPATIAL ...] Pos1', 'Pos2' usw.",
+                       "",
+                       "Fertig. Zum Schließen eine beliebige Taste drücken."])
     return 0 if gut == len(befunde) else 1
 
 
