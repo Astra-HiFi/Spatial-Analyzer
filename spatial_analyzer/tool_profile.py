@@ -63,6 +63,8 @@ def validate_profile(data: dict[str, Any]) -> list[str]:
             fehler.append(f"{name}: 'belegt' ohne Beleg")
         if not isinstance(e.get("fallen", []), list):
             fehler.append(f"{name}: 'fallen' ist keine Liste")
+        if not isinstance(e.get("kennungen", []), list):
+            fehler.append(f"{name}: 'kennungen' ist keine Liste")
     return fehler
 
 
