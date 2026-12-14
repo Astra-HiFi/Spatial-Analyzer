@@ -63,6 +63,7 @@
   - (b) Paket D Modalfit, löst die Grenze „länger abklingende Nachbarmode“ aus PR #53.
   - (c) Fahrzeugprofil mit Druckkammergrenze (kein Modenmodell unter der ersten Innenraummode).
   - Gate-Flags für den rew-distortion-analyzer (dort Issue #2, eigener Auftrag): `MIC_DISTORTION_DOMINANT`, `NOISE_LIMITED`, `FUNDAMENTAL_DIP_ARTIFACT`.
+- **Ausnahme Review PR #209 (14.12.2026, Projektleiter Opus, Nutzer einverstanden):** Der Kleinfix „Messkampagne wartet auf REW-API“ (34 Zeilen plus 3 Tests, nur `GET /version` vor dem Start, kein Kern, Gate oder Export) wurde nach grüner CI ohne Sonnet-Review gemergt. Die Risiken hat der Projektleiter selbst geprüft: Verbindungsfehler werden abgefangen, eine Antwort ungleich 200 führt zum Weiterwarten, eine nicht lokale URL bleibt gesperrt. Offener Schönheitsfehler: Strg+C während des Wartens zeigt einen Traceback. Er geht in den nächsten Messkampagnen-PR und wird dort mit reviewt. Kein Präzedenzfall: Das Vier-Augen-Prinzip (Abschnitt 2) gilt weiter für jedes Paket.
 
 ## 1. Rollen & Zuständigkeiten
 
