@@ -10,10 +10,12 @@ automatisch auf den Handgriff zurueck (fail-closed). Kein Sweep wird ausgeloest.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from .rew_client import local_http_session, require_local_base_url
 from .rew_workspace import RewStepError, RewWorkspace
 from .tool_profile import ToolProfileError
 
@@ -532,6 +534,34 @@ def _bericht_speichern(bericht: dict[str, Any], ordner: str | None) -> str | Non
         return None
 
 
+
+def rew_erreichbar(url: str, timeout_s: float = 2.0) -> bool:
+    """True, wenn die REW-API unter `url` auf GET /version antwortet."""
+    try:
+        r = local_http_session().get(f"{require_local_base_url(url)}/version", timeout=timeout_s)
+    except OSError:  # requests.ConnectionError/Timeout erben von OSError
+        return False
+    return r.status_code == 200
+
+
+def warte_auf_rew(url: str, max_warten_s: float, *, pruefe: Callable[[str], bool] = rew_erreichbar,
+                  schlafe: Callable[[float], None] = time.sleep, takt_s: float = 2.0) -> bool:
+    """Wartet, bis REW mit laufendem API-Server erreichbar ist (REW startet langsamer als das Skript)."""
+    if pruefe(url):
+        return True
+    print(f"Warte auf REW (API-Server {url}) ... REW starten bzw. Startdialog schliessen. "
+          f"Hoechstens {max_warten_s:.0f} s, Abbruch mit Strg+C.", flush=True)
+    gewartet = 0.0
+    while gewartet < max_warten_s:
+        schlafe(takt_s)
+        gewartet += takt_s
+        if pruefe(url):
+            print("REW erreichbar.", flush=True)
+            return True
+    print(f"FEHLER REW-API unter {url} nach {max_warten_s:.0f} s nicht erreichbar. "
+          "REW starten, API-Server pruefen (Einstellungen > API, Port 4735) und neu aufrufen.", flush=True)
+    return False
+
 def main(argv: list[str] | None = None) -> int:
     """Funktionstest/Kampagne: python -m spatial_analyzer.messkampagne --ausgang ... --eingang ... --positionen 3"""
     import argparse
@@ -546,11 +576,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="Timing-Referenz (Standard akustisch: Laufzeiten bleiben vergleichbar)")
     ap.add_argument("--positionen", type=int, default=3)
     ap.add_argument("--url", default="http://localhost:4735")
+    ap.add_argument("--rew-warten", type=float, default=180.0,
+                    help="Sekunden, die auf den REW-API-Server gewartet wird (REW spaeter geoeffnet)")
     ap.add_argument("--berichtordner", default=None,
                     help="Ordner fuer den Kampagnenbericht (Standard: Dokumente/Spatial-Kampagnen)")
     a = ap.parse_args(argv)
     punkte = sollzustand(a.ausgang, a.eingang, a.kalibrierdatei, a.timing)
     befunde: list[Messbefund] = []
+    if not warte_auf_rew(a.url, a.rew_warten):
+        return 3
     with RewWorkspace(http_transport(a.url)) as ws:
         if not vorbereiten(ws, punkte).bereit:
             return 2

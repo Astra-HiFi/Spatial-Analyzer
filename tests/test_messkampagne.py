@@ -243,3 +243,28 @@ def test_verzerrungskompensation_muss_neutral_sein_und_checkliste_wird_protokoll
         windows_checkliste(ws, eingabe=lambda _: "", ausgabe=lambda _: None)
     assert [e.name for e in v.ergebnisse if e.status == "offen"] == ["Keine Eingangs-Verzerrungskompensation"]
     assert any(e["schritt"] == "checkliste_ausserhalb_rew" for e in ws.protokoll)
+
+
+def test_warte_auf_rew_wartet_bis_erreichbar(capsys):
+    from spatial_analyzer.messkampagne import warte_auf_rew
+
+    antworten = iter([False, False, True])
+    schlaefe: list[float] = []
+    assert warte_auf_rew("http://localhost:4735", 10, pruefe=lambda _u: next(antworten), schlafe=schlaefe.append)
+    assert schlaefe == [2.0, 2.0]
+    assert "REW erreichbar" in capsys.readouterr().out
+
+
+def test_warte_auf_rew_gibt_nach_frist_auf(capsys):
+    from spatial_analyzer.messkampagne import warte_auf_rew
+
+    schlaefe: list[float] = []
+    assert not warte_auf_rew("http://localhost:4735", 5, pruefe=lambda _u: False, schlafe=schlaefe.append)
+    assert len(schlaefe) == 3
+    assert "nicht erreichbar" in capsys.readouterr().out
+
+
+def test_rew_erreichbar_ohne_server_false():
+    from spatial_analyzer.messkampagne import rew_erreichbar
+
+    assert rew_erreichbar("http://localhost:1", timeout_s=0.5) is False
