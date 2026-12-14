@@ -192,6 +192,14 @@
 - **Nullvergleich:** Zwei Kampagnen ohne Änderung, neu aufgebaut (`--null A B`). Grund: Die Streuung innerhalb einer Kampagne erfasst die Aufbau-Streuung nicht. Beleg 14.12.2026: zwei JBL-Funktionstests ohne bewusste Änderung zeigten Bass −2,2 dB bei 1 dB Schwelle. Ohne Nullvergleich ist jedes Urteil „VORLÄUFIG“. Fehlt dem Nullvergleich in einem Bereich ein Wert, lautet das Urteil dort „keine Daten“ (fail-closed).
 - **Identitätsprobe:** Ein Bericht gegen sich selbst ergibt in jedem Bereich 0,0 dB und „keine belegte Änderung“ (real geprüft 14.12.2026).
 - Aufruf: `python -m spatial_analyzer.kampagne_vergleich [vorher.json nachher.json] [--null A B]`; ohne Dateien die zwei neuesten Berichte unter Dokumente/Spatial-Kampagnen.
+- **Erstbeleg 14.12.2026 (JBL Clip 5, Laptop-Mikrofon, Läufe 082143/082437/082930):** Der Nullvergleich (Lautsprecher an der Wand hochgehoben und zurückgestellt) ergab zwischen 60 Hz und 10 kHz höchstens 0,6 dB, im Tiefbass 3,2 dB. Der Wand-Effekt (20 cm näher an die Wand) ist damit belegt: Bass +3,2 dB, Grundton +4,1 dB, Mitten −2,7 dB, Höhen −3,1 dB, Brillanz −2,7 dB; Tiefbass nicht belegt. Die Mindestschwelle von 1 dB bleibt.
+
+**Ablauf-Korrekturen nach Nutzertest (14.12.2026):**
+- **Feste Lautstärke:** Die erste Position dient als Pegelprobe. Ab der ersten guten Messung rät Spatial nie mehr „lauter stellen“, sondern Ruhe herstellen und wiederholen oder neu starten. Vorher stand der Rat mitten in der Kampagne im Widerspruch zur Checkliste und hätte die Vergleichbarkeit zerstört.
+- **Messung vor Enter:** Misst der Nutzer in REW, während Spatial noch auf das Enter der Checkliste wartet, kommt eine Warnung: Diese Messungen zählen nicht und bleiben unverändert in REW.
+- **Fenster:** REW und Spatial werden gleich nach dem Verbindungsaufbau nebeneinander angeordnet, nicht erst nach der Checkliste.
+- **Strg+C:** Abbruch mit kurzer Meldung und Exit 130 statt Traceback. Der Workspace setzt seine Einstellungen beim Verlassen zurück. Die Meldung sagt nur, was das Protokoll belegt: zurückgesetzt, unvollständig (mit Fehlern) oder Abbruch vor dem Aufräumen (in REW prüfen).
+- **Knappe Pegelprobe:** Ist die erste gute Messung knapp, nennt Spatial die letzte Gelegenheit zum Lauterstellen (Strg+C, lauter, neu starten).
 
 ## 4. Dein konkreter Start-Auftrag für Phase 1
 Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein und setze **Phase 1** um:

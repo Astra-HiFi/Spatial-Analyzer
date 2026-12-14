@@ -268,3 +268,105 @@ def test_rew_erreichbar_ohne_server_false():
     from spatial_analyzer.messkampagne import rew_erreichbar
 
     assert rew_erreichbar("http://localhost:1", timeout_s=0.5) is False
+
+
+def test_checkliste_warnt_bei_messung_vor_enter():
+    from spatial_analyzer.messkampagne import windows_checkliste
+    rew, call = _fake_mit_liste()
+    texte: list[str] = []
+    with RewWorkspace(call, warte_s=0) as ws:
+        windows_checkliste(ws, eingabe=lambda _: _klick(rew, 25.0) or "", ausgabe=texte.append)
+    assert any("ACHTUNG" in t and "zählen nicht" in t for t in texte)
+    assert any(e["schritt"] == "messungen_vor_start" for e in ws.protokoll)
+
+
+def test_checkliste_ohne_fruehe_messung_keine_warnung():
+    from spatial_analyzer.messkampagne import windows_checkliste
+    rew, call = _fake_mit_liste()
+    texte: list[str] = []
+    with RewWorkspace(call, warte_s=0) as ws:
+        windows_checkliste(ws, eingabe=lambda _: "", ausgabe=texte.append)
+    assert not any("ACHTUNG" in t for t in texte)
+
+
+def test_feste_lautstaerke_raet_nie_lauter():
+    from spatial_analyzer.messkampagne import Anzeige, messen
+    rew, call = _fake_mit_liste()
+    folge = iter([19.0, 9.0, 21.0])
+    gesehen: list[str] = []
+    with RewWorkspace(call, warte_s=0) as ws:
+        b = messen(ws, sollzustand("Lautsprecher A", "Mic X", None), "Pos 2.",
+                   eingabe=lambda _: _klick(rew, next(folge)) or "",
+                   ausgabe=lambda _: None, anzeige=Anzeige(gesehen.append), lautstaerke_fest=True,
+                   verwerfen=False, warten=lambda bek: [u["uuid"] for u in rew.liste.values() if u["uuid"] not in bek])
+    alles = "\n".join(gesehen)
+    assert b.urteil == "gut"
+    assert "NICHT verstellen" in alles
+    assert "lauter stellen." not in alles and "deutlich lauter" not in alles
+    assert "knapp" in alles and "nicht mehr verstellen" in alles
+
+
+def test_ohne_feste_lautstaerke_pegelprobe_darf_lauter_raten():
+    from spatial_analyzer.messkampagne import _rat_bei_fester_lautstaerke, sofortpruefung
+    rew, call = _fake_mit_liste()
+    with RewWorkspace(call, warte_s=0) as ws:
+        _klick(rew, 19.0)
+        b = sofortpruefung(ws, "m1", [])
+    assert "lauter stellen" in b.gruende[0]
+    assert "NICHT verstellen" in _rat_bei_fester_lautstaerke(b.gruende)[0]
+
+
+def test_strg_c_ohne_traceback(monkeypatch, capsys):
+    from spatial_analyzer import messkampagne as mk
+
+    def abbruch(*_a, **_k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(mk, "warte_auf_rew", abbruch)
+    assert mk.main(["--ausgang", "A", "--eingang", "B"]) == 130
+    assert "Abgebrochen mit Strg+C" in capsys.readouterr().out
+
+
+def test_strg_c_im_arbeitsbereich_setzt_zurueck_und_meldet_belegt():
+    from spatial_analyzer.messkampagne import abbruch_meldung
+    rew = FakeRew()
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
+    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    vorher = rew.s["/audio/samplerate"]
+    ws = RewWorkspace(rew, warte_s=0)
+    try:
+        with ws:
+            vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
+                        ausgabe=lambda _: None, max_versuche=1)
+            assert rew.s["/audio/samplerate"] != vorher  # Spatial hat 48 kHz gesetzt
+            raise KeyboardInterrupt
+    except KeyboardInterrupt:
+        pass
+    assert rew.s["/audio/samplerate"] == vorher
+    assert any(e["schritt"] == "wiederhergestellt" and e["ok"] for e in ws.protokoll)
+    assert "zurückgesetzt" in abbruch_meldung(ws.protokoll)
+
+
+def test_abbruch_meldung_behauptet_nur_belegtes():
+    from spatial_analyzer.messkampagne import abbruch_meldung
+    assert "bevor Spatial fertig aufräumen" in abbruch_meldung([{"schritt": "start"}])
+    m = abbruch_meldung([{"schritt": "ende", "fehler": ["wiederherstellen /x: Ruecklesen weicht ab"]}])
+    assert "UNVOLLSTÄNDIG" in m and "/x" in m and "zurückgesetzt;" not in m
+
+
+def test_kaum_an_bei_fester_lautstaerke_behaelt_geraetehinweis():
+    from spatial_analyzer.messkampagne import _rat_bei_fester_lautstaerke
+    g = _rat_bei_fester_lautstaerke(["Ton kommt kaum an (8.0 dB, nötig 20.0 dB). -> Lautsprecher deutlich lauter"])[0]
+    assert "Bluetooth" in g and "NICHT verstellen" in g and "deutlich lauter" not in g
+
+
+def test_checkliste_ohne_lesbare_liste_keine_warnung():
+    from spatial_analyzer.messkampagne import windows_checkliste
+    rew, call = _fake_mit_liste()
+    texte: list[str] = []
+    with RewWorkspace(call, warte_s=0) as ws:
+        def kaputt():
+            raise RuntimeError("REW antwortet nicht")
+        ws._liste = kaputt  # type: ignore[method-assign]
+        windows_checkliste(ws, eingabe=lambda _: "", ausgabe=texte.append)
+        del ws._liste
+    assert not any("ACHTUNG" in t for t in texte)

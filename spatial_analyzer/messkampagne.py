@@ -10,6 +10,7 @@ automatisch auf den Handgriff zurueck (fail-closed). Kein Sweep wird ausgeloest.
 
 from __future__ import annotations
 
+import argparse
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -212,8 +213,23 @@ def windows_checkliste(ws: RewWorkspace, eingabe: Callable[[str], str] = input,
     ausgabe("Ausserhalb von REW (kann Spatial nicht lesen) - bitte einmal pruefen:")
     for i, punkt in enumerate(WINDOWS_CHECKLISTE, 1):
         ausgabe(f"  {i}. {punkt}")
+    vorher = _messungs_ids(ws)
     eingabe("Alles erledigt? Enter druecken. ")
     ws._log("checkliste_ausserhalb_rew", punkte=list(WINDOWS_CHECKLISTE), bestaetigt=True)
+    nachher = _messungs_ids(ws)
+    zu_frueh = sorted(nachher - vorher) if vorher is not None and nachher is not None else []
+    if zu_frueh:  # Nutzertest 14.12.2026: 7 Messungen in REW, waehrend Spatial noch auf Enter wartete
+        ausgabe(f"ACHTUNG In REW wurde schon gemessen ({len(zu_frueh)} Messung(en)), während Spatial noch auf "
+                "Enter wartete. Diese Messungen zählen nicht und bleiben unverändert in REW. "
+                "Ab jetzt erst nach der Ansage hier messen.")
+        ws._log("messungen_vor_start", anzahl=len(zu_frueh))
+
+
+def _messungs_ids(ws: RewWorkspace) -> set[str] | None:
+    try:
+        return {str(m.get("uuid")) for m in (ws._liste() or {}).values()}
+    except Exception:  # noqa: BLE001 - nur ein Hinweis, nie ein Abbruchgrund
+        return None
 
 
 #: Begruendung: Bluetooth- und USB-Latenz schwankt; ohne Timing-Referenz sind Laufzeiten zwischen
@@ -457,12 +473,33 @@ class Anzeige:
             self.ausgabe(z)
 
 
+#: Ab der ersten guten Messung einer Kampagne bleibt die Lautstaerke fest (Nutzertest 14.12.2026:
+#: "lauter stellen" mitten in der Kampagne macht Positionen und Vorher/Nachher unvergleichbar).
+#: Bis dahin dient die erste Position als Pegelprobe; ihre Fehlversuche werden verworfen.
+RAT_LAUTSTAERKE_FEST = ("-> Lautstärke NICHT verstellen (sonst sind die Messungen nicht vergleichbar). Ruhe "
+                        "herstellen; Lautsprecher noch an und verbunden? Dann wiederholen. Reicht es nicht: "
+                        "Strg+C, lauter stellen, Kampagne neu starten.")
+
+
+def _rat_bei_fester_lautstaerke(gruende: list[str]) -> list[str]:
+    neu = []
+    for g in gruende:
+        if g.startswith("Knapp zu leise"):
+            g = g.split(" -> ")[0] + " " + RAT_LAUTSTAERKE_FEST
+        elif g.startswith("Ton kommt kaum an"):
+            g = (g.split(" -> ")[0] + " Lautsprecher aus, im Standby oder Bluetooth getrennt? " + RAT_LAUTSTAERKE_FEST)
+        neu.append(g)
+    return neu
+
+
 def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Callable[[str], str] | None = None,
            ausgabe: Callable[[str], None] = print, timing_soll: str = "Acoustic", max_versuche: int = 3,
            warten: Callable[[set[str]], list[str]] | None = None, kurzname: str | None = None,
-           anzeige: Anzeige | None = None, nummer: int = 1, von: int = 1, verwerfen: bool = True) -> Messbefund:
+           anzeige: Anzeige | None = None, nummer: int = 1, von: int = 1, verwerfen: bool = True,
+           lautstaerke_fest: bool = False) -> Messbefund:
     """Eine Messposition: Handgriff ansagen, auf genau eine neue Messung warten, sofort pruefen.
-    Die Messung gehoert dem Nutzer und wird nicht veraendert."""
+    Die Messung gehoert dem Nutzer und wird nicht veraendert. `lautstaerke_fest`: eine fruehere
+    Position war gut - dann nie "lauter stellen" raten."""
     warten = warten or (lambda bek: warte_auf_messung(ws, bek))
     anzeige = anzeige or Anzeige(ausgabe)
     if 0 < nummer <= len(anzeige.status):
@@ -489,6 +526,8 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
             anzeige.letzte = [f"Letzte Messung: WIEDERHOLEN - {befund.gruende[0]}"]
             continue
         befund = sofortpruefung(ws, neu[0], punkte, timing_soll)
+        if lautstaerke_fest:
+            befund.gruende = _rat_bei_fester_lautstaerke(befund.gruende)
         if kurzname:
             try:
                 befund.titel = ws.benenne_kampagnenmessung(neu[0], f"{kurzname} V{versuch} {befund.urteil}")
@@ -498,7 +537,13 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
             snr = befund.werte["signalToNoisedB"]
             anzeige.letzte = [f"Messung {nummer}: GUT ({snr:.1f} dB Rauschabstand)."]
             if snr < MIN_SNR_DB + KNAPP_DB:
-                anzeige.letzte.append("   Das war knapp. -> Für die nächste Messung den Lautsprecher etwas lauter stellen.")
+                if lautstaerke_fest:
+                    anzeige.letzte.append("   Das war knapp. Lautstärke trotzdem nicht mehr verstellen - sonst sind "
+                                          "die Messungen nicht vergleichbar. Auf Ruhe achten.")
+                else:  # Pegelprobe: jetzt ist Lauterstellen noch billig
+                    anzeige.letzte.append("   Das war knapp. Jetzt ist die letzte Gelegenheit: Strg+C, Lautsprecher "
+                                          "etwas lauter, Kampagne neu starten. Sonst Lautstärke ab jetzt nicht "
+                                          "mehr verstellen.")
             if 0 < nummer <= len(anzeige.status):
                 anzeige.status[nummer - 1] = "gut"
             if anzeige.leeren is None:
@@ -564,10 +609,6 @@ def warte_auf_rew(url: str, max_warten_s: float, *, pruefe: Callable[[str], bool
 
 def main(argv: list[str] | None = None) -> int:
     """Funktionstest/Kampagne: python -m spatial_analyzer.messkampagne --ausgang ... --eingang ... --positionen 3"""
-    import argparse
-
-    from .rew_workspace import http_transport
-
     ap = argparse.ArgumentParser(description="Gefuehrte REW-Messkampagne (Vorbereitung + Messen mit Sofortpruefung)")
     ap.add_argument("--ausgang", required=True, help="REW-Ausgabegeraet, genau wie in REW angezeigt")
     ap.add_argument("--eingang", required=True, help="REW-Eingabegeraet, genau wie in REW angezeigt")
@@ -583,54 +624,84 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     punkte = sollzustand(a.ausgang, a.eingang, a.kalibrierdatei, a.timing)
     befunde: list[Messbefund] = []
-    if not warte_auf_rew(a.url, a.rew_warten):
-        return 3
-    with RewWorkspace(http_transport(a.url)) as ws:
-        if not vorbereiten(ws, punkte).bereit:
-            return 2
-        windows_checkliste(ws)
-        if not a.kalibrierdatei:
-            print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die 85-dB-Grenze nicht verlaesslich: "
-                  "Lautsprecher auf normale Unterhaltungslautstaerke stellen, nicht lauter.")
-        import os
-        def leeren() -> None:
-            os.system("cls" if os.name == "nt" else "clear")
+    try:
+        if not warte_auf_rew(a.url, a.rew_warten):
+            return 3
+        fenster_anordnen()  # Nutzertest 14.12.2026: schon bei Vorbereitung und Checkliste nebeneinander
+        fenster_nach_vorne()
+        return _kampagne(a, punkte, befunde)
+    except KeyboardInterrupt:
+        print("\nAbgebrochen mit Strg+C. REW wurde noch nicht verändert.", flush=True)
+        return 130
 
-        anzeige = Anzeige(print, leeren, a.positionen)
-        fenster_anordnen()
-        anzeige.letzte = ["Vorbereitung: REW ist richtig eingestellt."]
-        for i in range(1, a.positionen + 1):
-            ansage = (f"Messmikrofon an Position {i} laut Messplan stellen, Spitze zur Decke." if a.kalibrierdatei
-                      else "Nichts verstellen - das Mikrofon ist im Laptop.")
-            befunde.append(messen(ws, punkte, ansage, timing_soll=a.timing, kurzname=f"Pos{i}",
-                                  anzeige=anzeige, nummer=i, von=a.positionen))
-        gut = sum(b.urteil == "gut" for b in befunde)
-        anzeige.letzte = [f"Messung {i}: {'gut' if b.urteil == 'gut' else 'NICHT gut'}"
-                          for i, b in enumerate(befunde, 1)]
-        bericht: dict[str, Any] = {"lauf": ws.lauf, "kalibrierdatei": a.kalibrierdatei,
-                                   "geraete": {"ausgang": a.ausgang, "eingang": a.eingang, "timing": a.timing,
-                                               "positionen": a.positionen, "rew": ws.version},
-                                   "messungen": [{"titel": b.titel, "urteil": b.urteil, "gruende": b.gruende,
-                                                  "werte": b.werte} for b in befunde]}
-        try:
-            from . import kampagne_auswertung as ka
-            gute = [b.uuid for b in befunde if b.urteil == "gut" and b.uuid]
-            aw = ka.auswerten(ka.lies_kurven(ws, gute), gleiche_stelle=not a.kalibrierdatei)
-            anzeige.letzte += [""] + ka.seite(aw)
-            bericht["auswertung"] = ka.als_json(aw)
-        except Exception as x:  # noqa: BLE001 - Auswertung darf das Ergebnis der Messungen nicht verdecken
-            anzeige.letzte += ["", f"AUSWERTUNG nicht moeglich: {x}"]
-            bericht["auswertung_fehler"] = str(x)
-        bericht["protokoll"] = ws.protokoll
-        datei = _bericht_speichern(bericht, a.berichtordner)
-        if datei:
-            anzeige.letzte.append(f"   Bericht: {datei}")
-        anzeige.zeige([f"ERGEBNIS: {gut} von {len(befunde)} Messungen gut.",
-                       "   " + ("Alles in Ordnung." if gut == len(befunde)
-                                else "Nicht alle Messungen waren gut - Ursache klären, bevor ausgewertet wird."),
-                       "   In REW heißen die Messungen '[SPATIAL ...] Pos1', 'Pos2' usw.",
-                       "",
-                       "Fertig. Zum Schließen eine beliebige Taste drücken."])
+
+def abbruch_meldung(protokoll: list[dict[str, Any]]) -> str:
+    """Meldung nach Strg+C: nur behaupten, was das Protokoll des Arbeitsbereichs belegt (Review #212)."""
+    ende = next((e for e in reversed(protokoll) if e.get("schritt") == "ende"), None)
+    if ende is None:
+        return ("Abgebrochen mit Strg+C, bevor Spatial fertig aufräumen konnte. Bitte in REW prüfen: "
+                "Einstellungen (Messpegel, Geräte) und Messungen mit '[SPATIAL'.")
+    if ende.get("fehler"):
+        return ("Abgebrochen mit Strg+C. Zurücksetzen UNVOLLSTÄNDIG - bitte in REW prüfen: "
+                + "; ".join(str(f) for f in ende["fehler"]))
+    return ("Abgebrochen mit Strg+C. Spatial hat seine REW-Einstellungen zurückgesetzt; "
+            "deine Messungen in REW sind unverändert.")
+
+
+def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Messbefund]) -> int:
+    from .rew_workspace import http_transport
+    arbeitsbereich = RewWorkspace(http_transport(a.url))
+    try:
+        with arbeitsbereich as ws:
+            if not vorbereiten(ws, punkte).bereit:
+                return 2
+            windows_checkliste(ws)
+            if not a.kalibrierdatei:
+                print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die 85-dB-Grenze nicht verlaesslich: "
+                      "Lautsprecher auf normale Unterhaltungslautstaerke stellen, nicht lauter.")
+            import os
+            def leeren() -> None:
+                os.system("cls" if os.name == "nt" else "clear")
+
+            anzeige = Anzeige(print, leeren, a.positionen)
+            fenster_anordnen()
+            anzeige.letzte = ["Vorbereitung: REW ist richtig eingestellt."]
+            for i in range(1, a.positionen + 1):
+                ansage = (f"Messmikrofon an Position {i} laut Messplan stellen, Spitze zur Decke." if a.kalibrierdatei
+                          else "Nichts verstellen - das Mikrofon ist im Laptop.")
+                befunde.append(messen(ws, punkte, ansage, timing_soll=a.timing, kurzname=f"Pos{i}",
+                                      anzeige=anzeige, nummer=i, von=a.positionen,
+                                      lautstaerke_fest=any(b.urteil == "gut" for b in befunde)))
+            gut = sum(b.urteil == "gut" for b in befunde)
+            anzeige.letzte = [f"Messung {i}: {'gut' if b.urteil == 'gut' else 'NICHT gut'}"
+                              for i, b in enumerate(befunde, 1)]
+            bericht: dict[str, Any] = {"lauf": ws.lauf, "kalibrierdatei": a.kalibrierdatei,
+                                       "geraete": {"ausgang": a.ausgang, "eingang": a.eingang, "timing": a.timing,
+                                                   "positionen": a.positionen, "rew": ws.version},
+                                       "messungen": [{"titel": b.titel, "urteil": b.urteil, "gruende": b.gruende,
+                                                      "werte": b.werte} for b in befunde]}
+            try:
+                from . import kampagne_auswertung as ka
+                gute = [b.uuid for b in befunde if b.urteil == "gut" and b.uuid]
+                aw = ka.auswerten(ka.lies_kurven(ws, gute), gleiche_stelle=not a.kalibrierdatei)
+                anzeige.letzte += [""] + ka.seite(aw)
+                bericht["auswertung"] = ka.als_json(aw)
+            except Exception as x:  # noqa: BLE001 - Auswertung darf das Ergebnis der Messungen nicht verdecken
+                anzeige.letzte += ["", f"AUSWERTUNG nicht moeglich: {x}"]
+                bericht["auswertung_fehler"] = str(x)
+            bericht["protokoll"] = ws.protokoll
+            datei = _bericht_speichern(bericht, a.berichtordner)
+            if datei:
+                anzeige.letzte.append(f"   Bericht: {datei}")
+            anzeige.zeige([f"ERGEBNIS: {gut} von {len(befunde)} Messungen gut.",
+                           "   " + ("Alles in Ordnung." if gut == len(befunde)
+                                    else "Nicht alle Messungen waren gut - Ursache klären, bevor ausgewertet wird."),
+                           "   In REW heißen die Messungen '[SPATIAL ...] Pos1', 'Pos2' usw.",
+                           "",
+                           "Fertig. Zum Schließen eine beliebige Taste drücken."])
+    except KeyboardInterrupt:
+        print("\n" + abbruch_meldung(arbeitsbereich.protokoll), flush=True)
+        return 130
     return 0 if gut == len(befunde) else 1
 
 
