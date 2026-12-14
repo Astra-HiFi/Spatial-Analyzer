@@ -232,8 +232,9 @@ Arbeitsplans - keine Code-Aenderung am Rechenkern, keine Aenderung an
    abgeschlossen, Prioritaet 6 Teil 2 und Prioritaet 7 bei Erstellung
    dieses Eintrags offen bzw. laufend). Die bis Fruehjahr 2027
    zurueckgestellten GitHub-Issues (#4, #5, #6, #7) waren damals auch im
-   README einzeln benannt. Stand 2026-12-06: #4 und #7 geschlossen; offen
-   sind #5, #6, #92, #93, #103, #104.
+   README einzeln benannt. Stand 2026-12-06 (historisch): #4 und #7 geschlossen; offen
+   sind #5, #6, #92, #93, #103, #104. Stand 2026-12-14: diese sechs weiterhin
+   offen und zurueckgestellt; weitere offene Issues stehen im README.
 2. **Docstring-Abgleich gegen `docs/SPECIFICATION.md`:** ein echter Fund -
    `fdw.py` implementiert Abschnitt 3.D.3 ("Frequenzabhaengige Fensterung
    (FDW)"), hatte aber im Gegensatz zu allen anderen D.x-Modulen
@@ -390,7 +391,8 @@ Betraf urspruenglich die folgenden vier GitHub-Issues - alle vier reale
 Validierungs-/Kalibrierungsaufgaben. **Stand 2026-12-06:** #4 und #7 sind
 geschlossen (28.11.2026, Inhalte unten zur Nachvollziehbarkeit erhalten);
 offen sind #5 und #6, dazu #92 (Abklingzeit), #93 (Quelleninterferenz),
-#103 und #104 (beide ausdruecklich erst nach der ersten Bassdiagnose):
+#103 und #104 (beide ausdruecklich erst nach der ersten Bassdiagnose).
+**Stand 2026-12-14:** unveraendert, alle sechs offen und zurueckgestellt:
 
 - **Issue #7 (geschlossen)** - Jede Validierung gegen eine echte, unveraenderte
   REW-`.mdat`-Datei (`mdat.py` Abschnitt G.4 der Spezifikation;

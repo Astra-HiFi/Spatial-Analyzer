@@ -108,11 +108,15 @@ Drei-Stufen-Status `SAFE`/`UNSAFE`/`INCONCLUSIVE` geschlossen; offen
 Positions-IDs, gemeinsames L/R-Raster, Phasen-Unwrapping) und B (PR #23:
 Do-No-Harm-Statusmodell mit Kennzeichnung nicht freigegebener Exporte,
 optionale reale L+R-Summenmessung `lr`); die Testsuite umfasste damals 377 Tests
-(4 uebersprungen; Stand 2026-12-09: 1699 bestanden, 6 uebersprungen, 12 xfail).
+(4 uebersprungen; historisch Stand 2026-12-09: 1699 bestanden, 6 uebersprungen,
+12 xfail; Stand 2026-12-14: 1970 gesammelt, 1948 bestanden, 10 uebersprungen, 12 xfail).
 
 Bewusst zurueckgestellt bis Fruehjahr 2027 (reale Messdaten
-erforderlich). Offene GitHub-Issues (Stand 2026-12-06): #5, #6, #92, #93,
-#103, #104; #4 und #7 sind geschlossen (28.11.2026). Zum geschlossenen
+erforderlich). Offene GitHub-Issues (historisch, Stand 2026-12-06): #5, #6, #92, #93,
+#103, #104; #4 und #7 sind geschlossen (28.11.2026). Stand 2026-12-14 offen:
+#5, #6, #92, #93, #103, #104 (zurueckgestellt), dazu #122, #136, #144, #147,
+#171, #173, #174, #179, #181, #182, #183 sowie #111 (Wochenstatus); Draft-PR #56
+(Paket D) bleibt bis zu Echtdaten ungemergt. Zum geschlossenen
 Issue #7 ist
 `parse_bytes()`/`parse_bytes_all()` seit 2026-11-29 implementiert und gegen
 38 echte REW-`.mdat`-Dateien sowie die REW-API validiert (IR exakt,
