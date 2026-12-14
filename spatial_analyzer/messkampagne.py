@@ -608,6 +608,8 @@ def main(argv: list[str] | None = None) -> int:
         anzeige.letzte = [f"Messung {i}: {'gut' if b.urteil == 'gut' else 'NICHT gut'}"
                           for i, b in enumerate(befunde, 1)]
         bericht: dict[str, Any] = {"lauf": ws.lauf, "kalibrierdatei": a.kalibrierdatei,
+                                   "geraete": {"ausgang": a.ausgang, "eingang": a.eingang, "timing": a.timing,
+                                               "positionen": a.positionen, "rew": ws.version},
                                    "messungen": [{"titel": b.titel, "urteil": b.urteil, "gruende": b.gruende,
                                                   "werte": b.werte} for b in befunde]}
         try:

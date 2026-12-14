@@ -118,5 +118,6 @@ def als_json(a: Auswertung) -> dict[str, Any]:
         if isinstance(x, dict):
             return {k: rein(v) for k, v in x.items()}
         return x
-    return rein({"art": a.art, "beurteilbar": a.beurteilbar, "grund": a.grund, "bereiche": a.bereiche,
+    return rein({"art": a.art, "beurteilbar": a.beurteilbar, "grund": a.grund, "bezug_hz": list(BEZUG_HZ),
+                 "bereiche": a.bereiche,
                  "gesamtpegel_unterschied_db": a.gesamtpegel_unterschied_db, "datengrundlage": a.datengrundlage})

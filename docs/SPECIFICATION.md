@@ -185,6 +185,14 @@
 - **Bericht:** JSON unter Dokumente/Spatial-Kampagnen.
 - **Fehlversuche:** Sie werden sofort aus REW entfernt; ihre Kennwerte bleiben im Protokoll.
 
+**Stufe 4 Vorher/Nachher-Vergleich (`kampagne_vergleich.py`, 14.12.2026):** Wirkungskontrolle zwischen zwei gespeicherten Kampagnenberichten, nur lesend und ohne REW. Die Ausgabe ist beschreibend (lauter/leiser/keine belegte Änderung), ohne Wertung und ohne Korrekturvorschlag.
+- **Erst die Datengrundlage:** Beide Auswertungen müssen beurteilbar sein und dieselbe Art, Kalibrierdatei, dasselbe Raster, dieselbe Glättung und dieselben IR-Fenster haben, bei Positionen auch gleich viele. Frequenzbereiche mit Grenzen und Bezugsband müssen übereinstimmen (Bezugsband steht seit 14.12. als `bezug_hz` in der Auswertung; ältere Berichte gelten als 500 Hz–2 kHz). Seit 14.12. stehen Ausgang, Eingang, Timing, Positionen und REW-Version als `geraete` im Bericht; Abweichung sperrt, Fehlen ist ein Hinweis. Sonst gibt es keinen Vergleich.
+- **Änderung je Bereich:** Mittel der Relativpegel nachher minus vorher, Bezug 500 Hz–2 kHz wie Stufe 3. Gesamtpegel und Änderungen im Bezugsband sind nicht Teil des Vergleichs.
+- **Belegt nur über der Schwelle:** Größtes von Streuung vorher, Streuung nachher, 1 dB (Arbeitshypothese) und, falls angegeben, Betrag des Nullvergleichs.
+- **Nullvergleich:** Zwei Kampagnen ohne Änderung, neu aufgebaut (`--null A B`). Grund: Die Streuung innerhalb einer Kampagne erfasst die Aufbau-Streuung nicht. Beleg 14.12.2026: zwei JBL-Funktionstests ohne bewusste Änderung zeigten Bass −2,2 dB bei 1 dB Schwelle. Ohne Nullvergleich ist jedes Urteil „VORLÄUFIG“. Fehlt dem Nullvergleich in einem Bereich ein Wert, lautet das Urteil dort „keine Daten“ (fail-closed).
+- **Identitätsprobe:** Ein Bericht gegen sich selbst ergibt in jedem Bereich 0,0 dB und „keine belegte Änderung“ (real geprüft 14.12.2026).
+- Aufruf: `python -m spatial_analyzer.kampagne_vergleich [vorher.json nachher.json] [--null A B]`; ohne Dateien die zwei neuesten Berichte unter Dokumente/Spatial-Kampagnen.
+
 ## 4. Dein konkreter Start-Auftrag für Phase 1
 Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein und setze **Phase 1** um:
 1. Lege die Projektstruktur (`spatial_analyzer/`, `tests/`, `docs/`, `pyproject.toml`, GitHub-Actions-CI für Ubuntu & Windows unter Python 3.12) an und speichere diese Spezifikation als `docs/SPECIFICATION.md`.
