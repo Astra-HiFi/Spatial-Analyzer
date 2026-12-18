@@ -341,6 +341,11 @@ def render_html(report: Report) -> str:
         else "<p><em>Keine Subwoofer-Optimierung in diesem Bericht.</em></p>"
     )
 
+    absolute_level_hint = report.measurement_summary.get("absolutpegel_hinweis")
+    absolute_level_html = (
+        f"<p><strong>Hinweis Absolutpegel:</strong> {e(absolute_level_hint)}</p>" if absolute_level_hint else ""
+    )
+
     def measurement_note_rows() -> str:
         rows = []
         channel_labels: dict[str | None, str] = {"l": "L", "r": "R", "sub": "Sub", "lr": "L+R"}
@@ -403,7 +408,7 @@ th, td {{ border: 1px solid #ccc; padding: 4px 8px; text-align: left; }}
 (<em>Modellwert fuer theoretische Modenkandidaten, kein Messwert</em>)</p>
 
 <h2>Messwerte</h2>
-<pre>{e(json.dumps(report.measurement_summary, indent=2, ensure_ascii=False))}</pre>
+{absolute_level_html}<pre>{e(json.dumps(report.measurement_summary, indent=2, ensure_ascii=False))}</pre>
 
 <h2>Mess- &amp; DSP-Notizen (aus REW)</h2>
 <p><em>Vom Nutzer im REW-`Notes`-Feld hinterlegter Klartext (z. B. KEF-/Saxx-/Mosconi-
