@@ -46,7 +46,7 @@ ASSUMPTIONS: tuple[str, ...] = (
     "Wiederholstreuung (Phasenkorrektur) = groesste Spanne von D innerhalb EIN bzw. AUS.",
     "P01-Wiederholdifferenz = groesste |D(Stufe 2, P01) - D(Stufe 1)| ueber alle in beiden "
     "gemessenen Kombinationen (konservativ).",
-    "Top-3 aus Stufe 1 inklusive der beiden Phasenvarianten.",
+    "Stufe 1: sechs Grundkombinationen und zwei Phasenvarianten am besten Paar.",
     "Std-Vergleich im Gleichstand ohne Toleranz; der hoehere HP entscheidet nur bei gleicher Std.",
 )
 
@@ -245,14 +245,22 @@ def _fetch(client: Any, print_fn: Callable[[str], None]) -> dict[str, tuple[np.n
     return data
 
 
-def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[[str], None] = print) -> dict[str, Any]:
+def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[[str], None] = print, *,
+             pilot: bool = False) -> dict[str, Any]:
     """Wertet alle vorhandenen Teile aus und gibt Text aus. Rueckgabe fuer Tests."""
     result: dict[str, Any] = {}
     pk: dict[str, list[float]] = {"EIN": [], "AUS": []}
     s1: dict[Combo, Metrics] = {}
     s2: dict[str, dict[Combo, Metrics]] = {"P01": {}, "P04": {}}
     kc: dict[Combo, Metrics] = {}
+    keys: set[tuple] = set()
     for title, (f, spl) in sorted(data.items()):
+        key = parsed_key(title)
+        if key is None:
+            continue
+        if key in keys:
+            raise VorabCheckError(f"Messung doppelt: {title}")
+        keys.add(key)
         if m := RE_PK.match(title):
             pk[m["state"].upper()].append(metrics(f, spl).valley_db)
         elif m := RE_S1.match(title):
@@ -265,6 +273,10 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
     print_fn("== a) Phasenkorrektur (Taltiefe 60-140 Hz, Startkombination) ==")
     if pk["EIN"] or pk["AUS"]:
         try:
+            if {k for k in keys if k[0] == "PK"} != {
+                ("PK", state, i) for state in pk for i in (1, 2, 3)
+            }:
+                raise VorabCheckError("Phasenkorrektur braucht EIN und AUS mit den Nummern 1 bis 3")
             res = evaluate_phase_correction(pk["EIN"], pk["AUS"])
             result["pk"] = res
             print_fn(res.text)
@@ -274,20 +286,29 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
         print_fn("keine VC_PK_*-Messungen")
 
     print_fn("== b) Stufe 1 an P01 (Taltiefe D, kleinste zuerst) ==")
+    grund = {Combo(hp, lp, 135) for hp in (80, 90) for lp in ("60", "80", "BYP")}
+    s1_ok = False
+    ranked = rank_stage1(s1)
     if s1:
-        ranked = rank_stage1(s1)
         result["s1"] = ranked
         for c in ranked:
             print_fn(f"  {c.combo.label:40s} D {c.valley_db:5.2f} dB  Std {c.std_db:5.2f} dB  ({c.detail})")
         at135 = [c for c in ranked if c.combo.phase == 135]
-        if at135:
-            print_fn(f"Bester bei 135 Grad (danach 90/180 Grad messen): {at135[0].combo.label}")
-        print_fn("Top-3 fuer Stufe 2: " + "; ".join(c.combo.label for c in ranked[:3]))
-        if len(ranked) > 3 and ranked[3].valley_db - ranked[2].valley_db <= TIE_MIN_DB:
-            print_fn(
-                f"Hinweis: Platz 4 ({ranked[3].combo.label}) liegt nur "
-                f"{ranked[3].valley_db - ranked[2].valley_db:.2f} dB hinter Platz 3 - ggf. ebenfalls in Stufe 2 messen"
-            )
+        if {c.combo for c in at135} == grund:
+            basis = at135[0].combo
+            print_fn(f"Bester bei 135 Grad (danach 90/180 Grad messen): {basis.label}")
+            s1_ok = set(s1) == grund | {Combo(basis.hp, basis.lp, phase) for phase in (90, 180)}
+        if not s1_ok:
+            print_fn("Zwischenstand: sechs Grundkombinationen und beide Phasen am besten Paar erforderlich.")
+        elif pilot:
+            print_fn("Pilot: alle acht Kombinationen erneut an P01 und P04 messen.")
+        else:
+            print_fn("Top-3 fuer Stufe 2: " + "; ".join(c.combo.label for c in ranked[:3]))
+        if not pilot and len(ranked) > 3 and ranked[3].valley_db - ranked[2].valley_db <= TIE_MIN_DB:
+            print_fn(f"Hinweis: Platz 4 ({ranked[3].combo.label}) liegt im aktuellen Vergleich "
+                     f"hoechstens {TIE_MIN_DB} dB hinter Platz 3.")
+            if s1_ok:
+                print_fn("Optional ebenfalls an beiden Orten messen.")
     else:
         print_fn("keine VC_S1_*-Messungen")
 
@@ -298,17 +319,21 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
             for c in sorted(s2["P01"], key=lambda c: (c.hp, c.lp, c.phase))
             if c in s1
         ]
-        repeat_max = max((abs(d) for _, d in repeat), default=0.0)
         if not repeat:
-            print_fn(
-                f"Hinweis: keine Stufe-2-Kombination auch in Stufe 1 gemessen - Wiederholdifferenz unbekannt, "
-                f"Gleichstand nur +-{TIE_MIN_DB} dB"
-            )
+            print_fn("Hinweis: Wiederholdifferenz unbekannt. Kein abschliessender Vergleich.")
         if repeat:
             print_fn("Wiederholdifferenz P01 (D Stufe 2 minus Stufe 1): " + "; ".join(
                 f"{c.label}: {d:+.2f} dB" for c, d in repeat))
             result["repeat_p01"] = repeat
         try:
+            if "pk" not in result or not s1_ok:
+                raise VorabCheckError("Phasenkorrektur oder Stufe 1 fehlt oder passt nicht zum Plan")
+            # Ohne expliziten Pilotmodus auch den optionalen vierten Platz zulassen.
+            n = 8 if pilot else (4 if len(s2["P01"]) == 4 or len(s2["P04"]) == 4 else 3)
+            erwartet = {c.combo for c in ranked[:n]}
+            if any(set(messungen) != erwartet for messungen in s2.values()):
+                raise VorabCheckError(f"Stufe 2 braucht dieselben {n} geplanten Kandidaten an P01 und P04")
+            repeat_max = max(abs(d) for _, d in repeat)
             cands, winner, note = choose_stage2(s2["P01"], s2["P04"], repeat_max)
             result["s2"] = (cands, winner)
             for c in cands:
@@ -326,7 +351,10 @@ def evaluate(data: dict[str, tuple[np.ndarray, np.ndarray]], print_fn: Callable[
         result["kc"] = ranked_kc
         for c in ranked_kc:
             print_fn(f"  {c.combo.label:40s} D {c.valley_db:5.2f} dB")
-        print_fn(f"Optimum fuer _port_offen an P01: {ranked_kc[0].combo.label}")
+        if len(ranked_kc) >= 2:
+            print_fn(f"Bester getesteter Kandidat fuer _port_offen an P01: {ranked_kc[0].combo.label}")
+        else:
+            print_fn("Kontrollcheck: Vergleichsmessung fehlt.")
 
     print_fn("Annahmen (16.3 laesst offen):")
     for a in ASSUMPTIONS:
@@ -343,13 +371,16 @@ def main(argv: list[str] | None = None) -> int:
     from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError
 
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="REW-API-Basis-URL")
+    parser.add_argument("--pilot", action="store_true", help="Alle acht Paare in Stufe 2 verlangen")
     args = parser.parse_args(argv)
     try:
         data = _fetch(ReadOnlyRewClient(base_url=args.base_url), print)
         if not data:
             print("Keine Messungen nach dem Namensschema (VC_PK_*, VC_S1_*, VC_S2_*, KC_*) gefunden.")
             return 2
-        evaluate(data)
+        result = evaluate(data, pilot=args.pilot)
+        if any(RE_S2.match(title) for title in data) and "s2" not in result:
+            return 2
     except (RewApiError, VorabCheckError) as exc:
         print(f"Auswertung nicht moeglich: {exc}")
         return 1

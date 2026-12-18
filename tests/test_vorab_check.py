@@ -122,9 +122,28 @@ class TestEvaluateEndToEnd:
             "KC_HP90_LP80_135": bell(-2), "KC_HP90_LPBYP_135": bell(-5),
         }
 
-    def test_full_run(self):
+    def test_old_partial_fixture_is_not_a_full_run(self):
         out = []
         res = vc.evaluate(self._data(), out.append)
+        assert "s2" not in res
+        assert "VORSCHLAG" not in "\n".join(out)
+
+    def _full(self, pilot=False):
+        data = {k: v for k, v in self._data().items() if not k.startswith(("VC_S1", "VC_S2"))}
+        curves = {"HP90_LPBYP_135": tilt(6), "HP90_LP80_135": bell(-2),
+                  "HP90_LP60_135": bell(-3), "HP80_LP60_135": bell(-7),
+                  "HP80_LP80_135": bell(-8), "HP80_LPBYP_135": bell(-9),
+                  "HP90_LPBYP_090": bell(-4), "HP90_LPBYP_180": bell(-5)}
+        for i, (combo, curve) in enumerate(curves.items()):
+            data[f"VC_S1_{combo}"] = curve
+            if i < 3 or pilot:
+                data[f"VC_S2_{combo}_P01"] = curve
+                data[f"VC_S2_{combo}_P04"] = bell(-9) if i == 0 else curve
+        return data
+
+    def test_full_run(self):
+        out = []
+        res = vc.evaluate(self._full(), out.append)
         assert not res["pk"].choose_ein  # AUS klar besser -> Wechsel
         assert res["s1"][0].combo == C(90, "BYP", 135)  # Neigung zaehlt nicht als Tal
         assert res["s2"][1].combo == C(90, "80", 135)
@@ -132,6 +151,61 @@ class TestEvaluateEndToEnd:
         text = "\n".join(out)
         assert "VORSCHLAG fuer Block 2 und 3: KEF HP 90 / Saxx LP 80 / 135 Grad" in text
         assert "Annahmen" in text and "Wiederholdifferenz P01" in text
+
+    @pytest.mark.parametrize("missing", [
+        "VC_PK_EIN_3", "VC_PK_AUS_1", "VC_S1_HP80_LP60_135", "VC_S1_HP90_LPBYP_090",
+        "VC_S2_HP90_LP80_135_P04", "VC_S2_HP90_LP60_135_P01",
+    ])
+    def test_missing_evidence_blocks_recommendation(self, missing):
+        data = self._full()
+        del data[missing]
+        out = []
+        result = vc.evaluate(data, out.append)
+        assert "s2" not in result and "VORSCHLAG" not in "\n".join(out)
+        if missing.startswith("VC_PK"):
+            assert "pk" not in result
+
+    def test_wrong_repeat_id(self):
+        data = self._full()
+        data["VC_PK_AUS_4"] = data.pop("VC_PK_AUS_1")
+        assert "pk" not in vc.evaluate(data, lambda _: None)
+
+    def test_wrong_phase_pair(self):
+        data = self._full()
+        data["VC_S1_HP80_LP60_090"] = data.pop("VC_S1_HP90_LPBYP_090")
+        assert "s2" not in vc.evaluate(data, lambda _: None)
+
+    def test_optional_fourth_must_be_paired(self):
+        data = self._full()
+        data["VC_S2_HP90_LPBYP_090_P01"] = bell(-4)
+        assert "s2" not in vc.evaluate(data, lambda _: None)
+        data["VC_S2_HP90_LPBYP_090_P04"] = bell(-4)
+        assert len(vc.evaluate(data, lambda _: None)["s2"][0]) == 4
+
+    def test_duplicates_in_direct_evaluation(self):
+        data = self._full()
+        data["vc_pk_ein_01"] = flat()
+        with pytest.raises(vc.VorabCheckError, match="doppelt"):
+            vc.evaluate(data, lambda _: None)
+
+    def test_single_control_is_not_an_optimum(self):
+        out = []
+        vc.evaluate({"KC_HP80_LPBYP_135": flat()}, out.append)
+        assert "Vergleichsmessung fehlt" in "\n".join(out)
+        assert "Optimum" not in "\n".join(out)
+
+    def test_wrong_finalist(self):
+        data = self._full()
+        for pos in ("P01", "P04"):
+            data["VC_S2_HP80_LP80_135_" + pos] = data.pop("VC_S2_HP90_LP60_135_" + pos)
+        assert "s2" not in vc.evaluate(data, lambda _: None)
+
+    def test_pilot_needs_all_eight_pairs(self):
+        assert "s2" not in vc.evaluate(self._full(), lambda _: None, pilot=True)
+        data = self._full(pilot=True)
+        assert len(vc.evaluate(data, lambda _: None, pilot=True)["s2"][0]) == 8
+        del data["VC_S2_HP80_LP60_135_P04"]
+        assert "s2" not in vc.evaluate(data, lambda _: None, pilot=True)
 
     def test_partial_data_does_not_abort(self):
         out = []
@@ -186,7 +260,8 @@ class TestFetchAndCli:
             "spatial_analyzer.rew_client.ReadOnlyRewClient",
             lambda **kw: _Client(["VC_S2_HP80_LP60_135_P01", "VC_S2_HP80_LP60_135_P04"]),
         )
-        assert vc.main([]) == 0
+        assert vc.main([]) == 2
+        assert "VORSCHLAG" not in capsys.readouterr().out
 
 
 def _rbj(gain, f0, q, fs=48000.0):

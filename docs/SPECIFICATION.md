@@ -201,6 +201,23 @@
 - **Strg+C:** Abbruch mit kurzer Meldung und Exit 130 statt Traceback. Der Workspace setzt seine Einstellungen beim Verlassen zurück. Die Meldung sagt nur, was das Protokoll belegt: zurückgesetzt, unvollständig (mit Fehlern) oder Abbruch vor dem Aufräumen (in REW prüfen).
 - **Knappe Pegelprobe:** Ist die erste gute Messung knapp, nennt Spatial die letzte Gelegenheit zum Lauterstellen (Strg+C, lauter, neu starten).
 
+### Vorab-Check 16.3 und Vollständigkeit
+
+Das Modul `spatial_analyzer.vorab_check` liefert Zwischenergebnisse für die Durchführung.
+Ein Vorschlag für Block 2 und 3 braucht die folgenden Nachweise im geladenen Satz.
+
+1. Je drei getrennte Phasenkorrektur-Messungen EIN und AUS mit Nummern 1 bis 3.
+2. Alle sechs HP/LP-Kombinationen bei 135° und die 90°- und 180°-Varianten am bestplatzierten Paar.
+3. In Stufe 2 jeweils neu gemessene, identische Kandidaten an P01 und P04.
+   Regulär sind das die besten drei oder die besten vier bei zusätzlicher Erhebung von Platz vier.
+   Im vorab gewählten Modus `--pilot` sind alle acht erforderlich. Bei fehlenden oder abweichenden
+   Kandidaten gibt es keinen Vorschlag. Bei begonnener unvollständiger Stufe 2 endet die CLI mit Code 2.
+
+Die Rechenfunktionen für Taltiefe, Gleichstand und Einzelvergleiche bleiben unverändert.
+Die Prüfung erkennt Lücken anhand der Namen. Sie belegt weder den tatsächlichen Zustand noch die
+Identität oder zeitliche Zusammengehörigkeit der Messungen. Diese separat anhand der Originaldaten
+prüfen. Der Kontrollcheck am offenen Port dokumentiert den Vergleich und ändert die Auswahl nicht.
+
 ## 4. Dein konkreter Start-Auftrag für Phase 1
 Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein und setze **Phase 1** um:
 1. Lege die Projektstruktur (`spatial_analyzer/`, `tests/`, `docs/`, `pyproject.toml`, GitHub-Actions-CI für Ubuntu & Windows unter Python 3.12) an und speichere diese Spezifikation als `docs/SPECIFICATION.md`.
