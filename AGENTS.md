@@ -88,7 +88,7 @@
    - **Einrichten:** Einstellungen vor der Änderung sichern, danach zurücklesen. Am Ende wiederherstellen und erneut zurücklesen.
    - **Kontrolle:** `get_rew_messages()` vor und nach jedem Schritt; ein neuer REW-Fehler macht den Schritt ungültig. Werkzeugstand am Anfang und am Ende gleich.
    - **Messungen des Nutzers:** werden nie geändert oder gelöscht (siehe unten). Identität nur über Quelldaten-Hash und Merkmale, UUIDs nur als Sitzungsschlüssel.
-   - **Pegel:** Messbefehle nur mit Pegelgrenze ≤ 85 dB SPL am Mikrofon (Nutzervorgabe) und vorab festgelegtem Generatorpegel.
+   - **Pegel:** Nutzerentscheidung 18.12.2026. Keine pauschale persönliche SPL-Obergrenze. Vor jeder Reihe Messzweck, Ansteuerung, Dauer, kalibrierte Messgrenze und eine darunterliegende Schutzgrenze mit Reserve festlegen. SPL- und Clipping-Abbruch prüfen. Ohne Nachweis keine Messung. Werkzeugprofil und Freigabe für Messbefehle bleiben eigenständig.
    - `ReadOnlyRewClient` bleibt rein lesend. Schreibzugriffe nur über `rew_workspace.RewWorkspace`.
    - **Keine Veränderung der Originalmessungen (Nutzer 13.12.2026):** Spatial arbeitet mit eigenen Kopien und eigenen Testdaten. Anwendermessungen sind nur Eingang von Verarbeitungen, die laut Profil ihre Eingänge unverändert lassen. Am Ende eines Laufs wird geprüft, ob alle Anwendermessungen unverändert vorhanden sind.
    - **Globale Voreinstellungen:** Laden einer `.mdat` übernimmt Einstellungen der Datei global, z. B. die Raumkurve (belegt 13.12.2026). Der Workspace liest die EQ-, Ziel- und Kalibrier-Voreinstellungen beim Start. Unerklärte Änderungen am Ende sind ein Fehler und werden nicht automatisch zurückgesetzt, weil sie vom Nutzer stammen können.

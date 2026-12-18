@@ -159,7 +159,7 @@
   - Der Mensch übernimmt nur, was Spatial physisch nicht kann: Mikrofon aufstellen, Lautsprecher bzw. Gerät bedienen, Raumzustand herstellen (Tür, Fenster), bestätigen.
   - Jede Anweisung ist ein einzelner, prüfbarer Handgriff in Alltagssprache, ohne Fachbegriffe oder mit kurzer Erklärung.
   - Spatial prüft jeden Schritt sofort: Pegel, Plausibilität, REW-Meldungen, Rücklesen. Bei einem Problem sagt es verständlich, was nicht stimmt und was zu tun ist. Es gibt keine stillen Fehler und keine Fachrückfragen an den Nutzer.
-  - Grenzen gelten unabhängig vom Wissen des Nutzers: max. 85 dB SPL am Mikrofon, Gerätegrenzen, keine Änderung fremder Daten ohne Sicherung.
+  - Grenzen gelten unabhängig vom Wissen des Nutzers: dokumentierte Schutzgrenze der Messreihe unterhalb der Messgrenze, Gerätegrenzen, keine Änderung fremder Daten ohne Sicherung.
 - **Erschließen aus dem Werkzeug selbst** (Nutzer 13.12.2026): Wissen über ein Werkzeug stammt aus seiner Schnittstelle (API-Spezifikation, Befehls- und Auswahllisten, Versionsangabe) und aus Sonden mit bekannter Wahrheit. Anleitungen, Foren und Videos werden nicht mehr gebraucht. Sie sind höchstens ein Hinweis auf eine Prüffrage, nie ein Beleg.
 
 ### G. Offene Punkte (als GitHub-Issues im neuen Repo anlegen)
@@ -170,7 +170,7 @@
 5. Export-Review PR #81 (03.12.2026), ungeprüft: Die Sperrzeile ist nur für den KEFplayer belegt (er lehnt sie ab), keine universelle Schutzmaßnahme. Wie Equalizer APO die Sperrzeile `NICHT_FREIGEGEBEN:` einer Sichtungsdatei behandelt (Annahme: unbekannte Zeile wird ignoriert); die `Preamp`-Zeile bleibt dort aktiv, kann aber nur absenken (Filter `OFF`) und bleibt deshalb vorerst stehen.
 6. ~~REW-Filterübernahme: Umgang mit exakten Doppelten.~~ Entschieden 04.12.2026: `rew_filters.py` übernimmt exakte Doppelte standardmäßig beide (REW-Semantik, Wirkung addiert sich) und meldet sie; entfernt wird nur mit ausdrücklicher Bestätigung (`drop_exact_duplicates=True`). Die Anbindung an Produktivcode muss diese Bestätigung als bewusste Nutzerentscheidung führen.
 
-**Geführte Messkampagne, Stufe 1 Vorbereitung (`messkampagne.py`, 13.12.2026):** Spatial prüft den Sollzustand einer Kampagne: Abtastrate, Geräte, Kalibrierdatei, Messpegel ≤ −12 dBFS, Lautstärke-Schutz ≤ 85 dB, Sweep und Timing-Referenz.
+**Geführte Messkampagne, Stufe 1 Vorbereitung (`messkampagne.py`, 13.12.2026):** Spatial prüft den Sollzustand einer Kampagne: Abtastrate, Geräte, Kalibrierdatei, Generatorpegel −12 dBFS, reihenspezifischen SPL- und Clipping-Schutz, Sweep und Timing-Referenz.
 - **Was Spatial selbst setzt:** alles, was laut Werkzeugprofil belegt per API setzbar ist. Das läuft über `RewWorkspace.setze`: sichern, zurücklesen (bei verzögerter Übernahme bis 5 s), am Ende wiederherstellen.
 - **Was der Mensch tut:** Die Einstellungen unter `/measure/*` sind ohne REW Pro gesperrt. Sie sagt Spatial als einzelnen Handgriff an und prüft sie danach per Lesezugriff. Nicht belegte Funktionen fallen automatisch auf den Handgriff zurück.
 - **Start:** Die Kampagne startet erst, wenn kein Punkt mehr offen ist.
@@ -225,3 +225,40 @@ Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein 
 3. Implementiere den **eigenen Python-`.mdat`-Parser** (nach `secs-mdat`-Spezifikation mit Pflichtfeldprüfung, Versions-Fallback, `AllocationBudget` und Sweep- vs. RTA-Erkennung).
 4. Implementiere die **R160-Raster-Interpolation** (ohne Extrapolation, `NaN`-sicher) und **beide energetischen Mittelungsverfahren (Variante A & B)** getrennt für `L` und `R` inklusive Streuungsmetriken.
 5. Schreibe vollständige Unit- und Regressionstests für alle Module von Phase 1, prüfe die CI und melde den Abschluss von Phase 1 zur Freigabe.
+
+
+### Pegelplan der Messkampagne ab 18.12.2026
+
+Eine persönliche feste dB-Obergrenze entfällt. Die Schutzgrenze ist kein Zielpegel.
+Vorab den niedrigsten für den Messzweck brauchbaren Pegel ermitteln. Dauer, Reserve für Summation,
+Position und Unsicherheit sowie Grenzen der Geräte und der anwesenden Personen separat prüfen.
+Die [REW-Hilfe zum Messschutz](https://www.roomeqwizard.com/help/help_en-GB/html/makingmeasurements.html)
+beschreibt die getrennten Abbrüche für SPL und Clipping. Eine Grenze oberhalb des messbaren Bereichs
+kann die Kette nicht schützen.
+
+Die CLI von messkampagne erwartet zwei positive ganze Zahlen in dB SPL. Bei fehlenden Argumenten fragt sie vor dem REW-Kontakt nach.
+
+- `--messgrenze-db` ist die belegte obere Messgrenze der konkreten Eingangskette vor Clipping. Bei Bedarf konservativ abrunden.
+- `--schutz-db` ist die vorab geplante niedrigere Abbruchgrenze der Reihe. Im REW-Messdialog müssen exakt dieser Wert, SPL-Abbruch, Clipping-Abbruch und die drei Warnungen aktiv sein.
+- Ohne belegte Werte leer lassen und abbrechen. Die Software prüft die Relation und die REW-Antworten, kann die eingegebenen physikalischen Grenzen und die Exposition der Personen nicht verifizieren.
+- Vor der Startanweisung und nach jedem erkannten Sweep erneut prüfen. Bei Wechsel stoppen. Die Messung wird manuell ausgelöst. Zwischen den Abrufen bleibt der Zustand unbeobachtet.
+- Ohne Mikrofonkalibrierung nur Funktionstest mit extern geprüftem Pegel. Keine akustische Freigabe. Der Bericht enthält beide Planwerte. Die separate guided_session gibt Hinweise, sie erzwingt diesen Abgleich nicht.
+- Das Werkzeugprofil bleibt unverändert. Keine neue Steuerung, keine automatische Schutzanhebung, keine Freigabe für eine zuvor gesperrte REW-Funktion.
+
+Die Eingabeprüfung erkennt auch grobe Einheitenfehler, etwa 990 und 999 dB trotz richtiger Reihenfolge.
+Für diesen Raumakustik-Einsatz werden Schalldrücke ab einer Standardatmosphäre als unplausibel verworfen.
+Grundlage sind der [Schalldruckbezug von 20 µPa](https://www.osha.gov/otm/section-3-health-hazards/chapter-5)
+und [101 325 Pa je Standardatmosphäre](https://www.nist.gov/pml/special-publication-811/nist-guide-si-chapter-5-units-outside-si).
+Dieser Test erkennt nur grobe Eingabefehler. Auch kleinere Werte können falsch oder gefährlich sein.
+Die fachliche Prüfung der konkreten Messkette und der Exposition bleibt erforderlich.
+
+### Sweep-Vorabtest V01 bis V07
+
+`sweep_plan.py` hält die Reihenfolge A–B–C–B–C–B–A für einen einzigen Ort fest.
+Alle Sweeps beginnen bei 15 Hz. A endet bei 2 kHz mit 512k, B bei 20 kHz mit 512k,
+C bei 20 kHz mit 1M. Varianten getrennt auswerten. Der JBL-Funktionstest verwendet
+L+R am festen Ort. Er belegt keine akustische Eignung am Hörplatz. Ohne Kalibrierung
+ist die SPL-Anzeige kein belastbarer Schutz. Pegel vorher extern prüfen.
+Vor Beginn und nach jedem Messschritt gelten die Schutzprüfungen der Messkampagne.
+Bei fehlendem Nachweis die Reihe abbrechen. Vorherige Sweep-Einstellungen nach der
+Reihe von Hand wiederherstellen und prüfen. Der Bericht enthält die Ausgangswerte.

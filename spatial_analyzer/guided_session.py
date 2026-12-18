@@ -92,6 +92,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from spatial_analyzer.sweep_plan import SWEEP_TEST as _SWEEP_TEST
 from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.rew_client import (
     DEFAULT_BASE_URL,
@@ -221,7 +222,7 @@ def _bassdiagnose_profile() -> SessionProfile:
         ("BD-05", "Couch 4,1 m vom Raumende Flurseite. Nichts verstellen."),
         (
             "BD-06",
-            "Saxx Nahfeld: Mikro 1-2 cm vor Membranmitte. NUR JETZT Sweep-Pegel senken bis max. 85 dB, "
+            "Saxx Nahfeld: Mikro 1-2 cm vor Membranmitte. NUR JETZT Sweep-Pegel fuer die gepruefte Schutzgrenze senken, "
             "Wert notieren, fuer BD-06 bis BD-08 nicht mehr aendern. Ist-Einstellungen.",
         ),
         (
@@ -241,7 +242,7 @@ def _bassdiagnose_profile() -> SessionProfile:
         ),
     )
     checklist = (
-        "Hoechstens 85 dB SPL am Mikrofon. Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06). "
+        "Schutzgrenze der Messreihe vorab pruefen (SPL am Mikrofon und Clipping-Abbruch). Sweep-Pegel ab BD-01 fest (einzige Ausnahme: BD-06). "
         "Einzelquellen BD-01L/R/K koennen leiser sein, Pegel trotzdem nicht aendern.",
         "REW: akustische Timing-Referenz bei ALLEN Sweeps an (Referenzausgang KEF links) und "
         "'Adjust clock with acoustic ref' an. Repetitions = 1 (mit Timing-Referenz und USB-Mikro "
@@ -295,10 +296,57 @@ def _bassdiagnose_profile() -> SessionProfile:
     )
 
 
+def _sweep_test_profile() -> SessionProfile:
+    return SessionProfile(
+        name="sweep-vorabtest",
+        position_ids=tuple(_SWEEP_TEST),
+        channels=("L",),
+        supports_aba=False,
+        start_checklist=(
+            "Vorabtest nur nach Freigabe. P01 fest, KEF + Saxx im Zustand B, Ausgang L.",
+            "Ausgangseinstellungen sichern. Kalibrierung, Timing-Referenz, 48 kHz / 24 Bit pruefen.",
+            "Pegelfindung und Schutz nach 16.5. Schutzgrenze der Reihe am Mikrofon pruefen. Pegel nicht erhoehen.",
+            "50-Hz-Ruhepegel vorher und nachher erfassen. Gleiche Pausen, Start und Ende notieren.",
+            "Nur Bandende und Laenge manuell wechseln. Bei Unterbrechung Vergleich neu beurteilen.",
+        ),
+        step_hints=tuple(
+            (step, f"{step} {variant} | P01 fest | L | 15-{end} Hz | {length} | Pegel unveraendert")
+            for step, (variant, end, length) in _SWEEP_TEST.items()
+        ),
+    )
+
+
+def _sweep_test_error(step: str, chain: dict[str, Any] | None,
+                      reference: dict[str, Any] | None) -> str | None:
+    _, end, length = _SWEEP_TEST[step]
+    chain = chain or {}
+    sweep = chain.get("sweep")
+    if (not isinstance(sweep, dict) or sweep.get("startFrequency") != 15
+            or sweep.get("endFrequency") != end or sweep.get("length") != length):
+        return f"REW-Sweep nicht belegt: 15-{end} Hz, {length} erforderlich. Gelesen: {sweep}"
+    rate = chain.get("sample_rate")
+    if not isinstance(rate, dict) or rate.get("value") != 48000:
+        return "48 kHz nicht belegt."
+    output = chain.get("java_output_channel")
+    if _chain_driver(chain) == "JAVA" and (not isinstance(output, dict) or output.get("channel") != "L"):
+        return "Java-Ausgang L nicht belegt."
+    if chain.get("level") is None:
+        return "Generatorpegel nicht belegt."
+    if reference is not None:
+        changed = [k for k in chain_changes(reference, chain) if k != "sweep"]
+        original = reference.get("sweep")
+        if not isinstance(original, dict) or sweep != dict(original, endFrequency=end, length=length):
+            changed.append("sweep")
+        if changed:
+            return "Abweichung von V01: " + ", ".join(changed)
+    return None
+
+
 PROFILES: dict[str, SessionProfile] = {
     "wohnzimmer": _wohnzimmer_profile(),
     "smart453": _smart453_profile(),
     "bassdiagnose": _bassdiagnose_profile(),
+    "sweep-vorabtest": _sweep_test_profile(),
 }
 
 
@@ -431,7 +479,7 @@ def aba_channel_hint(step: SessionStep) -> str | None:
     if step.channel == "LR":
         return (
             "L+R-Kontrollsweep: Testsignal auf L UND R gleichzeitig, gleicher Generatorpegel wie B_L/B_R "
-            "(Rev. 49b), Mikrofon nicht bewegen. Ueber 85 dB SPL: Sweep abbrechen, NICHT separat absenken - "
+            "(Rev. 49b), Mikrofon nicht bewegen. Bei drohender Ueberschreitung der Schutzgrenze: Sweep abbrechen, NICHT separat absenken - "
             "L+R gilt dann als nicht bewertbar, im Notes-Feld vermerken (Rev. 49c)."
         )
     if step.channel == "R":
@@ -688,7 +736,7 @@ STABILITY_SWEEPS = 3
 STABILITY_MAX_SPREAD_S = 1e-4
 
 START_CHECKLIST: tuple[str, ...] = (
-    "Hoechstens 85 dB SPL am Mikrofon.",
+    "Schutzgrenze der Messreihe vorab pruefen (SPL am Mikrofon und Clipping-Abbruch).",
     "Windows: Dolby Atmos / raeumlicher Sound / Audioverbesserungen auf jedem Geraet AUS; "
     "in REW den Ausgang mit 'EXCL:' waehlen (nicht bei Bluetooth).",
     "UMIK-1-Mikrofonpegel in Windows 100 % (alte Messungen liefen mit 52 %).",
@@ -2486,7 +2534,11 @@ def quit_aware(input_fn: Callable[[str], str]) -> Callable[[str], str]:
     return ask
 
 
-def print_resume_hint(manifest_path: str | Path, print_fn: Callable[[str], None] = print) -> None:
+def print_resume_hint(manifest_path: str | Path, print_fn: Callable[[str], None] = print,
+                      profile_name: str = "") -> None:
+    if profile_name == "sweep-vorabtest":
+        print_fn(f"Vorabtest pausiert. Option 12 zum Fortsetzen. Manifest: {manifest_path}")
+        return
     print_fn("")
     print_fn("Pause: alles Bisherige ist gespeichert (Manifest, REW-Notes). Jederzeit fortsetzen, auch an einem")
     print_fn("anderen Tag: 'Gefuehrte Mess-Session starten.bat' -> Option 7 -> nur Enter (letzte Session),")
@@ -2749,11 +2801,23 @@ def run_guided_session(
                 discarded += 1
                 # Messkette auch VOR dem Sweep: so faellt eine Aenderung waehrend des
                 # Schritts auf (der Stand nach dem Sweep allein belegt den Messzustand nicht).
+                sweep_test = profile.name == "sweep-vorabtest" and not dry_run
+                if sweep_test:
+                    print_fn(hint or name)
+                    input_fn("REW einstellen, Ausgang L pruefen. Noch NICHT messen. Enter zur Kontrolle, q Pause > ")
                 chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None)
+                if sweep_test:
+                    first = next((e for e in manifest.entries if e.status == "completed"), None)
+                    problem = _sweep_test_error(step.position_id, chain_before, first.rew_chain if first else None)
+                    if problem:
+                        print_fn(problem)
+                        discarded -= 1  # Kein Messversuch vor der Konfigurationspruefung.
+                        continue
+                    print_fn("Jetzt genau einen Sweep in REW manuell starten. Erst danach Enter.")
                 # KEF-Zustand auch VOR dem Sweep (#147): Unterschied vorher/nachher = Messung ungueltig.
                 kef_before = (
                     read_kef_snapshot(kef_host, kef_client_factory, print_fn)
-                    if profile.name == "wohnzimmer" and kef_host and not dry_run
+                    if profile.name in ("wohnzimmer", "sweep-vorabtest") and kef_host and not dry_run
                     else None
                 )
                 action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
@@ -2763,9 +2827,12 @@ def run_guided_session(
                 if action == UserAction.QUIT:
                     manifest.write(manifest_path)
                     print_fn(f"Session abgebrochen, Manifest gespeichert nach: {manifest_path}")
-                    print_resume_hint(manifest_path, print_fn)
+                    print_resume_hint(manifest_path, print_fn, profile.name)
                     return manifest
 
+                if sweep_test and action == UserAction.SKIP:
+                    print_fn("Vorabtest braucht alle sieben Schritte. Pause statt Ueberspringen.")
+                    raise SessionInterrupted
                 if action == UserAction.SKIP:
                     # Auch ein uebersprungener Schritt wird sofort protokolliert
                     # (Crash-/Abbruchsicherheit, siehe Modul-Docstring); er gilt
@@ -2852,11 +2919,11 @@ def run_guided_session(
                         print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
 
                 kef_snapshot = None
-                if profile.name == "wohnzimmer" and kef_host and not dry_run:
+                if profile.name in ("wohnzimmer", "sweep-vorabtest") and kef_host and not dry_run:
                     kef_snapshot = read_kef_snapshot(kef_host, kef_client_factory, print_fn)
                 state_reasons = state_change_reasons(
                     changed_during, kef_before, kef_snapshot, kef_expected=bool(
-                        profile.name == "wohnzimmer" and kef_host and not dry_run
+                        profile.name in ("wohnzimmer", "sweep-vorabtest") and kef_host and not dry_run
                     ),
                     chain_before=chain_before,
                     chain_after=rew_chain,
@@ -2865,6 +2932,10 @@ def run_guided_session(
                 )
 
                 if not dry_run:
+                    if sweep_test:
+                        problem = _sweep_test_error(step.position_id, rew_chain, chain_before)
+                        if problem:
+                            state_reasons.append(problem)
                     reasons = state_reasons + discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
                     # Ohne eindeutige UUID bricht import-rew spaeter ab; der Schritt darf deshalb
                     # nicht als "completed" ins Manifest (sonst ueberspringt --resume ihn).
@@ -2983,8 +3054,12 @@ def run_guided_session(
         return manifest
     except SessionInterrupted:
         manifest.write(manifest_path)
-        print_resume_hint(manifest_path, print_fn)
+        print_resume_hint(manifest_path, print_fn, profile.name)
         return manifest
+    finally:
+        if profile.name == "sweep-vorabtest" and not dry_run:
+            print_fn("Ruhepegel nachher sichern. REW-Ausgangseinstellungen wiederherstellen und pruefen.")
+            print_fn("Vorabtest nur mit Option 12 fortsetzen. Pausen bei der Auswertung kennzeichnen.")
 
 
 # ---------------------------------------------------------------------------

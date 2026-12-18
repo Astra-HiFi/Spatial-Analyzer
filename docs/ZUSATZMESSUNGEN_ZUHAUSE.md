@@ -11,13 +11,13 @@ Code ist dafür nicht nötig.
 Vorbereitung:
 - Wie in `docs/REW_540_HINWEISE.md` beschrieben.
 - Atmos und alle Audio-Enhancements AUS, Ausgang über ein „EXCL:“-Gerät, UMIK-1-Kalibrierdatei geladen.
-- **Nicht laut messen:** höchstens **85 dB SPL am Mikrofon**, in jedem Abschnitt. Einzige Ausnahme ist die optionale 95-dB-Stufe in H (1 m, ein Lautsprecher, wenige kurze Sweeps). Maßgeblich ist der SPL am Mikrofon, nicht Generatorpegel oder Lautstärkestellung. Das entspricht etwa lauter Zimmerlautstärke. Zum Vergleich: Ein normales Gespräch liegt bei etwa 60 dB.
+- **Pegel vorab planen.** Maßgeblich ist der [Pegelplan der Messkampagne](SPECIFICATION.md#pegelplan-der-messkampagne-ab-18122026). Benannte Pegelstufen sind Versuchspunkte. Bei fehlender Reserve auslassen und die Einschränkung dokumentieren. Schutz nicht zur Erreichung einer Stufe anheben.
 
 ## C. UMIK-1-Abstandstest (Klirr des Mikrofons oder des Lautsprechers?)
 
 Prinzip: Bleibt die Ansteuerung gleich, bleibt auch der relative Klirr des Lautsprechers im Fernfeld gleich. Ändert sich der Klirr mit dem Schalldruck am Mikrofon, stammt er vom Mikrofon.
 
-1. Ein Lautsprecher (KEF links), Mikrofon auf Achse, **Abstand 1 m**. Sweep mit Distortion-Auswertung, Titel `MK_1m_A`. Ansteuerung so wählen, dass später bei 0,5 m höchstens 85 dB am Mikrofon anliegen (bei 1 m also höchstens etwa 79 dB).
+1. KEF links auf Achse, **Abstand 1 m**, Sweep mit Distortion-Auswertung, Titel `MK_1m_A`. Vorab auch für 0,5 m ausreichend Reserve belegen und dann die Ansteuerung für die ganze Vergleichsreihe festhalten.
 2. Ansteuerung **unverändert lassen**, Mikrofon auf **0,5 m** (etwa +6 dB am Mikrofon). Titel `MK_05m`.
 3. Mikrofon zurück auf **1 m**, gleiche Ansteuerung, noch ein Sweep: `MK_1m_B`. Der Vergleich `MK_1m_A` mit `MK_1m_B` liefert die Wiederholbarkeit R genau in diesem Band und Aufbau, dazu die Drift.
 
@@ -71,10 +71,10 @@ Direkt nach C, Mikrofon bleibt auf Achse in **1 m** vor KEF links. Die Pegelseri
 
 1. **Timing-Referenz aus** (eine Quelle, keine Laufzeitfrage). Sweep-Länge und Bereich wie C.
 2. Generator so einstellen, dass am Mikrofon etwa **75 dB SPL** anliegen. Sweep `PS_75`.
-3. Generator um genau **+10 dB**, Sweep `PS_85` (höchstens 85 dB SPL).
+3. `PS_85` nur bei belegter Reserve für den geplanten 10-dB-Schritt. Bei fehlender Reserve abbrechen, den Vergleich als unvollständig protokollieren und keinen Ersatzwert unter diesem Namen speichern.
 4. Nur wenn REW es ohne Timing-Referenz zulässt: `PS_85_N8`, gleich wie `PS_85` mit 8 Repetitions. Gesperrt oder abgeraten (USB-Mikrofon, getrennte Takte): im Notes-Feld „Repetitions nicht möglich“ notieren; mehr Rauschabstand dann nur über die Sweep-Länge. Ob REW Harmonische aus gemittelten Sweeps unverfälscht bestimmt, ist OFFEN (Vergleich `PS_85` gegen `PS_85_N8`).
-5. **Optional, ganz zuletzt:** `PS_95`, nur nach unauffälligem `PS_85`, Generator nochmals genau +10 dB.
-   - Der REW-Schutz steht auf 90 dB und würde abbrechen. **Nur für `PS_95`** den Generator-Schutz und „Abbrechen bei“ im Messdialog auf 100 dB setzen, Clipping-Abbruch bleibt an. **Direkt danach** beide zurück auf 90 dB und das im Notes-Feld festhalten.
+5. `PS_95` ist eine separate optionale Stufe aus dem Verzerrungsprojekt. Dafür braucht es einen eigenen geprüften Pegelplan. Aus dem Ergebnis der niedrigeren Stufe folgt keine Freigabe.
+   - SPL- und Clipping-Abbruch bleiben aktiv. Durchführung nur bei belegter Eignung des Messwegs und geprüfter Exposition.
    - Wenige kurze Sweeps. Abbruch, wenn der Grundton um mehr als 1 dB weniger als 10 dB steigt (Kompression oder Limiter; Schwelle 1 dB = Arbeitswert, OFFEN) oder Störgeräusche auftreten. Werte oberhalb einer erkannten Kompression sind keine Verzerrungswerte des linearen Betriebs.
 6. Nach jedem Sweep wie in C: Messung anklicken, `live_check` ausführen.
 
@@ -91,12 +91,12 @@ Die Ergebnisse beschreiben die gesamte Wiedergabe- und Messkette (aktive KEF: El
 
 ## F. Limiter-Test (optional, etwa 5 Minuten; sinnvoll erst, wenn Bass-Anhebungen geplant sind)
 
-Der Bass-EQ des Spatial-Analyzers senkt heute nur ab. Unter 85 dB greift ein Limiter wahrscheinlich nicht ein.
+Den Einsatz eines Limiters für die konkret untersuchte Kette und den tatsächlich geprüften Pegelbereich bestimmen.
 
 Ziel: herausfinden, ob ein DSP-Limiter in der KEF eingreift, und ihn von mechanischer Verzerrung unterscheiden.
 
 1. RTA laufen lassen, Mikrofon auf dem Hörplatz. Generator „Dual tone“: **f1 = 1000 Hz** mit festem, moderatem Pegel. Den Pegel von f1 im RTA notieren (`LIM_ref`).
-2. **f2 = 40 Hz** zuschalten und in Schritten von 3 dB lauter machen. **Aufhören bei 85 dB SPL am Mikrofon** (Summenpegel) oder früher, sobald etwas hörbar angestrengt klingt. Bei jedem Schritt notieren:
+2. **f2 = 40 Hz** zuschalten. Nur vorher geplante Schritte mit belegter Reserve für die Summe durchführen. Vor Erreichen der Schutzgrenze oder bei Auffälligkeiten abbrechen. Bei jedem Schritt notieren, welche Werte gemessen wurden.
    - Pegel von 1000 Hz,
    - Pegel von 40 Hz,
    - H2 und H3 von 40 Hz (80/120 Hz).
@@ -104,8 +104,8 @@ Ziel: herausfinden, ob ein DSP-Limiter in der KEF eingreift, und ihn von mechani
    - **1 kHz sinkt**, sobald 40 Hz laut wird („Pumpen“): ein Limiter oder Kompressor greift ein.
    - **40 Hz wächst nicht mehr mit, H2/H3 bleiben klein:** saubere Pegelreduktion, also ein DSP-Limiter.
    - **40 Hz komprimiert, und H2/H3 steigen stark:** mechanische Grenze des Treibers (Auslenkung).
-   - **Bis 85 dB keine Änderung:** ebenfalls ein gültiges Ergebnis. Es lautet dann „bis 85 dB greift kein Limiter ein, der Treiber arbeitet linear“, und genau das ist für normale Hörlautstärke die entscheidende Aussage. Wo die Grenze darüber liegt, wird bewusst nicht ermittelt.
-4. Zusätzlich den Zeitverlauf prüfen: Den höchsten Schritt (≤ 85 dB) 30 s halten. Ändert sich der 1-kHz-Pegel in den ersten Sekunden (Attack/Release), ist das ein DSP. Langsames Absinken über Minuten deutet auf Wärme hin.
+   - **Keine Änderung erkannt.** Den untersuchten Bereich und die Nachweisgrenze nennen. Eine allgemeine Linearität des Treibers ist damit nicht belegt.
+4. Zeitverlauf nur mit eigenem Pegel- und Dauerplan untersuchen. Pegeländerungen dokumentieren. Ihre Ursache benötigt eine unabhängige Gegenprobe.
 
 Speichern als RTA-Messungen `LIM_00`, `LIM_03`, `LIM_06` usw. (Zahl = dB über dem Startpegel von 40 Hz).
 
@@ -113,7 +113,7 @@ Speichern als RTA-Messungen `LIM_00`, `LIM_03`, `LIM_06` usw. (Zahl = dB über d
 
 Ziel: Ein Dip, der an allen Hörpositionen bei derselben Frequenz liegt, kann vom Lautsprecher stammen oder von einer Auslöschung durch die Wand hinter dem Lautsprecher (SBIR). Mit dem Mikrofonabstand allein lässt sich das nicht trennen. Im Nahfeld fehlt die Wandreflexion praktisch.
 
-1. **Pegel zuerst stark absenken:** Direkt an der Membran ist es viel lauter als am Hörplatz. Ansteuerung so wählen, dass am Mikrofon höchstens 85 dB anliegen, also am Hörplatz nur etwa 50–55 dB.
+1. **Nahfeld separat einpegeln.** Bei reduzierter Ansteuerung beginnen. Pegel am tatsächlichen Messort kontrollieren und vorab die Reserve prüfen. Keine feste Umrechnung zum Hörplatz annehmen.
 2. UMIK-1 etwa **1–2 cm vor die Mitte des Tief-/Mitteltonkonus** (KEF links) halten, nicht vor den Hochtöner in der Mitte. Sweep, Titel `NF_L`.
 3. Auswertung nur **100–500 Hz**:
    - Darunter fehlt im Nahfeld des Konus der Anteil des Bassreflexrohrs.

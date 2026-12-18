@@ -2242,7 +2242,7 @@ class TestStartChecklistAndCli:
         out = []
         print_start_checklist(out.append)
         text = "\n".join(out)
-        for word in ("85 dB", "EXCL", "100 %", "Timing Reference", "Stabilitaetstest", "Repetitions",
+        for word in ("Schutzgrenze", "EXCL", "100 %", "Timing Reference", "Stabilitaetstest", "Repetitions",
                      "Zeitbasis-Test", "Hochtoener", "Eingangs-Polynom", "Distortion Compensation"):
             assert word in text
         assert len(out) == len(START_CHECKLIST) + 1
@@ -2860,7 +2860,7 @@ class TestBassdiagnoseProfile:
     def test_every_step_has_a_hint_and_aba_is_rejected(self):
         profile = PROFILES["bassdiagnose"]
         assert all(profile.hint_for(pid) for pid in profile.position_ids)
-        assert "85 dB" in profile.hint_for("BD-06")
+        assert "Schutzgrenze" in profile.hint_for("BD-06")
         assert "Saxx stumm" in profile.hint_for("BD-01L")
         assert "ALLE EQs" in profile.hint_for("BD-01ROH") and "EQ1" in profile.hint_for("BD-06B")
         with pytest.raises(ValueError):

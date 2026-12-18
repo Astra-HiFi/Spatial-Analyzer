@@ -1,3 +1,5 @@
+import pytest
+
 from spatial_analyzer.messkampagne import sollzustand, vorbereiten
 from spatial_analyzer.rew_workspace import RewWorkspace
 
@@ -74,7 +76,7 @@ def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
         return ""
 
     with RewWorkspace(rew, warte_s=0) as ws:
-        v = vorbereiten(ws, sollzustand("Lautsprecher B", "Mic Y", None), eingabe=eingabe,
+        v = vorbereiten(ws, sollzustand("Lautsprecher B", "Mic Y", None, schutz_db=85, messgrenze_db=110), eingabe=eingabe,
                         ausgabe=lambda t: angesagt.append(t))
         st = {e.name: e.status for e in v.ergebnisse}
         assert v.bereit
@@ -89,7 +91,7 @@ def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
 def test_offen_wenn_handgriff_nicht_erfolgt():
     rew = FakeRew()
     with RewWorkspace(rew, warte_s=0) as ws:
-        v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
+        v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
                         ausgabe=lambda _: None, max_versuche=2)
     assert not v.bereit
     assert {e.name for e in v.ergebnisse if e.status == "offen"} == {"Messpegel -12 dBFS", "Lautstaerke-Schutz 85 dB"}
@@ -120,7 +122,7 @@ def _klick(rew, snr):
 def test_messen_gut_im_ersten_versuch_und_nutzermessung_unveraendert():
     from spatial_analyzer.messkampagne import messen
     rew, call = _fake_mit_liste()
-    punkte = sollzustand("Lautsprecher A", "Mic X", None)
+    punkte = sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110)
     with RewWorkspace(call, warte_s=0) as ws:
         b = messen(ws, punkte, "Mikrofon auf Position 1.", eingabe=lambda _: _klick(rew, 45.0) or "",
                    ausgabe=lambda _: None, warten=lambda bek: [u["uuid"] for u in rew.liste.values() if u["uuid"] not in bek])
@@ -131,7 +133,7 @@ def test_messen_gut_im_ersten_versuch_und_nutzermessung_unveraendert():
 def test_messen_wiederholt_bei_stoergeraeusch_und_bei_umgeschaltetem_geraet():
     from spatial_analyzer.messkampagne import messen
     rew, call = _fake_mit_liste()
-    punkte = sollzustand("Lautsprecher A", "Mic X", None)
+    punkte = sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110)
     folge = iter([("snr", 12.0), ("geraet", 45.0), ("ok", 45.0)])
     texte = []
 
@@ -165,7 +167,7 @@ def test_kampagnenmessung_eindeutig_benannt_alte_messung_unberuehrt_und_knapp_hi
         return call(method, path, body)
     texte = []
     with RewWorkspace(call2, warte_s=0, lauf="T") as ws:
-        b = messen(ws, sollzustand("Lautsprecher A", "Mic X", None), "Pos 1.", eingabe=lambda _: _klick(rew, 21.0) or "",
+        b = messen(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), "Pos 1.", eingabe=lambda _: _klick(rew, 21.0) or "",
                    ausgabe=texte.append, kurzname="Pos1",
                    warten=lambda bek: [u["uuid"] for u in rew.liste.values() if u["uuid"] not in bek])
         import pytest
@@ -210,7 +212,7 @@ def test_fehlversuche_werden_entfernt_nur_gute_bleiben():
         return call(method, path, body)
     folge = iter([12.0, 30.0])
     with RewWorkspace(call2, warte_s=0, lauf="T") as ws:
-        b = messen(ws, sollzustand("Lautsprecher A", "Mic X", None), "Pos 1.",
+        b = messen(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), "Pos 1.",
                    eingabe=lambda _: _klick(rew, next(folge)) or "", ausgabe=lambda _: None, kurzname="Pos1",
                    warten=lambda bek: [u["uuid"] for u in rew.liste.values() if u["uuid"] not in bek])
     titel = sorted(v["title"] for v in rew.liste.values())
@@ -225,7 +227,7 @@ def test_ohne_timing_referenz_nicht_bereit():
     rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
     rew.s["/measure/timing/reference"] = "None"
     with RewWorkspace(rew, warte_s=0) as ws:
-        v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
+        v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
                         ausgabe=lambda _: None, max_versuche=1)
     assert not v.bereit
     assert [e.name for e in v.ergebnisse if e.status == "offen"] == ["Timing-Referenz akustisch"]
@@ -238,7 +240,7 @@ def test_verzerrungskompensation_muss_neutral_sein_und_checkliste_wird_protokoll
     rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
     rew.s["/audio/input-distortion-compensation-polynomial"] = {"compensations": {"2": {"polyCoefficients": [1.0, 0.01], "polyPhases": [0.0, 0.0]}}}
     with RewWorkspace(rew, warte_s=0) as ws:
-        v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
+        v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
                         ausgabe=lambda _: None, max_versuche=1)
         windows_checkliste(ws, eingabe=lambda _: "", ausgabe=lambda _: None)
     assert [e.name for e in v.ergebnisse if e.status == "offen"] == ["Keine Eingangs-Verzerrungskompensation"]
@@ -295,7 +297,7 @@ def test_feste_lautstaerke_raet_nie_lauter():
     folge = iter([19.0, 9.0, 21.0])
     gesehen: list[str] = []
     with RewWorkspace(call, warte_s=0) as ws:
-        b = messen(ws, sollzustand("Lautsprecher A", "Mic X", None), "Pos 2.",
+        b = messen(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), "Pos 2.",
                    eingabe=lambda _: _klick(rew, next(folge)) or "",
                    ausgabe=lambda _: None, anzeige=Anzeige(gesehen.append), lautstaerke_fest=True,
                    verwerfen=False, warten=lambda bek: [u["uuid"] for u in rew.liste.values() if u["uuid"] not in bek])
@@ -306,13 +308,13 @@ def test_feste_lautstaerke_raet_nie_lauter():
     assert "knapp" in alles and "nicht mehr verstellen" in alles
 
 
-def test_ohne_feste_lautstaerke_pegelprobe_darf_lauter_raten():
+def test_pegelprobe_bei_geringem_snr_erst_stoerquellen_pruefen():
     from spatial_analyzer.messkampagne import _rat_bei_fester_lautstaerke, sofortpruefung
     rew, call = _fake_mit_liste()
     with RewWorkspace(call, warte_s=0) as ws:
         _klick(rew, 19.0)
         b = sofortpruefung(ws, "m1", [])
-    assert "lauter stellen" in b.gruende[0]
+    assert "Stoerquellen" in b.gruende[0] and "lauter stellen" not in b.gruende[0]
     assert "NICHT verstellen" in _rat_bei_fester_lautstaerke(b.gruende)[0]
 
 
@@ -322,7 +324,7 @@ def test_strg_c_ohne_traceback(monkeypatch, capsys):
     def abbruch(*_a, **_k):
         raise KeyboardInterrupt
     monkeypatch.setattr(mk, "warte_auf_rew", abbruch)
-    assert mk.main(["--ausgang", "A", "--eingang", "B"]) == 130
+    assert mk.main(["--ausgang", "A", "--eingang", "B", "--schutz-db", "85", "--messgrenze-db", "110"]) == 130
     assert "Abgebrochen mit Strg+C" in capsys.readouterr().out
 
 
@@ -335,7 +337,7 @@ def test_strg_c_im_arbeitsbereich_setzt_zurueck_und_meldet_belegt():
     ws = RewWorkspace(rew, warte_s=0)
     try:
         with ws:
-            vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None), eingabe=lambda _: "",
+            vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
                         ausgabe=lambda _: None, max_versuche=1)
             assert rew.s["/audio/samplerate"] != vorher  # Spatial hat 48 kHz gesetzt
             raise KeyboardInterrupt
@@ -370,3 +372,88 @@ def test_checkliste_ohne_lesbare_liste_keine_warnung():
         windows_checkliste(ws, eingabe=lambda _: "", ausgabe=texte.append)
         del ws._liste
     assert not any("ACHTUNG" in t for t in texte)
+
+
+@pytest.mark.parametrize("limit", [None, True, 0, -5, 85.9, "85", float("nan"), float("inf"), 110, 111, 10**400])
+def test_ungueltiger_schutzplan(limit):
+    with pytest.raises(ValueError):
+        sollzustand("A", "B", None, schutz_db=limit, messgrenze_db=110)
+
+
+@pytest.mark.parametrize("grenze", [None, False, 0, 85, float("nan"), float("inf"), "110", 10**400])
+def test_unbelegte_oder_zu_kleine_messgrenze(grenze):
+    with pytest.raises(ValueError):
+        sollzustand("A", "B", None, schutz_db=85, messgrenze_db=grenze)
+
+
+@pytest.mark.parametrize("limit", [79, 85, 88])
+def test_schutz_ist_reihenspezifisch_und_strikt(limit):
+    pts = sollzustand("A", "B", None, schutz_db=limit, messgrenze_db=110)
+    punkt = next(p for p in pts if p.pfad == "/measure/protection-options")
+    ok = dict(FakeRew().s[punkt.pfad], dBSPLLimit=limit)
+    assert punkt.pruefe(ok)
+    for bad in (None, [], "fehlend", {}, 1):
+        assert not punkt.pruefe(bad)
+        assert punkt.beschreibe(bad)
+    for wert in (limit + 0.9, str(limit), limit - 1, limit + 1, None, True, float("nan")):
+        assert not punkt.pruefe(dict(ok, dBSPLLimit=wert))
+    for key in ok:
+        assert not punkt.pruefe({k: v for k, v in ok.items() if k != key})
+        for wert in ("false", 1, False):
+            assert not punkt.pruefe({**ok, key: wert})
+
+
+def test_schutzwechsel_vor_klick_stoppt_anleitung():
+    from spatial_analyzer.messkampagne import messen
+    rew, call = _fake_mit_liste()
+    pts = sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110)
+    with RewWorkspace(call, warte_s=0) as ws:
+        rew.s["/measure/protection-options"]["clippingAbort"] = False
+        with pytest.raises(ValueError, match="Schutz"):
+            messen(ws, pts, "P01", eingabe=lambda _: pytest.fail("Start trotz fehlendem Schutz"))
+
+
+def test_fehlender_plan_stoppt_vor_rew(monkeypatch):
+    from spatial_analyzer import messkampagne as mk
+    monkeypatch.setattr(mk, "warte_auf_rew", lambda *_: pytest.fail("REW-Kontakt"))
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert mk.main(["--ausgang", "A", "--eingang", "B"]) == 2
+
+
+def test_schutzwechsel_beim_sweep_stoppt_ohne_wiederholung():
+    from spatial_analyzer.messkampagne import messen
+    rew, call = _fake_mit_liste()
+    pts = sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110)
+
+    def wechsel(_):
+        _klick(rew, 40.0)
+        rew.s["/measure/protection-options"]["dBSPLLimit"] = 85.9
+        return ""
+
+    with RewWorkspace(call, warte_s=0) as ws:
+        with pytest.raises(ValueError, match="Schutz nach Messung"):
+            messen(ws, pts, "P01", eingabe=wechsel, warten=lambda _: ["m1"])
+    assert len(rew.liste) == 1
+
+
+def test_interaktive_pegelfestlegung(monkeypatch):
+    from spatial_analyzer import messkampagne as mk
+    antworten = iter(["108", "81"])
+    monkeypatch.setattr("builtins.input", lambda _: next(antworten))
+    monkeypatch.setattr(mk, "warte_auf_rew", lambda *_: True)
+    monkeypatch.setattr(mk, "fenster_anordnen", lambda: None)
+    monkeypatch.setattr(mk, "fenster_nach_vorne", lambda: None)
+
+    def pruefen(a, punkte, befunde):
+        assert (a.schutz_db, a.messgrenze_db) == (81, 108)
+        assert any(p.name == "Lautstaerke-Schutz 81 dB" for p in punkte)
+        return 0
+
+    monkeypatch.setattr(mk, "_kampagne", pruefen)
+    assert mk.main(["--ausgang", "A", "--eingang", "B"]) == 0
+
+
+@pytest.mark.parametrize("schutz, messgrenze", [(990, 999), (81, 1100), (100, 195)])
+def test_pegelfehler_trotz_richtiger_reihenfolge(schutz, messgrenze):
+    with pytest.raises(ValueError, match="unplausibel"):
+        sollzustand("A", "B", None, schutz_db=schutz, messgrenze_db=messgrenze)

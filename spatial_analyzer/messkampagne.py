@@ -11,6 +11,7 @@ automatisch auf den Handgriff zurueck (fail-closed). Kein Sweep wird ausgeloest.
 from __future__ import annotations
 
 import argparse
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,11 +19,47 @@ from typing import Any
 
 from .rew_client import local_http_session, require_local_base_url
 from .rew_workspace import RewStepError, RewWorkspace
+from .sweep_plan import SWEEP_TEST
 from .tool_profile import ToolProfileError
 
 MAX_PEGEL_DBFS = -12.0
 MESSPEGEL_DBFS = MAX_PEGEL_DBFS  # fester Messpegel; die Lautstaerke wird am Lautsprecher eingestellt
-MAX_SPL_SCHUTZ_DB = 85  # Nutzerregel: hoechstens 85 dB SPL am Mikrofon
+# Nur eine Einheiten-/Tippfehlerpruefung fuer Raumakustik in Luft:
+# Schalldruck in der Groessenordnung des Atmosphaerendrucks ist hier unplausibel.
+# Keine Aussage ueber eine sichere Exposition oder die Belastbarkeit des Geraets.
+_REFERENZ_ATMOSPHAERE_DB_SPL = 20 * math.log10(101325 / 20e-6)
+SCHUTZ_PFAD = "/measure/protection-options"
+SCHUTZ_FLAGS = ("splLimitAbort", "clippingAbort", "warnForLowLevels", "warnForHighDistortion", "warnForLowSNR")
+
+
+class SchutzFehler(ValueError):
+    """Keine Startanweisung ohne passenden Pegelschutz."""
+
+
+def _schutzpunkt(schutz_db: int, messgrenze_db: int) -> Pruefpunkt:
+    # REW 5.40 b154: dBSPLLimit ist int32. Die Messgrenze stammt aus dem
+    # dokumentierten Eingangsbereich der Kette, nicht aus REWs Schutz-Sollwert.
+    if not (type(schutz_db) is int and type(messgrenze_db) is int
+            and 0 < schutz_db < messgrenze_db < _REFERENZ_ATMOSPHAERE_DB_SPL):
+        raise SchutzFehler("Pegelplan unplausibel. Einheit und Messbereich pruefen. Die positive Schutzgrenze muss unter der belegten Messgrenze liegen (ganze dB SPL).")
+
+    def stimmt(v: Any) -> bool:
+        return (isinstance(v, dict) and type(v.get("dBSPLLimit")) is int
+                and v["dBSPLLimit"] == schutz_db and all(v.get(k) is True for k in SCHUTZ_FLAGS))
+
+    def beschreibe(v: Any) -> str:
+        if not isinstance(v, dict):
+            return "Schutzeinstellungen nicht lesbar"
+        fehlt = ", ".join(k for k in SCHUTZ_FLAGS if v.get(k) is not True)
+        return f"Grenze {v.get('dBSPLLimit')} dB; aus oder unklar: {fehlt or 'nichts'}"
+
+    return Pruefpunkt(
+        f"Lautstaerke-Schutz {schutz_db} dB", SCHUTZ_PFAD, stimmt,
+        "Im Messen-Fenster > Schutz: SPL-Abbruch, Clipping-Abbruch und Warnungen bei zu leisem Signal, "
+        f"hoher Verzerrung und geringem Rauschabstand aktivieren. Messplan: {schutz_db} dB SPL. "
+        "Bei niedrigerer Schutzgrenze zuerst den Messplan pruefen. Schutz nicht automatisch anheben.",
+        beschreibe=beschreibe,
+    )
 
 
 @dataclass(frozen=True)
@@ -56,7 +93,8 @@ class Vorbereitung:
 
 
 def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: str = "Acoustic",
-                sweep_laenge: str = "256k", kanal: str = "L+R", ref_kanal: str = "L") -> list[Pruefpunkt]:
+                sweep_laenge: str = "256k", kanal: str = "L+R", ref_kanal: str = "L", *,
+                schutz_db: int, messgrenze_db: int) -> list[Pruefpunkt]:
     """Sollzustand einer Kampagne. kalibrierdatei=None: Funktionstest ohne Messmikrofon (kein akustischer Befund)."""
     def kal_ok(v: Any) -> bool:
         pfad = ((v or {}).get("calDataAllInputs") or {}).get("calFilePath", "")
@@ -81,18 +119,9 @@ def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: 
         Pruefpunkt(f"Messpegel {MESSPEGEL_DBFS:g} dBFS", "/measure/level",
                    lambda v: abs(float((v or {}).get("value", 99.0)) - MESSPEGEL_DBFS) < 0.05
                    and (v or {}).get("unit") == "dBFS",
-                   f"Im Messen-Fenster: Pegel genau {MESSPEGEL_DBFS:g} dBFS einstellen. Lauter wird nur am Lautsprecher gedreht.",
+                   f"Im Messen-Fenster: Pegel genau {MESSPEGEL_DBFS:g} dBFS einstellen. Ansteuerung vorab pruefen und dokumentieren.",
                    beschreibe=lambda v: f"{(v or {}).get('value')} {(v or {}).get('unit')}"),
-        Pruefpunkt(f"Lautstaerke-Schutz {MAX_SPL_SCHUTZ_DB} dB", "/measure/protection-options",
-                   lambda v: all(bool((v or {}).get(k)) for k in ("splLimitAbort", "clippingAbort", "warnForLowLevels",
-                                                                    "warnForHighDistortion", "warnForLowSNR"))
-                   and int((v or {}).get("dBSPLLimit", 999)) == MAX_SPL_SCHUTZ_DB,
-                   f"Im Messen-Fenster > Schutz: alle fuenf Haken setzen (Abbruch bei SPL-Grenze, Abbruch bei "
-                   f"Uebersteuerung/Clipping, Warnung bei zu leise, bei hoher Verzerrung, bei geringem Rauschabstand); "
-                   f"SPL-Grenze genau {MAX_SPL_SCHUTZ_DB} dB.",
-                   beschreibe=lambda v: f"Grenze {(v or {}).get('dBSPLLimit')} dB; aus: "
-                   + (", ".join(k for k in ("splLimitAbort", "clippingAbort", "warnForLowLevels", "warnForHighDistortion",
-                                            "warnForLowSNR") if not (v or {}).get(k)) or "nichts")),
+        _schutzpunkt(schutz_db, messgrenze_db),
         Pruefpunkt(f"Sweep {sweep_laenge}, 0-20000 Hz", "/measure/sweep/configuration",
                    lambda v: (v or {}).get("length") == sweep_laenge and int((v or {}).get("startFrequency", -1)) == 0
                    and int((v or {}).get("endFrequency", -1)) == 20000 and (v or {}).get("fillSilenceWithDither") is False,
@@ -350,10 +379,10 @@ def sofortpruefung(ws: RewWorkspace, uuid: str, punkte: list[Pruefpunkt], timing
     if not isinstance(snr, (int, float)):
         b.gruende.append("REW nennt keinen Rauschabstand - Messung pruefen.")
     elif snr < min_snr_db - KEIN_SIGNAL_DB:
-        b.gruende.append(f"Ton kommt kaum an ({snr:.1f} dB, nötig {min_snr_db:.1f} dB). -> Lautsprecher deutlich lauter, "
-                         "Mikrofon näher. Kein Pfeifton zu hören? Dann ist der falsche Lautsprecher gewählt.")
+        b.gruende.append(f"Ton kommt kaum an ({snr:.1f} dB, nötig {min_snr_db:.1f} dB). -> Signalweg und Stoerquellen pruefen. "
+                         "Kein Pfeifton zu hören? Dann ist der falsche Lautsprecher gewählt.")
     elif snr < min_snr_db:
-        b.gruende.append(f"Knapp zu leise ({snr:.1f} dB, nötig {min_snr_db:.1f} dB). -> Lautsprecher etwas lauter stellen.")
+        b.gruende.append(f"Knapp zu leise ({snr:.1f} dB, nötig {min_snr_db:.1f} dB). -> Stoerquellen und Messweg pruefen.")
     sr = m.get("sampleRate")
     if not isinstance(sr, (int, float)) or float(sr) != 48000.0:
         b.gruende.append(f"Falsche Abtastrate ({sr}) - Einstellungen pruefen.")
@@ -364,7 +393,10 @@ def sofortpruefung(ws: RewWorkspace, uuid: str, punkte: list[Pruefpunkt], timing
     if w.get("addFDW") or w.get("addMTW"):
         b.gruende.append("In REW ist eine frequenzabhaengige Fensterung (FDW/MTW) aktiv - ausschalten.")
     for p in punkte:  # Kette noch im Sollzustand? (Bluetooth-Geraete schaltet REW teils selbst um)
-        if not p.pruefe(ws._lies(p.pfad)):
+        ist = ws._lies(p.pfad)
+        if p.pfad == SCHUTZ_PFAD:
+            b.werte["schutz_nach_messung"] = ist
+        if not p.pruefe(ist):
             b.gruende.append(f"Einstellung hat sich geaendert: {p.name}. Erst wieder einstellen, dann wiederholen.")
     b.urteil = "gut" if not b.gruende else "wiederholen"
     ws._log("sofortpruefung", uuid=uuid, urteil=b.urteil, gruende=b.gruende, werte=b.werte)
@@ -478,7 +510,7 @@ class Anzeige:
 #: Bis dahin dient die erste Position als Pegelprobe; ihre Fehlversuche werden verworfen.
 RAT_LAUTSTAERKE_FEST = ("-> Lautstärke NICHT verstellen (sonst sind die Messungen nicht vergleichbar). Ruhe "
                         "herstellen; Lautsprecher noch an und verbunden? Dann wiederholen. Reicht es nicht: "
-                        "Strg+C, lauter stellen, Kampagne neu starten.")
+                        "Strg+C, Pegelplan pruefen, Kampagne neu starten.")
 
 
 def _rat_bei_fester_lautstaerke(gruende: list[str]) -> list[str]:
@@ -506,6 +538,10 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
         anzeige.status[nummer - 1] = "jetzt"
     befund = Messbefund(None)
     for versuch in range(1, max_versuche + 1):
+        schutz = [p for p in punkte if p.pfad == SCHUTZ_PFAD]
+        schutz_vorher = ws._lies(SCHUTZ_PFAD)
+        if len(schutz) != 1 or not schutz[0].pruefe(schutz_vorher):
+            raise SchutzFehler("Schutz vor Messung nicht bestaetigt. Nicht starten, Einstellungen pruefen.")
         bekannt = {str(m.get("uuid")) for m in (ws._liste() or {}).values()}
         anzeige.zeige([
             f"JETZT  Messung {nummer} von {von}" + (f"  (Versuch {versuch} von {max_versuche})" if versuch > 1 else ""),
@@ -526,6 +562,9 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
             anzeige.letzte = [f"Letzte Messung: WIEDERHOLEN - {befund.gruende[0]}"]
             continue
         befund = sofortpruefung(ws, neu[0], punkte, timing_soll)
+        befund.werte["schutz_vor_messung"] = schutz_vorher
+        if not schutz[0].pruefe(befund.werte.get("schutz_nach_messung")):
+            raise SchutzFehler("Schutz nach Messung nicht bestaetigt. Messung ungueltig, Kampagne gestoppt.")
         if lautstaerke_fest:
             befund.gruende = _rat_bei_fester_lautstaerke(befund.gruende)
         if kurzname:
@@ -540,10 +579,9 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
                 if lautstaerke_fest:
                     anzeige.letzte.append("   Das war knapp. Lautstärke trotzdem nicht mehr verstellen - sonst sind "
                                           "die Messungen nicht vergleichbar. Auf Ruhe achten.")
-                else:  # Pegelprobe: jetzt ist Lauterstellen noch billig
-                    anzeige.letzte.append("   Das war knapp. Jetzt ist die letzte Gelegenheit: Strg+C, Lautsprecher "
-                                          "etwas lauter, Kampagne neu starten. Sonst Lautstärke ab jetzt nicht "
-                                          "mehr verstellen.")
+                else:
+                    anzeige.letzte.append("   Das war knapp. Stoerquellen pruefen. Bei Pegelwechsel neu planen "
+                                          "und Kampagne neu starten.")
             if 0 < nummer <= len(anzeige.status):
                 anzeige.status[nummer - 1] = "gut"
             if anzeige.leeren is None:
@@ -607,6 +645,54 @@ def warte_auf_rew(url: str, max_warten_s: float, *, pruefe: Callable[[str], bool
           "REW starten, API-Server pruefen (Einstellungen > API, Port 4735) und neu aufrufen.", flush=True)
     return False
 
+def _jbl_reihe(ws: RewWorkspace, a: argparse.Namespace, punkte: list[Pruefpunkt]) -> int:
+    """Ein Ort, sieben manuelle Sweeps. Keine Mittelung verschiedener Varianten."""
+    pfad = "/measure/sweep/configuration"
+    original = ws._lies(pfad)
+    if not isinstance(original, dict) or not all(k in original for k in
+            ("length", "startFrequency", "endFrequency", "fillSilenceWithDither")):
+        print("REW-Ausgangszustand unbekannt. Abbruch.")
+        return 2
+    anzeige = Anzeige(print, None, len(SWEEP_TEST))
+    messungen = []
+    try:
+        for i, (step, (variant, end, length)) in enumerate(SWEEP_TEST.items(), 1):
+            label = f"{step} {variant} / {length} / 15-{end} Hz"
+            print(label, "- JBL und Laptop nicht bewegen.")
+            sweep = Pruefpunkt(label, pfad,
+                               lambda v, e=end, n=length: isinstance(v, dict) and v.get("length") == n
+                               and v.get("startFrequency") == 15 and v.get("endFrequency") == e
+                               and v.get("fillSilenceWithDither") is False,
+                               f"REW > Messen: {length}, Start 15 Hz, Ende {end} Hz. Dither in der Stille aus.")
+            checks = [sweep if p.pfad == pfad else p for p in punkte]
+            if not vorbereiten(ws, checks if i == 1 else [sweep]).bereit:
+                return 2
+            if i == 1:
+                windows_checkliste(ws)
+                print("Laptopmikrofon unkalibriert. Nur Funktionstest mit extern geprueftem Pegel, unveraendert lassen.")
+            for punkt in checks:
+                if not punkt.pruefe(ws._lies(punkt.pfad)):
+                    print("Abbruch vor dem Sweep. Abweichung:", punkt.name)
+                    return 2
+            b = messen(ws, checks, label + " / L+R, Position fest.", timing_soll=a.timing,
+                       kurzname=f"{step}_{variant}", anzeige=anzeige, nummer=i, von=7,
+                       lautstaerke_fest=True, max_versuche=1, verwerfen=False)
+            messungen.append(dict(schritt=step, variante=variant, laenge=length, start_hz=15, ende_hz=end,
+                                  titel=b.titel, urteil=b.urteil, gruende=b.gruende, werte=b.werte))
+            if b.urteil != "gut":
+                print("Reihe unvollstaendig. Ursache klaeren und mit V01 neu beginnen.")
+                return 1
+        print("7 von 7 Schritten bestanden. Nur Funktionstest.")
+        return 0
+    finally:
+        print("REW-Sweep manuell wiederherstellen und pruefen:", original)
+        datei = _bericht_speichern(dict(lauf=ws.lauf, profil="JBL-Vorabtest", rew=ws.version,
+                                         schutz_db_spl=a.schutz_db, messgrenze_db_spl=a.messgrenze_db,
+                                         ausgang=a.ausgang, eingang=a.eingang, vorher=original,
+                                         messungen=messungen, protokoll=ws.protokoll), a.berichtordner)
+        print(f"Bericht: {datei}" if datei else "WARNUNG: Bericht nicht gespeichert.")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Funktionstest/Kampagne: python -m spatial_analyzer.messkampagne --ausgang ... --eingang ... --positionen 3"""
     ap = argparse.ArgumentParser(description="Gefuehrte REW-Messkampagne (Vorbereitung + Messen mit Sofortpruefung)")
@@ -621,15 +707,32 @@ def main(argv: list[str] | None = None) -> int:
                     help="Sekunden, die auf den REW-API-Server gewartet wird (REW spaeter geoeffnet)")
     ap.add_argument("--berichtordner", default=None,
                     help="Ordner fuer den Kampagnenbericht (Standard: Dokumente/Spatial-Kampagnen)")
+    ap.add_argument("--schutz-db", type=int, help="Vorab festgelegte REW-Abbruchgrenze der Reihe in dB SPL")
+    ap.add_argument("--messgrenze-db", type=int, help="Belegte obere Messgrenze vor Clipping in ganzen dB SPL")
+    ap.add_argument("--jbl-vorabtest", action="store_true", help="Sieben JBL-Sweeps am festen Ort")
     a = ap.parse_args(argv)
-    punkte = sollzustand(a.ausgang, a.eingang, a.kalibrierdatei, a.timing)
+    if a.jbl_vorabtest and a.kalibrierdatei:
+        ap.error("JBL-Vorabtest nur mit Laptopmikrofon.")
     befunde: list[Messbefund] = []
     try:
+        try:
+            if a.messgrenze_db is None:
+                a.messgrenze_db = int(input("Belegte Messgrenze vor Clipping (dB SPL, leer = Abbruch): "))
+            if a.schutz_db is None:
+                a.schutz_db = int(input("Geplante Schutzgrenze dieser Reihe (dB SPL, leer = Abbruch): "))
+        except (EOFError, ValueError):
+            print("Keine gueltige Pegelplanung. Kampagne startet nicht.")
+            return 2
+        punkte = sollzustand(a.ausgang, a.eingang, a.kalibrierdatei, a.timing,
+                             schutz_db=a.schutz_db, messgrenze_db=a.messgrenze_db)
         if not warte_auf_rew(a.url, a.rew_warten):
             return 3
         fenster_anordnen()  # Nutzertest 14.12.2026: schon bei Vorbereitung und Checkliste nebeneinander
         fenster_nach_vorne()
         return _kampagne(a, punkte, befunde)
+    except SchutzFehler as exc:
+        print(f"STOPP: {exc}")
+        return 2
     except KeyboardInterrupt:
         print("\nAbgebrochen mit Strg+C. REW wurde noch nicht verändert.", flush=True)
         return 130
@@ -653,12 +756,16 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
     arbeitsbereich = RewWorkspace(http_transport(a.url))
     try:
         with arbeitsbereich as ws:
+            ws._log("pegelplan", schutz_db_spl=a.schutz_db, messgrenze_db_spl=a.messgrenze_db,
+                    generator_dbfs=MESSPEGEL_DBFS)
+            if a.jbl_vorabtest:
+                return _jbl_reihe(ws, a, punkte)
             if not vorbereiten(ws, punkte).bereit:
                 return 2
             windows_checkliste(ws)
             if not a.kalibrierdatei:
-                print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die 85-dB-Grenze nicht verlaesslich: "
-                      "Lautsprecher auf normale Unterhaltungslautstaerke stellen, nicht lauter.")
+                print("HINWEIS Ohne kalibriertes Messmikrofon wirkt die SPL-Abschaltung nicht verlaesslich: "
+                      "nur Funktionstest mit extern geprueftem Pegel, keine akustische Freigabe.")
             import os
             def leeren() -> None:
                 os.system("cls" if os.name == "nt" else "clear")
@@ -676,6 +783,7 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
             anzeige.letzte = [f"Messung {i}: {'gut' if b.urteil == 'gut' else 'NICHT gut'}"
                               for i, b in enumerate(befunde, 1)]
             bericht: dict[str, Any] = {"lauf": ws.lauf, "kalibrierdatei": a.kalibrierdatei,
+                                       "schutz_db_spl": a.schutz_db, "messgrenze_db_spl": a.messgrenze_db,
                                        "geraete": {"ausgang": a.ausgang, "eingang": a.eingang, "timing": a.timing,
                                                    "positionen": a.positionen, "rew": ws.version},
                                        "messungen": [{"titel": b.titel, "urteil": b.urteil, "gruende": b.gruende,
