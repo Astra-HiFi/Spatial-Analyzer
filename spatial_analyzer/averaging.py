@@ -4,7 +4,7 @@ Siehe docs/SPECIFICATION.md Abschnitt 3.C und Zwischenstand-Doku Abschnitt 3/7a.
 
 Variante A: absoluter energetischer Mittelwert ohne Pegelnormalisierung.
 Variante B: vorherige Pegelangleichung im Referenzband (Default 400 Hz-2 kHz,
-analog REW "Align SPL"), danach energetische Mittelung.
+aehnlich REW "Align SPL", nicht identisch, siehe #174), danach energetische Mittelung.
 
 Alle Funktionen arbeiten auf einer (n_positions, n_frequencies)-Matrix in dB
 und sind NaN-sicher (fehlende/ungueltige Werte, z. B. ausserhalb des
@@ -42,9 +42,10 @@ def _validate_matrix(values_db: np.ndarray) -> np.ndarray:
 def energetic_mean_db(values_db: np.ndarray, axis: int = 0) -> np.ndarray:
     """L_avg = 10*log10(mean(10**(L/10))) entlang `axis`, NaN-sicher.
 
-    Entspricht REWs "RMS Average" / "Average The Responses" (verifiziert,
-    siehe Zwischenstand-Doku Abschnitt 3): inkohaerente energetische
-    Mittelung, keine Phaseninformation.
+    Eigene Definition: Leistungsmittel je Frequenzpunkt der uebergebenen Kurven
+    (inkohaerent, keine Phaseninformation). Aehnlich REWs "RMS Average", aber nicht
+    identisch: Die Zweitrechnung gegen REW 5.40 b154 (12.12.2026, #174) ergab bei
+    Auto-Messungen Unterschiede bis ca. 0,9 dB im Mittel.
     """
     values_db = np.asarray(values_db, dtype=np.float64)
     linear_power = 10.0 ** (values_db / 10.0)
@@ -65,7 +66,9 @@ def align_spl(
     align_band_hz: tuple[float, float] = DEFAULT_ALIGN_BAND_HZ,
 ) -> np.ndarray:
     """Pegelangleichung je Position (Zeile) auf den energetischen Mittelwert
-    im Referenzband (Default 400 Hz - 2 kHz), analog REWs "Align SPL".
+    im Referenzband (Default 400 Hz - 2 kHz): Leistungsmittel im Band, relativer
+    Ausgleich auf das gemeinsame Mittel. Aehnlich REWs "Align SPL", nicht identisch
+    (#174: Offsets bis ca. 0,8 dB Unterschied bei Auto-Messungen).
 
     Jede Zeile wird um die Differenz zwischen ihrem eigenen Referenzband-
     Mittelwert und dem ueber alle Positionen gemeinsamen Referenzband-
