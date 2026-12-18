@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import re
 import time
 from collections.abc import Callable
@@ -75,9 +76,13 @@ def _key(x: Any) -> str:
 def _gleich(a: Any, b: Any) -> bool:
     """Ruecklesevergleich: Zahlen relativ 1e-6, sonst exakt."""
     if isinstance(a, bool) or isinstance(b, bool):
-        return a == b
+        return a is b
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-        return abs(a - b) <= 1e-6 * max(1.0, abs(a), abs(b))
+        try:
+            return (math.isfinite(a) and math.isfinite(b)
+                    and abs(a - b) <= 1e-6 * max(1.0, abs(a), abs(b)))
+        except OverflowError:
+            return False
     return a == b
 
 

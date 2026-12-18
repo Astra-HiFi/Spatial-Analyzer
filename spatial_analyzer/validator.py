@@ -263,6 +263,16 @@ def _check_channel(
     return issues
 
 
+def valid_t_e0(value: Any) -> bool:
+    """Positive endliche Wiederholstreuung, auch bei beliebig grossen JSON-Integern."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value)) and value > 0
+    except OverflowError:
+        return False
+
+
 def validate_input(data: Any) -> list[ValidationIssue]:
     """Prueft die bereits als Python-Objekt vorliegende Eingabestruktur
     (siehe pipeline.py-Docstring fuer das Schema) und gibt eine Liste von
@@ -273,9 +283,7 @@ def validate_input(data: Any) -> list[ValidationIssue]:
         return [ValidationIssue("error", "<root>", "Eingabe muss ein JSON-Objekt sein")]
 
     t_e0 = data.get("lr_check_t_e0_db")
-    if t_e0 is not None and (
-        isinstance(t_e0, bool) or not isinstance(t_e0, (int, float)) or not math.isfinite(t_e0) or t_e0 <= 0
-    ):
+    if t_e0 is not None and not valid_t_e0(t_e0):
         issues.append(ValidationIssue("error", "lr_check_t_e0_db", "muss eine positive, endliche Zahl (dB) sein"))
     room_dims = data.get("room_dimensions_m")
     if room_dims is not None:

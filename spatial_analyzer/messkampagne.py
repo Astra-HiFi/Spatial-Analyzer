@@ -123,8 +123,10 @@ def sollzustand(ausgang: str, eingang: str, kalibrierdatei: str | None, timing: 
                    beschreibe=lambda v: f"{(v or {}).get('value')} {(v or {}).get('unit')}"),
         _schutzpunkt(schutz_db, messgrenze_db),
         Pruefpunkt(f"Sweep {sweep_laenge}, 0-20000 Hz", "/measure/sweep/configuration",
-                   lambda v: (v or {}).get("length") == sweep_laenge and int((v or {}).get("startFrequency", -1)) == 0
-                   and int((v or {}).get("endFrequency", -1)) == 20000 and (v or {}).get("fillSilenceWithDither") is False,
+                   lambda v: isinstance(v, dict) and v.get("length") == sweep_laenge
+                   and type(v.get("startFrequency")) in (int, float) and v["startFrequency"] == 0
+                   and type(v.get("endFrequency")) in (int, float) and v["endFrequency"] == 20000
+                   and v.get("fillSilenceWithDither") is False,
                    f"In REW: Messen-Fenster > Laenge {sweep_laenge}, Start 0 Hz, Ende 20000 Hz.",
                    beschreibe=lambda v: f"Laenge {(v or {}).get('length')}, {(v or {}).get('startFrequency')}-{(v or {}).get('endFrequency')} Hz"),
         Pruefpunkt(f"Timing-Referenz {TIMING_NAMEN.get(timing, timing)}", "/measure/timing/reference",
@@ -198,11 +200,22 @@ def optionen_soll(kanal: str, ref_kanal: str, timing: str) -> list[Pruefpunkt]:
             ("Akustische Referenz ohne Trimmung", "/measure/timing/reference/acoustic/trim", 0.0,
              "Im Messen-Fenster > Timing-Referenz: Trimmung 0."),
         ]
+    def kompensationen(v: Any) -> dict:
+        komp = v.get("compensations") if isinstance(v, dict) else None
+        return komp if isinstance(komp, dict) else {}
+
     def neutral(v: Any) -> bool:
-        komp = (v or {}).get("compensations")
-        return isinstance(komp, dict) and all(
-            list(k.get("polyCoefficients", [])) == [1.0] and list(k.get("polyPhases", [0.0])) in ([0.0], [])
+        komp = kompensationen(v)
+        return bool(komp) and all(
+            isinstance(k, dict) and k.get("polyCoefficients") == [1.0]
+            and k.get("polyPhases", [0.0]) in ([0.0], [])
             for k in komp.values())
+
+    def repr_kurz(v: Any) -> str:
+        return f"{v!r}"[:80]
+
+    def beschreibe_kompensation(v: Any) -> str:
+        return repr_kurz(v) if kompensationen(v) else "Kompensation unbekannt"
 
     def bittiefe(v: Any) -> bool:
         return int((v or {}).get("inputBits", 0)) >= 16 and int((v or {}).get("outputBits", 0)) >= 16
@@ -219,7 +232,8 @@ def optionen_soll(kanal: str, ref_kanal: str, timing: str) -> list[Pruefpunkt]:
               "/audio/input-distortion-compensation-polynomial": neutral,
               "/audio/output-distortion-compensation-polynomial": neutral,
               "/audio/java/format": bittiefe}.get(pfad) or _gleich_wert(soll)
-        erg.append(Pruefpunkt(name, pfad, pr, anweisung, beschreibe=lambda v: f"{v!r}"[:80]))
+        erg.append(Pruefpunkt(name, pfad, pr, anweisung,
+                              beschreibe=beschreibe_kompensation if pr is neutral else repr_kurz))
     erg.append(Pruefpunkt("Mikrofon-Kanal", "/audio/java/input-channel", lambda v: isinstance(v, dict) and "channel" in v,
                           "Einstellungen > Soundkarte: Eingangskanal waehlen.",
                           hinweis_wenn_ok="Ob der Mikrofon-Kanal stimmt, zeigt erst die erste Messung (kommt der Ton an?)."))
@@ -376,7 +390,7 @@ def sofortpruefung(ws: RewWorkspace, uuid: str, punkte: list[Pruefpunkt], timing
     b = Messbefund(uuid, str(m.get("title", "")))
     snr = m.get("signalToNoisedB")
     b.werte.update({"signalToNoisedB": snr, "sampleRate": m.get("sampleRate"), "timingReference": m.get("timingReference")})
-    if not isinstance(snr, (int, float)):
+    if not (type(snr) is int or (type(snr) is float and math.isfinite(snr))):
         b.gruende.append("REW nennt keinen Rauschabstand - Messung pruefen.")
     elif snr < min_snr_db - KEIN_SIGNAL_DB:
         b.gruende.append(f"Ton kommt kaum an ({snr:.1f} dB, nötig {min_snr_db:.1f} dB). -> Signalweg und Stoerquellen pruefen. "
@@ -389,8 +403,10 @@ def sofortpruefung(ws: RewWorkspace, uuid: str, punkte: list[Pruefpunkt], timing
     tr = str(m.get("timingReference", "")).strip().casefold()
     if tr not in TIMING_TEXTE.get(timing_soll, ()):
         b.gruende.append(f"Timing-Referenz '{m.get('timingReference')}' passt nicht zur Vorgabe '{timing_soll}'.")
-    w = ws._lies(f"/measurements/{uuid}/ir-windows") or {}
-    if w.get("addFDW") or w.get("addMTW"):
+    w = ws._lies(f"/measurements/{uuid}/ir-windows")
+    if not isinstance(w, dict) or not all(type(w.get(k)) is bool for k in ("addFDW", "addMTW")):
+        b.gruende.append("Fensterzustand nicht belegt - FDW und MTW pruefen.")
+    elif w["addFDW"] or w["addMTW"]:
         b.gruende.append("In REW ist eine frequenzabhaengige Fensterung (FDW/MTW) aktiv - ausschalten.")
     for p in punkte:  # Kette noch im Sollzustand? (Bluetooth-Geraete schaltet REW teils selbst um)
         ist = ws._lies(p.pfad)

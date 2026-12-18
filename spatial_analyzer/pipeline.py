@@ -87,6 +87,7 @@ from spatial_analyzer.filter_export import FilterExportError, build_filter_expor
 from spatial_analyzer.sub_optimizer import optimize as optimize_sub
 from spatial_analyzer.sub_optimizer import optimize_phase_only
 from spatial_analyzer.target_curve import TargetCurveConfig, absolute_target_db
+from spatial_analyzer.validator import valid_t_e0 as _valid_t_e0
 
 MODE_BAND_HZ = (20.0, 200.0)
 # Saxx-Phasenvorschlag (optimize_phase_only) ausgesetzt (12.12.2026, Nutzerentscheidung): Das Modell
@@ -491,15 +492,6 @@ def _collect_measurement_notes(positions: list[dict[str, Any]]) -> list[Measurem
 
 # Rev. 49 (raum_akustik.md 16.5): Kontrollband der Summenpruefung B_LR gegen B_L + B_R.
 LR_CHECK_BAND_HZ = (30.0, 150.0)
-
-
-def _valid_t_e0(t_e0_db: Any) -> bool:
-    return (
-        not isinstance(t_e0_db, bool)
-        and isinstance(t_e0_db, (int, float))
-        and bool(np.isfinite(t_e0_db))
-        and t_e0_db > 0
-    )
 
 
 def _lr_verdict(max_abs_diff_db: float, t_e0_db: Any) -> tuple[str, str]:

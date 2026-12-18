@@ -35,6 +35,10 @@ class TargetCurveConfig:
     meaning: FieldMeaning = FieldMeaning.MODEL
 
     def __post_init__(self) -> None:
+        for name in ("bass_boost_db", "bass_boost_below_hz", "bass_floor_hz",
+                     "treble_tilt_db_per_decade", "treble_tilt_above_hz"):
+            if not np.isfinite(getattr(self, name)):
+                raise ValueError(f"{name} muss endlich sein")
         if not 0 < self.bass_floor_hz < self.bass_boost_below_hz:
             raise ValueError("es muss 0 < bass_floor_hz < bass_boost_below_hz gelten")
         if self.bass_boost_below_hz >= self.treble_tilt_above_hz:

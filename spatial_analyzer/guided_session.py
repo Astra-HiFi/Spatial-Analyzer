@@ -1216,6 +1216,8 @@ def check_pretrigger_noise(
             "warning", "noise_floor", "Rauschboden exakt 0 (Vorlauf fehlt oder Null-Signal) - SNR nicht pruefbar"
         )
     snr_db = 20.0 * np.log10(peak / noise_rms)
+    if not np.isfinite(snr_db):
+        return QcFinding("warning", "noise_floor", "SNR nicht endlich - Rauschabstand nicht pruefbar")
     if snr_db < thresholds.min_pretrigger_snr_db:
         return QcFinding(
             "warning",

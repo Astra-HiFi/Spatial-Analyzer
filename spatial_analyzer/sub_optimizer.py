@@ -71,6 +71,8 @@ class ObjectiveWeights:
     spatial_weight: float = DEFAULT_SPATIAL_WEIGHT
 
     def __post_init__(self) -> None:
+        if not (0 <= self.target_weight <= 1 and 0 <= self.spatial_weight <= 1):
+            raise ValueError("target_weight und spatial_weight muessen jeweils in [0, 1] liegen")
         total = self.target_weight + self.spatial_weight
         if not np.isclose(total, 1.0):
             raise ValueError(f"target_weight + spatial_weight muss 1.0 ergeben, war {total}")
