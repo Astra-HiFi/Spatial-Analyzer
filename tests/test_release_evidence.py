@@ -4,6 +4,8 @@ import json
 import numpy as np
 import pytest
 
+from tests.release_fixture import valid_provenance
+
 from spatial_analyzer.exporters import BLOCKED_PROFILE_KEY
 from spatial_analyzer.pipeline import run_pipeline
 from tests.test_pipeline import _write_synthetic_input
@@ -46,6 +48,7 @@ def test_sum_verdict(tmp_path, offset, status):
     data = _input(tmp_path)
     ref = data["positions"][0]
     ref["lr"] = dict(ref["l"], spl_db=[v + offset for v in ref["l"]["spl_db"]])
+    data["provenance"] = valid_provenance(data["positions"])
     data["lr_check_gate"] = {"zulaessig": status != "UEBERSPRUNGEN"}
     if status != "OFFEN":
         data["lr_check_t_e0_db"] = 1.0
@@ -66,6 +69,7 @@ def test_positions(tmp_path, missing, no_phase, attenuation):
         del last[missing]
         if no_phase:
             del last["l" if missing == "r" else "r"]["phase_deg"]
+    data["provenance"] = valid_provenance(data["positions"])
     report = _check(tmp_path, data, missing is None)
     summary = report.measurement_summary
     ids = {p["id"] for p in data["positions"]}
@@ -87,6 +91,7 @@ def test_sub_phase_sampling(tmp_path, monkeypatch, delay, step):
     for pos in data["positions"]:
         pos["sub"] = {"freq_hz": f.tolist(), "spl_db": [65.0] * len(f),
                       "phase_deg": ((-360 * f * delay + 180) % 360 - 180).tolist()}
+    data["provenance"] = valid_provenance(data["positions"])
     report = _check(tmp_path, data, True)
     reliable = step < 1
     assert report.sub_optimizer_result is not None
@@ -141,3 +146,29 @@ def test_run_hashes(tmp_path, capsys):
     (out / "report.html").write_bytes(b"changed")
     assert main(args + ["--allow-unreleased"]) == 1
     assert not target.exists()
+
+@pytest.mark.parametrize("case", ["timing", "phase", "row", "missing", "duplicate", "s4a", "bare"])
+def test_release_provenance(tmp_path, case):
+    data = _input(tmp_path)
+    prov = data["provenance"]
+    if case in ("timing", "s4a"):
+        prov["timing_qc"]["status"] = "INCONCLUSIVE"
+    if case in ("phase", "s4a"):
+        prov["phase_imported"] = False
+    if case in ("row", "s4a"):
+        prov["measurements"][0]["import_status"] = "EINGESCHRAENKT"
+    if case == "missing":
+        prov["measurements"].pop()
+    if case == "duplicate":
+        prov["measurements"][-1] = prov["measurements"][0]
+    if case == "bare":
+        data["provenance"] = {"import_status": "GUELTIG"}
+    assert _check(tmp_path, data, False).do_no_harm.status.value == "INCONCLUSIVE"
+
+
+def test_direct_validation(tmp_path):
+    data = _input(tmp_path)
+    data["positions"][0]["l"]["phase_deg"][3] = float("nan")
+    with pytest.raises(ValueError, match="phase_deg"):
+        _check(tmp_path, data, False)
+    assert not (tmp_path / "out").exists()

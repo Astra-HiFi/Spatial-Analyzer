@@ -9,6 +9,8 @@ import json
 import numpy as np
 import pytest
 
+from tests.release_fixture import valid_provenance
+
 from spatial_analyzer.eq_solver import NoHarmStatus
 from spatial_analyzer.exporters import BLOCKED_PROFILE_KEY
 from spatial_analyzer.pipeline import run_pipeline
@@ -26,7 +28,7 @@ def _data(fraction, coarse, import_status="GUELTIG", with_fraction=True):
         positions.append({"id": pid, "l": dict(ch), "r": dict(ch)})
     data = {"positions": positions}
     if import_status is not None:
-        data["provenance"] = {"import_status": import_status}
+        data["provenance"] = dict(valid_provenance(positions), import_status=import_status)
     return data
 
 

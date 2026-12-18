@@ -3,6 +3,8 @@ import json
 import numpy as np
 import pytest
 
+from tests.release_fixture import valid_provenance
+
 from spatial_analyzer.exporters import BLOCKED_PROFILE_KEY
 
 VALID_IMPORT = {"import_status": "GUELTIG"}
@@ -71,7 +73,7 @@ def _write_synthetic_input(path, provenance=None):
     positions += [_synthetic_position(f"wander_{i}") for i in range(3)]
     data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
     if provenance is not None:
-        data["provenance"] = provenance
+        data["provenance"] = valid_provenance(positions) if provenance == VALID_IMPORT else provenance
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -355,18 +357,18 @@ class TestBuildJointLrData:
 
 
 class TestRunPipelineJointLrHardening:
-    def test_duplicate_id_does_not_crash_and_notes_skip(self, tmp_path):
+    def test_duplicate_id_is_rejected_before_any_output(self, tmp_path):
+        # #122: run_pipeline prueft die Eingabe selbst (validate_input); doppelte IDs
+        # sind ein Eingabefehler und werden vor jeder Ausgabe abgewiesen.
         positions = [_synthetic_position("sofa_mitte", with_ir=True)]
         positions += [_synthetic_position("wander_0"), _synthetic_position("wander_0")]
         data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
         input_path = tmp_path / "input.json"
         input_path.write_text(json.dumps(data), encoding="utf-8")
 
-        report = run_pipeline(input_path, tmp_path / "out")
-
-        assert any(
-            "Do-No-Harm-Check uebersprungen" in n and "doppelte" in n for n in report.notes
-        )
+        with pytest.raises(ValueError, match="doppelte id"):
+            run_pipeline(input_path, tmp_path / "out")
+        assert not (tmp_path / "out").exists()
 
     def test_mismatched_lr_frequency_ranges_still_yields_do_no_harm_verdict(self, tmp_path):
         def position_with_shifted_r(pid, r_start, r_end):
@@ -417,7 +419,7 @@ class TestRunPipelineJointLrHardening:
 def _write_input(path, positions, provenance=None):
     data = {"room_dimensions_m": [5.72, 3.72, 2.40], "positions": positions}
     if provenance is not None:
-        data["provenance"] = provenance
+        data["provenance"] = valid_provenance(positions) if provenance == VALID_IMPORT else provenance
     path.write_text(json.dumps(data), encoding="utf-8")
 
 

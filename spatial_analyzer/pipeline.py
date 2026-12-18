@@ -623,9 +623,12 @@ def _finite_mean_or_none(values: Any) -> float | None:
 
 def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
+    from spatial_analyzer.validator import validate_input
+
+    errors = [str(issue) for issue in validate_input(data) if issue.severity == "error"]
+    if errors:
+        raise ValueError("Ungueltige Eingabedatei: " + "; ".join(errors))
     positions = data["positions"]
-    if not positions:
-        raise ValueError("Eingabedatei enthaelt keine Positionen")
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -827,6 +830,22 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                 f"kein gueltiger Importnachweis (import_status "
                 f"{import_status or 'fehlt'}); Freigabe nur bei {IMPORT_STATUS_VALID}",
             )
+        # #122: Nur eine vollstaendige, widerspruchsfreie Herkunftsangabe
+        # kann die Vorhersage zur Anwendung freigeben, auch bei native_fr.
+        prov = provenance_in if isinstance(provenance_in, dict) else {}
+        timing = prov.get("timing_qc")
+        if not isinstance(timing, dict) or timing.get("status") != "OK":
+            reasons.append("timing_qc.status nicht OK")
+        if prov.get("phase_imported") is not True:
+            reasons.append("phase_imported nicht belegt")
+        expected = {(pos["id"], ch) for pos in positions for ch in ("l", "r", "sub", "lr") if ch in pos}
+        rows = prov.get("measurements")
+        if not isinstance(rows, list) or len(rows) != len(expected) or any(
+            not isinstance(row, dict) or row.get("import_status") != IMPORT_STATUS_VALID
+            or not isinstance(row.get("position_id"), str) or not isinstance(row.get("channel"), str)
+            for row in rows
+        ) or {(row["position_id"], row["channel"]) for row in rows} != expected:
+            reasons.append("Importnachweis je Messung fehlt oder widerspricht den Eingangsdaten")
         if reasons:
             do_no_harm = inconclusive_result(
                 "Do-No-Harm-Pruefung SAFE, aber " + "; ".join(reasons), do_no_harm.n_positions,
