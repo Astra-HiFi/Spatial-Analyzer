@@ -48,7 +48,7 @@
 - **Grenze für jede Automatisierung (Planer, Auto-Loop):** Der Analyzer darf wie ein medizinisches Expertensystem Untersuchungen und mögliche Maßnahmen **vorschlagen**, mit Begründung, Erwartung und Gegenbedingung (Kontrollinstanz Abschnitt 14).
   - Er führt **keine** Eingriffe selbst durch. Er löst keine Messung aus und schreibt keine Einstellung in Geräte oder in eine aktive Equalizer-APO-Konfiguration.
   - Er wählt Maßnahmen **nicht allein** nach einem mathematischen Optimierungsziel aus.
-  - Stand des Codes: `ReadOnlyRewClient` ist GET-only (AGENTS.md). Exporte sind Dateien an einem vom Anwender gewählten Pfad, ohne Überschreiben ohne Erlaubnis und mit Freigabesperre. Laden und Einstellen macht immer der Anwender. Diese Eigenschaft darf nicht entfernt werden.
+  - Stand des Codes: `ReadOnlyRewClient` ist GET-only (AGENTS.md). Exporte sind Dateien an einem vom Anwender gewählten Pfad, ohne Überschreiben ohne Erlaubnis und mit Freigabesperre. Laden macht immer der Anwender. Einstellungen setzt Spatial nur über `RewWorkspace`, nur wenn das Werkzeugprofil sie belegt, mit Sicherung, Rücklesen und Wiederherstellung am Ende; alles andere sagt Spatial als Handgriff an. Diese Eigenschaften dürfen nicht entfernt werden.
 - Der Analyzer optimiert nicht den Raum auf Messwerte. Er hilft dem Anwender, akustische Probleme zu verstehen und wirksam zu behandeln.
 - **Diagnostisch argumentieren statt klassifizieren (10.12.2026, Nutzer):**
   - Der Analyzer erkennt nicht nur Auffälligkeiten. Er untersucht ihre kausalen Zusammenhänge und richtet die Behandlung darauf aus.
@@ -90,7 +90,7 @@
 - **Zulässige Bibliotheken & Referenzen:**
   - `pyfar` (MIT) & `python-acoustics` (BSD-3-Clause) als optionale Signalverarbeitungs-Bausteine (die FDW-Fensterlogik selbst bleibt eigene Implementierung).
   - Unsere eigenen, gegen `np.longdouble` auf `-215 dBFS` verifizierten RBJ-Biquad-Filterformeln und das Export-Schema aus `Klaus-ctrl-prog/KEFplayer` (`kefplayer/dsp.py`).
-- **REW-API-Sicherheit:** Ausschließlich schreibgeschützte `GET`-Aufrufe verwenden. Keine `POST`-, `PUT`- oder `DELETE`-Aufrufe und keine REW-Prozesskommandos ausführen. Messungen immer über stabile `UUID` identifizieren, niemals über veränderliche numerische Indizes. Einzige Ausnahme: Name und Notes einer Messung per `PUT /measurements/<uuid>` (`rew_notes_writer.py`, geführte Session, AGENTS.md Regel 2).
+- **REW-API-Sicherheit:** Lesen nur über `ReadOnlyRewClient` (ausschließlich `GET`). `POST`-, `PUT`- und `DELETE`-Aufrufe sowie Prozesskommandos nur über `RewWorkspace`: Freigabe je Funktion im Werkzeugprofil, Meldungsprüfung vor und nach jedem Schritt, nur an eigenen Messungen (Eigentumsnachweis), Anwendermessungen werden nie geändert oder gelöscht. Einzige Ausnahme außerhalb des Workspace: Name und Notes der gerade erkannten Messung per `PUT /measurements/<uuid>` (`rew_notes_writer.py`, geführte Session, AGENTS.md Regel 2). Messungen immer über stabile `UUID` identifizieren, niemals über veränderliche numerische Indizes. Sweeps löst Spatial nie aus.
 - **Physikalische Ehrlichkeit:** Rechenmodelle (theoretische Raummoden, 70/30-Gewichtung, Zielkurven) immer ausdrücklich als Modell kennzeichnen, niemals als Messwert darstellen.
 
 ## 3. Fachliche Spezifikation (vollständig zu berücksichtigen)
