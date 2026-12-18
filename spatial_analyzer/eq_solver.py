@@ -66,11 +66,20 @@ DEFAULT_POSITION_HARM_TOLERANCE_DB = 1.0
 # 1/6 Okt. wie K3 (10.4). 20-30 Hz als EIGENES Band, weil Modenfilter ab 20 Hz vorgeschlagen
 # werden (ein breiteres Band 20-150 wuerde die Zunahme verduennen). Jeweils nur im von den
 # Daten abgedeckten Teil.
+# #179 (Entscheidung Projektleitung 18.12.2026, Variante P1 aus Kontrollinstanz/DNH_HF2_20261212):
+# oberhalb 500 Hz Oktavbaender statt eines Bands 500-20000 Hz, weil ein lokaler Hochtonschaden in
+# einem 5,3 Oktaven breiten Band verduennt wurde (P0 uebersah 47 % der lokalen Schaeden). Toleranz
+# unveraendert 1,0 dB. Preis: mehr Blockaden unschaedlicher Filter (Fehlalarm ca. 45 % in DNH-HF2).
 POSITION_CHECK_BANDS_HZ: tuple[tuple[float, float, int], ...] = (
     (20.0, 30.0, 12),
     (30.0, 150.0, 12),
     (150.0, 500.0, 12),
-    (500.0, 20000.0, 6),
+    (500.0, 707.0, 6),
+    (707.0, 1414.0, 6),
+    (1414.0, 2828.0, 6),
+    (2828.0, 5657.0, 6),
+    (5657.0, 11314.0, 6),
+    (11314.0, 20000.0, 6),
 )
 POSITION_CHECK_POINTS_PER_OCTAVE = 48
 # Ziel der L+R-Summe: zwei kohaerente gleich laute Kanaele (wie die L/R-Ziele bezogen).
