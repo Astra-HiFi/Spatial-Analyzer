@@ -457,3 +457,45 @@ def test_interaktive_pegelfestlegung(monkeypatch):
 def test_pegelfehler_trotz_richtiger_reihenfolge(schutz, messgrenze):
     with pytest.raises(ValueError, match="unplausibel"):
         sollzustand("A", "B", None, schutz_db=schutz, messgrenze_db=messgrenze)
+
+
+def test_rew_erreichbar_folgt_keiner_weiterleitung():
+    """Zugriffsinventur 17.12.: ein 302 auf einen anderen Port darf keine zweite Anfrage ausloesen."""
+    import http.server
+    import threading
+
+    from spatial_analyzer.messkampagne import rew_erreichbar
+
+    hits = {"ziel": 0}
+
+    class Ziel(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits["ziel"] += 1
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    ziel = http.server.HTTPServer(("127.0.0.1", 0), Ziel)
+    ziel_port = ziel.server_address[1]
+
+    class Umleitung(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{ziel_port}/version")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    quelle = http.server.HTTPServer(("127.0.0.1", 0), Umleitung)
+    for srv in (ziel, quelle):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert rew_erreichbar(f"http://127.0.0.1:{quelle.server_address[1]}", timeout_s=2.0) is False
+        assert hits["ziel"] == 0
+    finally:
+        for srv in (ziel, quelle):
+            srv.shutdown()
+            srv.server_close()

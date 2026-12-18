@@ -637,7 +637,10 @@ def _bericht_speichern(bericht: dict[str, Any], ordner: str | None) -> str | Non
 def rew_erreichbar(url: str, timeout_s: float = 2.0) -> bool:
     """True, wenn die REW-API unter `url` auf GET /version antwortet."""
     try:
-        r = local_http_session().get(f"{require_local_base_url(url)}/version", timeout=timeout_s)
+        # Wie alle anderen REW-Sendestellen: keinen Weiterleitungen folgen (Zugriffsinventur 17.12.).
+        r = local_http_session().get(
+            f"{require_local_base_url(url)}/version", timeout=timeout_s, allow_redirects=False
+        )
     except OSError:  # requests.ConnectionError/Timeout erben von OSError
         return False
     return r.status_code == 200
