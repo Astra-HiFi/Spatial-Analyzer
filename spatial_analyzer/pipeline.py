@@ -84,6 +84,7 @@ from spatial_analyzer.models import RoomModel
 from spatial_analyzer.provenance import analyzer_build_info, file_sha256
 from spatial_analyzer.reporting import MeasurementNote, Report, write_frequency_table_csv
 from spatial_analyzer.filter_export import FilterExportError, build_filter_export, write_filter_export
+from spatial_analyzer.sub_optimizer import check_delay_range, delay_range_notes
 from spatial_analyzer.sub_optimizer import optimize as optimize_sub
 from spatial_analyzer.sub_optimizer import optimize_phase_only
 from spatial_analyzer.target_curve import TargetCurveConfig, absolute_target_db
@@ -823,6 +824,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                     sub_result = optimize_sub(sub_data.freq_hz, h_lr, h_sub, target_sum)
                 except ValueError as exc:
                     notes.append(f"Subwoofer-Optimierung uebersprungen: {exc}")
+                if sub_result is not None:
+                    notes.extend(delay_range_notes(
+                        check_delay_range(sub_data.freq_hz, h_lr, h_sub, target_sum, sub_result)))
                 if not SAXX_PHASE_PROPOSAL_ENABLED:
                     notes.append(SAXX_PHASE_SUSPENDED_NOTE)
                 else:

@@ -277,6 +277,117 @@ def optimize(
     )
 
 
+# Issue #181: Randpruefung des Delay-Suchbereichs (nur Bericht, keine Aenderung der Suche oder eines Gates).
+DELAY_CHECK_RANGE_MS = (-250.0, 250.0)  # negativ = L/R verzoegern (Sub kommt spaeter als L/R)
+DELAY_CHECK_MIN_LOSS = 0.5  # Hinweisschwelle in Einheiten der Zielfunktion (dB), wie im Befund #181
+
+
+@dataclass(frozen=True)
+class DelayRangeCheck:
+    """Ergebnis der erweiterten Delay-Auswertung mit derselben Zielfunktion wie `optimize`."""
+
+    at_upper_edge: bool
+    outside_best_delay_ms: float
+    outside_best_gain_db: float
+    outside_best_polarity_deg: float
+    outside_best_score: float
+    loss: float  # best_score im Suchbereich minus bestes Ergebnis ausserhalb (>0: ausserhalb besser)
+
+    @property
+    def outside_better(self) -> bool:
+        return self.loss >= DELAY_CHECK_MIN_LOSS
+
+
+def _scores_over_delays(
+    band_freq: np.ndarray, h_lr: np.ndarray, h_sub: np.ndarray, band_target: np.ndarray,
+    gain_db: float, polarity_deg: float, delays_ms: np.ndarray, weights: ObjectiveWeights,
+) -> np.ndarray:
+    """Zielfunktion von `optimize` fuer viele Delays auf einmal (vektorisiert, gleiche Formel)."""
+    polarity = 1.0 if np.isclose(polarity_deg % 360.0, 0.0) else -1.0
+    gain_lin = 10.0 ** (gain_db / 20.0)
+    phase = np.exp(-2j * np.pi * band_freq[None, :] * (delays_ms[:, None] / 1000.0))  # (D, F)
+    total = h_lr[None, :, :] + polarity * gain_lin * h_sub[None, :, :] * phase[:, None, :]  # (D, P, F)
+    with np.errstate(divide="ignore"):
+        spl = 20.0 * np.log10(np.maximum(np.abs(total), 1e-12))
+    mean_over_positions = np.mean(spl, axis=1)
+    rmse = np.sqrt(np.mean((mean_over_positions - band_target[None, :]) ** 2, axis=1))
+    spatial = np.mean(np.std(spl, axis=1, ddof=1), axis=1)
+    return weights.target_weight * rmse + weights.spatial_weight * spatial
+
+
+def check_delay_range(
+    freq_hz: np.ndarray,
+    h_lr_per_position: np.ndarray,
+    h_sub_per_position: np.ndarray,
+    target_spl_db: np.ndarray,
+    result: SubOptimizerResult,
+    band_hz: tuple[float, float] = (50.0, 120.0),
+    check_range_ms: tuple[float, float] = DELAY_CHECK_RANGE_MS,
+    weights: ObjectiveWeights = ObjectiveWeights(),
+) -> DelayRangeCheck:
+    """Issue #181: Wertet dieselbe Zielfunktion ausserhalb des Delay-Suchbereichs von `optimize` aus.
+
+    Gleiche Pegel- und Polaritaetsstufen und gleiche Schrittweite wie `result`, Delays ueber
+    `check_range_ms` ohne den eigentlichen Suchbereich. Negative Delays bedeuten, dass L/R
+    verzoegert werden muessten (|h_lr + g*h_sub*e^{-jwt}| = |h_lr*e^{jwt} + g*h_sub|). Aendert das
+    Ergebnis von `optimize` nicht.
+    """
+    freq_hz = np.asarray(freq_hz, dtype=np.float64)
+    band_mask = (freq_hz >= band_hz[0]) & (freq_hz <= band_hz[1])
+    h_lr = np.asarray(h_lr_per_position, dtype=np.complex128)[:, band_mask]
+    h_sub = np.asarray(h_sub_per_position, dtype=np.complex128)[:, band_mask]
+    band_target = np.asarray(target_spl_db, dtype=np.float64)[band_mask]
+    band_freq = freq_hz[band_mask]
+
+    grid = np.asarray(result.delay_grid_ms, dtype=np.float64)
+    step = float(grid[1] - grid[0]) if grid.size > 1 else 0.2
+    lo, hi = float(grid[0]), float(grid[-1])
+    n = int(round((check_range_ms[1] - check_range_ms[0]) / step))
+    delays = check_range_ms[0] + step * np.arange(n + 1)
+    delays = delays[(delays < lo - step / 2) | (delays > hi + step / 2)]
+
+    best = (np.inf, 0.0, 0.0, float(result.polarity_grid_deg[0]))
+    if delays.size:
+        for p in result.polarity_grid_deg:
+            for g in result.gain_grid_db:
+                scores = _scores_over_delays(band_freq, h_lr, h_sub, band_target, float(g), float(p), delays, weights)
+                i = int(np.argmin(scores))
+                if scores[i] < best[0]:
+                    best = (float(scores[i]), float(delays[i]), float(g), float(p))
+    score, delay, gain, pol = best
+    return DelayRangeCheck(
+        at_upper_edge=bool(np.isclose(result.best_delay_ms, hi)),
+        outside_best_delay_ms=delay,
+        outside_best_gain_db=gain,
+        outside_best_polarity_deg=pol,
+        outside_best_score=score,
+        loss=float(result.best_score - score),
+    )
+
+
+def delay_range_notes(check: DelayRangeCheck, search_range_ms: tuple[float, float] = DEFAULT_DELAY_RANGE_MS) -> list[str]:
+    """Berichtshinweise zu #181. Leere Liste, wenn das Optimum im Suchbereich liegt."""
+    notes: list[str] = []
+    if check.outside_better:
+        if check.outside_best_delay_ms < 0:
+            richtung = f"L/R um {-check.outside_best_delay_ms:.1f} ms verzoegern (Sub kommt spaeter als L/R)"
+        else:
+            richtung = f"Sub um {check.outside_best_delay_ms:.1f} ms verzoegern"
+        notes.append(
+            f"Sub-Delay (#181): Das beste Ergebnis liegt ausserhalb des Suchbereichs "
+            f"{search_range_ms[0]:g}-{search_range_ms[1]:g} ms: {richtung}, Zielfunktion um "
+            f"{check.loss:.1f} dB besser. Der Vorschlag bleibt im Suchbereich. Sub-Laufzeit messen, "
+            "bevor der Bereich erweitert oder L/R verzoegert wird."
+        )
+    elif check.at_upper_edge:
+        notes.append(
+            f"Sub-Delay (#181): Gewaehltes Delay liegt am oberen Rand des Suchbereichs "
+            f"({search_range_ms[1]:g} ms). Ausserhalb kein um mindestens {DELAY_CHECK_MIN_LOSS:g} dB "
+            "besseres Ergebnis gefunden."
+        )
+    return notes
+
+
 SAXX_PHASE_STEPS_DEG = (0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0)
 
 
