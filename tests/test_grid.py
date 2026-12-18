@@ -14,6 +14,43 @@ class TestR160Grid:
         assert grid[0] >= 20.0
         assert grid[-1] <= 200.0
 
+    @pytest.mark.parametrize("side", ["lower", "upper"])
+    @pytest.mark.parametrize("offset", [-1, 0, 1])
+    def test_inclusive_edges_and_adjacent_floats(self, side, offset):
+        # Referenz ist die direkte Auswahl aus den unveraenderten R160-Mitten.
+        full = r160_grid(15.0, 2500.0)
+        assert len(full) == 355
+        for center in full:
+            edge = np.nextafter(center, offset * np.inf) if offset else center
+            lo, hi = (edge, 2500.0) if side == "lower" else (15.0, edge)
+            expected = full[(lo <= full) & (full <= hi)]
+            if not expected.size:
+                with pytest.raises(ValueError):
+                    r160_grid(lo, hi)
+            else:
+                np.testing.assert_array_equal(r160_grid(lo, hi), expected)
+
+    def test_narrow_interval_around_100_hz(self):
+        below = np.nextafter(100.0, -np.inf)
+        above = np.nextafter(100.0, np.inf)
+        np.testing.assert_array_equal(r160_grid(below, above), [100.0])
+        with pytest.raises(ValueError):
+            r160_grid(above, 100.001)
+        with pytest.raises(ValueError):
+            r160_grid(99.999, below)
+
+    def test_decimal_endpoints_across_audio_band(self):
+        full = r160_grid(10.0, 25000.0)
+        for lo, hi in [(20.0, 20000.0), (20.1, 19999.9), (99.9, 100.1)]:
+            np.testing.assert_array_equal(r160_grid(lo, hi), full[(lo <= full) & (full <= hi)])
+
+    def test_finite_extremes_are_strictly_increasing(self):
+        lo, hi = np.finfo(float).smallest_subnormal, np.finfo(float).max
+        with np.errstate(over="raise", under="raise"):
+            values = r160_grid(lo, hi)
+        assert lo <= values[0] < values[-1] <= hi
+        assert np.all(values[1:] > values[:-1])
+
     def test_step_ratio_is_r160(self):
         grid = r160_grid(100.0, 200.0)
         ratios = grid[1:] / grid[:-1]

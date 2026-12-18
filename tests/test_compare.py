@@ -3,8 +3,18 @@ import json
 import numpy as np
 import pytest
 
-from spatial_analyzer.compare import run_compare
+from spatial_analyzer.compare import _compute_curve_delta, run_compare
 from spatial_analyzer.pipeline import run_pipeline
+
+
+def test_delta_excludes_unmeasured_neighboring_grid_points():
+    lo = np.nextafter(100.0, np.inf)
+    hi = np.nextafter(1000.0, -np.inf)
+    before = {"freq_hz": np.array([lo, 1500.0]), "averaged_spl_db": np.array([70.0, 70.0])}
+    after = {"freq_hz": np.array([80.0, hi]), "averaged_spl_db": np.array([72.0, 72.0])}
+    delta = _compute_curve_delta(before, after, align_band_hz=None)
+    assert lo <= delta.freq_hz[0] < delta.freq_hz[-1] <= hi
+    np.testing.assert_allclose(delta.delta_db, 2.0)
 
 
 def _synthetic_position(position_id, peak_db=8.0, peak_freq=60.0):

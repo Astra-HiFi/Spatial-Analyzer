@@ -7,6 +7,7 @@ from spatial_analyzer import cli
 from spatial_analyzer.grid import R160_STEPS_PER_DECADE
 from spatial_analyzer.pipeline import run_pipeline
 from spatial_analyzer.rew_import import (
+    _resample_channel,
     IR_WINDOW_AFTER_S,
     IR_WINDOW_BEFORE_S,
     RewImportError,
@@ -18,6 +19,18 @@ from spatial_analyzer.rew_client import RewApiError
 from spatial_analyzer.validator import has_errors, validate_file
 
 FS = 48000.0
+
+
+def test_resample_keeps_measured_edges_without_extrapolation():
+    lo = np.nextafter(100.0, np.inf)
+    hi = np.nextafter(1000.0, -np.inf)
+    raw = {"freq_hz": [lo, 350.0, hi], "spl_db": [64.0] * 3, "phase_deg": [12.0] * 3}
+    channel = _resample_channel(raw, "Randprobe", with_phase=True)
+    freq = channel["freq_hz"]
+    assert (freq[0], freq[-1]) == (lo, hi)
+    assert np.all(np.diff(freq) > 0)
+    np.testing.assert_allclose(channel["spl_db"], 64.0)
+    np.testing.assert_allclose(channel["phase_deg"], 12.0)
 
 
 def _entry(position, channel, uuid, status="completed", aba_state=None, notes="KEF-Lautstaerke: 40"):

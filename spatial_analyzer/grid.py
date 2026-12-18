@@ -41,14 +41,22 @@ def r160_grid(start_hz: float, end_hz: float) -> np.ndarray:
     log_end = np.log10(end_hz)
     step = 1.0 / R160_STEPS_PER_DECADE
 
-    first_index = int(np.ceil(log_start / step))
-    last_index = int(np.floor(log_end / step))
-    if first_index > last_index:
+    # log10 kann eine exakte Mitte auf die falsche Seite der Grenze runden.
+    # Je einen Nachbarn mitberechnen und auf den gemessenen Hz-Bereich begrenzen.
+    first_index = int(np.ceil(log_start / step)) - 1
+    last_index = int(np.floor(log_end / step)) + 1
+    indices = np.arange(first_index, last_index + 1)
+    with np.errstate(over="ignore", under="ignore"):
+        candidates = np.power(10.0, indices * step)
+    grid = candidates[(candidates >= start_hz) & (candidates <= end_hz)]
+    if not grid.size:
         raise ValueError(
             f"Bereich [{start_hz}, {end_hz}] Hz enthaelt keinen R160-Gitterpunkt"
         )
-    indices = np.arange(first_index, last_index + 1)
-    return np.power(10.0, indices * step)
+    # Bei subnormalen Frequenzen koennen mehrere Mitten auf denselben Float fallen.
+    if grid[0] < np.finfo(float).tiny:
+        return np.unique(grid)
+    return grid
 
 
 def interpolate_to_grid(

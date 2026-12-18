@@ -16,6 +16,28 @@ from spatial_analyzer.pipeline import (
 )
 
 
+def test_common_grid_respects_each_channels_measured_limits():
+    lo = np.nextafter(100.0, np.inf)
+    hi = np.nextafter(1000.0, -np.inf)
+
+    def channel(start, end):
+        return {"freq_hz": [start, 300.0, end], "spl_db": [65.0] * 3, "phase_deg": [15.0] * 3}
+
+    positions = [
+        {"id": "a", "l": channel(90.0, 1100.0), "r": channel(90.0, hi)},
+        {"id": "b", "l": channel(lo, 1100.0), "r": channel(90.0, 1100.0)},
+    ]
+    left = _interpolate_channel_to_common_grid(positions, "l")
+    assert left.freq_hz[0] >= lo
+    np.testing.assert_allclose(left.spl_db, 65.0)
+    joint = _build_joint_lr_data(positions)
+    assert not joint.native_grid
+    assert lo <= joint.freq_hz[0] < joint.freq_hz[-1] <= hi
+    for spl, phase in [(joint.l_spl_db, joint.l_phase_deg), (joint.r_spl_db, joint.r_phase_deg)]:
+        np.testing.assert_allclose(spl, 65.0)
+        np.testing.assert_allclose(phase, 15.0)
+
+
 def _synthetic_ir_with_slow_decay(fs=4000.0, n=8000, f0=60.0, true_tau_60db=1.0):
     dt = 1.0 / fs
     t = np.arange(n) * dt
