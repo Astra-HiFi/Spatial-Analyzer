@@ -58,6 +58,7 @@ import numpy as np
 from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.grid import interpolate_to_grid, coarse_phase_energy_fraction, is_log_equidistant, r160_grid
 from spatial_analyzer import __version__
+from spatial_analyzer.models import require_finite_number
 from spatial_analyzer.provenance import file_sha256, ir_fingerprint, measurement_provenance
 from spatial_analyzer.rew_client import RewApiError
 
@@ -81,6 +82,14 @@ MAX_REFINE_ROUNDS = 30
 
 class RewImportError(ValueError):
     """Manifest oder REW-Daten erlauben keinen eindeutigen Import."""
+
+
+def _ir_start_time_s(ir: dict[str, Any], name: str) -> float:
+    """`start_time_s` streng pruefen (fehlt, bool, str, NaN/Inf -> RewImportError)."""
+    try:
+        return require_finite_number(ir.get("start_time_s"), "start_time_s")
+    except ValueError as exc:
+        raise RewImportError(f"{name}: Impulsantwort {exc}") from exc
 
 
 class _RewClient(Protocol):
@@ -418,7 +427,7 @@ def _require_plain_windows(windows: dict[str, Any], name: str) -> None:
 def _windowed_ir(ir: dict[str, Any], name: str, warnings: list[str] | None = None) -> dict[str, Any]:
     samples = np.asarray(ir["samples"], dtype=np.float64)
     dt = float(ir["sample_interval_s"])
-    t0 = int(round(-float(ir["start_time_s"]) / dt))
+    t0 = int(round(-_ir_start_time_s(ir, name) / dt))
     if not 0 <= t0 < samples.size:
         raise RewImportError(f"{name}: t=0 liegt ausserhalb der Impulsantwort")
     start = max(t0 - int(round(IR_WINDOW_BEFORE_S / dt)), 0)
@@ -645,7 +654,7 @@ def _check_ir_quality(ir: dict[str, Any], meta: dict[str, Any], name: str, warni
         )
     thresholds = QcThresholds()
     samples = np.asarray(ir["samples"], dtype=np.float64)
-    t0 = int(round(-float(ir["start_time_s"]) / dt))
+    t0 = int(round(-_ir_start_time_s(ir, name) / dt))
     finding = check_pretrigger_noise(samples, thresholds, pretrigger_end=t0 - int(round(PRETRIGGER_GUARD_S / dt)))
     if finding.severity != "ok":
         # Peak gegen RMS des gesamten Vorlaufs: breitbandiges Rauschen und schmalbandige

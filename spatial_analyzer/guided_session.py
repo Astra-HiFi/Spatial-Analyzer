@@ -102,6 +102,7 @@ from spatial_analyzer.rew_client import (
     find_rew_base_url,
 )
 from spatial_analyzer.device_files import DEVICES, capture_device_settings
+from spatial_analyzer.models import require_finite_number
 from spatial_analyzer.provenance import measurement_identity
 from spatial_analyzer.rew_notes_writer import RewNotesWriter
 
@@ -694,7 +695,8 @@ def ir_peak_time_s(ir_response: dict[str, Any]) -> float:
     """Zeit des Betragsmaximums der REW-IR relativ zu t=0 (Sekunden)."""
     samples = _valid_ir_samples(ir_response)
     dt = float(ir_response["sample_interval_s"])
-    return float(ir_response["start_time_s"]) + int(np.argmax(np.abs(samples))) * dt
+    start = require_finite_number(ir_response.get("start_time_s"), "start_time_s")
+    return start + int(np.argmax(np.abs(samples))) * dt
 
 
 # Fenster um den Peak fuer den Laufzeitvergleich (Arbeitswert): Direktschall
@@ -726,8 +728,8 @@ def relative_delay_s(reference: dict[str, Any], other: dict[str, Any]) -> float:
     corr = np.concatenate([corr[-(seg_a.size - 1) :], corr[: seg_b.size]]) if seg_a.size > 1 else corr[: seg_b.size]
     lag = int(np.argmax(corr)) - (seg_a.size - 1)
     # seg_b[i] ~ seg_a[i - lag]: Ereignis bei Index j in a liegt in b bei j + lag + (a0 - b0).
-    t_a = float(reference["start_time_s"]) + a0 * dt_a
-    t_b = float(other["start_time_s"]) + b0 * dt_b
+    t_a = require_finite_number(reference.get("start_time_s"), "start_time_s") + a0 * dt_a
+    t_b = require_finite_number(other.get("start_time_s"), "start_time_s") + b0 * dt_b
     return (t_b - t_a) + lag * dt_a
 
 
@@ -2312,7 +2314,9 @@ def _detect_and_qc(
         )
         # REW-IR: t=0 (Peak-Bezug) liegt bei Index -startTime/sampleInterval.
         # Das Rauschsegment endet sicher davor (Abstand PRETRIGGER_GUARD_S).
-        t0_index = int(round(-ir_response["start_time_s"] / ir_response["sample_interval_s"]))
+        t0_index = int(round(
+            -require_finite_number(ir_response.get("start_time_s"), "start_time_s") / ir_response["sample_interval_s"]
+        ))
         guard = int(round(PRETRIGGER_GUARD_S / ir_response["sample_interval_s"]))
         qc_findings.append(
             check_pretrigger_noise(ir, qc_thresholds, pretrigger_end=t0_index - guard)
