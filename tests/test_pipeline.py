@@ -83,6 +83,10 @@ def _synthetic_position_with_sub(position_id):
     pos["sub"] = {
         "freq_hz": sub_freq.tolist(), "spl_db": sub_spl.tolist(), "phase_deg": sub_phase.tolist()
     }
+    # #231: Konstante Phase hat keine groben Schritte; ohne diese Angabe gilt die
+    # Quelle als unbekannt und der Sub-Kandidat als nicht belastbar.
+    for ch in ("l", "r", "sub"):
+        pos[ch]["source_coarse_phase_fraction"] = 0.0
     return pos
 
 

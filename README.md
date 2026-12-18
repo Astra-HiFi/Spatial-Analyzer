@@ -147,3 +147,11 @@ Der `.mdat`-Parser folgt der `secs-mdat`-Datenmodell-Spezifikation
 pip install -e ".[dev]"
 pytest
 ```
+
+### Subwoofer und Phasenraster (#231)
+
+Der Sub-Kandidat bleibt rein diagnostisch, wenn bei L, R oder Sub der Energieanteil
+grober Phasenschritte (> 45 Grad) unbekannt ist oder 1 % uebersteigt.
+Dann steht im Bericht `phase_reliable: false` und der Saxx-Export entfaellt.
+Ganze Umdrehungen (360 Grad) zwischen zwei Stuetzstellen sind aus der gewickelten
+Phase allein nicht erkennbar. Ein unabhaengiger Zeitbezug bleibt erforderlich.

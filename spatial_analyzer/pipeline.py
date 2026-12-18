@@ -835,6 +835,7 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             notes[:] = [n for n in notes if not n.startswith("Do-No-Harm-Check bestanden (SAFE)")]
             notes.append(f"Do-No-Harm-Vorhersage SAFE, aber NICHT FREIGEGEBEN: {do_no_harm.reason}.")
 
+    sub_phase_reliable = None
     sub_result = None
     sub_result_saxx = None
     has_sub_everywhere = all(p.get("sub") for p in positions)
@@ -896,9 +897,20 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                 if sub_result is not None:
                     notes.extend(delay_range_notes(
                         check_delay_range(sub_data.freq_hz, h_lr, h_sub, target_sum, sub_result)))
+                # #231: Der Sub-Pfad interpoliert alle drei Quellen, auch bei nativem L/R-Gate.
+                sub_phase_reliable = all(
+                    _source_coarse_fraction(pos[ch]) <= MAX_COARSE_PHASE_FRACTION
+                    for pos in positions for ch in ("l", "r", "sub")
+                )
+                if not sub_phase_reliable:
+                    notes.append(
+                        "Sub-Kandidat nicht belastbar: Anteil grober Phasenschritte bei L/R/Sub "
+                        "ueber 1 % oder unbekannt. Kein Sub-Export. Ganze Umdrehungen (360 Grad) "
+                        "bleiben am groben Raster unsichtbar und brauchen einen unabhaengigen Zeitbezug."
+                    )
                 if not SAXX_PHASE_PROPOSAL_ENABLED:
                     notes.append(SAXX_PHASE_SUSPENDED_NOTE)
-                else:
+                elif sub_phase_reliable:
                     try:
                         sub_result_saxx = optimize_phase_only(sub_data.freq_hz, h_lr, h_sub, target_sum)
                     except ValueError as exc:
@@ -946,6 +958,7 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         bass_findings_r=bass_findings_r,
         spatial_coverage={"l": coverage_l, "r": coverage_r, "hinweis": spatial_coverage.HINWEIS},
         sub_optimizer_result=sub_result,
+        sub_phase_reliable=sub_phase_reliable,
         eq_proposals_l=eq_proposals_l,
         eq_proposals_r=eq_proposals_r,
         measurement_notes=measurement_notes,

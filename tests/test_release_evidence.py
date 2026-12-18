@@ -74,3 +74,23 @@ def test_positions(tmp_path, missing, no_phase, attenuation):
     assert set(summary["positions_gate"]) == (ids - {last["id"]} if missing else ids)
     if missing:
         assert any(last["id"] in note for note in report.notes)
+
+
+@pytest.mark.parametrize("delay", [0.16, 0.20])
+@pytest.mark.parametrize("step", [0.25, 5.0])
+def test_sub_phase_sampling(tmp_path, monkeypatch, delay, step):
+    from spatial_analyzer import pipeline
+
+    monkeypatch.setattr(pipeline, "SAXX_PHASE_PROPOSAL_ENABLED", True)
+    data = _input(tmp_path)
+    f = np.arange(20, 2000.01, step)
+    for pos in data["positions"]:
+        pos["sub"] = {"freq_hz": f.tolist(), "spl_db": [65.0] * len(f),
+                      "phase_deg": ((-360 * f * delay + 180) % 360 - 180).tolist()}
+    report = _check(tmp_path, data, True)
+    reliable = step < 1
+    assert report.sub_optimizer_result is not None
+    assert (tmp_path / "out" / "filter_export_saxx.json").exists() is reliable
+    assert report.sub_phase_reliable is reliable
+    html = (tmp_path / "out" / "report.html").read_text(encoding="utf-8")
+    assert ("Sub-Kandidat nicht belastbar" in html) is not reliable

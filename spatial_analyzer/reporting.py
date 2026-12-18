@@ -62,6 +62,7 @@ class Report:
     measurement_summary: dict[str, Any] = field(default_factory=dict)
     mode_confirmations: list[ModeConfirmation] = field(default_factory=list)
     sub_optimizer_result: SubOptimizerResult | None = None
+    sub_phase_reliable: bool | None = None
     eq_proposals_l: list[EqProposal] = field(default_factory=list)
     eq_proposals_r: list[EqProposal] = field(default_factory=list)
     measurement_notes: list[MeasurementNote] = field(default_factory=list)
@@ -116,6 +117,7 @@ class Report:
                 ),
                 "sub_optimizer": (
                     {
+                        "phase_reliable": self.sub_phase_reliable,
                         "best_gain_db": self.sub_optimizer_result.best_gain_db,
                         "best_delay_ms": self.sub_optimizer_result.best_delay_ms,
                         "best_polarity_deg": self.sub_optimizer_result.best_polarity_deg,
@@ -345,6 +347,9 @@ def render_html(report: Report) -> str:
     absolute_level_html = (
         f"<p><strong>Hinweis Absolutpegel:</strong> {e(absolute_level_hint)}</p>" if absolute_level_hint else ""
     )
+
+    if sub is not None and report.sub_phase_reliable is False:
+        sub_html = "<p><strong>Sub-Kandidat nicht belastbar</strong></p>" + sub_html
 
     def measurement_note_rows() -> str:
         rows = []
