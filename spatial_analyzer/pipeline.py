@@ -745,24 +745,6 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
                 "UNGEPRUEFT / NICHT FREIGEGEBEN gekennzeichnet."
             )
 
-    # Freigabebindung an den Importnachweis (Issue #160): Eine Freigabe zur Anwendung am
-    # Geraet setzt einen gueltigen Import voraus (provenance.import_status == "GUELTIG").
-    # Eingeschraenkte Importe und Eingaben ohne Nachweis bleiben fuer Diagnose und Bericht
-    # nutzbar, werden aber nicht freigegeben (fail-closed). Grenze: Der Status ist eine
-    # Angabe der Eingabedatei, kein kryptographischer Nachweis.
-    if do_no_harm.status is NoHarmStatus.SAFE:
-        provenance_in = data.get("provenance")
-        import_status = provenance_in.get("import_status") if isinstance(provenance_in, dict) else None
-        if import_status != IMPORT_STATUS_VALID:
-            do_no_harm = inconclusive_result(
-                f"Do-No-Harm-Pruefung SAFE, aber kein gueltiger Importnachweis (import_status "
-                f"{import_status or 'fehlt'}); Freigabe nur bei {IMPORT_STATUS_VALID}",
-                do_no_harm.n_positions,
-            )
-            # Issue #164: die SAFE-Notiz des Gates darf nicht ohne Sperrvermerk stehen bleiben.
-            notes[:] = [n for n in notes if not n.startswith("Do-No-Harm-Check bestanden (SAFE)")]
-            notes.append(f"Do-No-Harm-Vorhersage SAFE, aber NICHT FREIGEGEBEN: {do_no_harm.reason}.")
-
     lr_sum_check = None
     gate = data.get("lr_check_gate")
     try:
@@ -778,6 +760,30 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             "grund": f"{exc} - L+R NICHT BEWERTBAR",
             "zustandsnachweis": gate if isinstance(gate, dict) else None,
         }
+
+    # Freigabebindung an den Importnachweis (Issue #160): Eine Freigabe zur Anwendung am
+    # Geraet setzt einen gueltigen Import voraus (provenance.import_status == "GUELTIG").
+    # Eingeschraenkte Importe und Eingaben ohne Nachweis bleiben fuer Diagnose und Bericht
+    # nutzbar, werden aber nicht freigegeben (fail-closed). Grenze: Der Status ist eine
+    # Angabe der Eingabedatei, kein kryptographischer Nachweis.
+    if do_no_harm.status is NoHarmStatus.SAFE:
+        provenance_in = data.get("provenance")
+        import_status = provenance_in.get("import_status") if isinstance(provenance_in, dict) else None
+        reasons = []
+        if lr_sum_check and lr_sum_check["status"] == "NICHT_BESTANDEN":
+            reasons.append("L+R-Summenpruefung NICHT_BESTANDEN (#230)")
+        if import_status != IMPORT_STATUS_VALID:
+            reasons.append(
+                f"kein gueltiger Importnachweis (import_status "
+                f"{import_status or 'fehlt'}); Freigabe nur bei {IMPORT_STATUS_VALID}",
+            )
+        if reasons:
+            do_no_harm = inconclusive_result(
+                "Do-No-Harm-Pruefung SAFE, aber " + "; ".join(reasons), do_no_harm.n_positions,
+            )
+            # Issue #164: die SAFE-Notiz des Gates darf nicht ohne Sperrvermerk stehen bleiben.
+            notes[:] = [n for n in notes if not n.startswith("Do-No-Harm-Check bestanden (SAFE)")]
+            notes.append(f"Do-No-Harm-Vorhersage SAFE, aber NICHT FREIGEGEBEN: {do_no_harm.reason}.")
 
     sub_result = None
     sub_result_saxx = None

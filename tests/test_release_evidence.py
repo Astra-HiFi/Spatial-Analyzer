@@ -1,0 +1,56 @@
+"""Freigabe am tatsaechlichen KEF- und REW-Export pruefen."""
+import json
+
+import numpy as np
+import pytest
+
+from spatial_analyzer.exporters import BLOCKED_PROFILE_KEY
+from spatial_analyzer.pipeline import run_pipeline
+from tests.test_pipeline import _write_synthetic_input
+
+
+def _input(tmp_path, peak=6):
+    path = tmp_path / "in.json"
+    _write_synthetic_input(path, provenance={"import_status": "GUELTIG"})
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for pos in data["positions"]:
+        for ch in ("l", "r"):
+            entry = pos[ch]
+            f = np.asarray(entry["freq_hz"])
+            entry["spl_db"] = (entry["spl_db"] + peak * np.exp(-0.5 * (np.log2(f / 700) / 0.55)**2)).tolist()
+    return data
+
+
+def _check(tmp_path, data, released):
+    path = tmp_path / "in.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    out = tmp_path / "out"
+    report = run_pipeline(path, out)
+    assert report.do_no_harm.is_released is released
+    profile = json.loads((out / "kefplayer_profile.json").read_text(encoding="utf-8"))
+    assert (BLOCKED_PROFILE_KEY not in profile) is released
+    for ch in "LR":
+        lines = (out / f"rew_eq_{ch}.txt").read_text(encoding="utf-8").splitlines()
+        filters = [ln for ln in lines if ln.startswith("Filter")]
+        assert filters and all((": ON " if released else ": OFF ") in ln for ln in filters)
+    if not released:
+        assert not any(n.startswith("Do-No-Harm-Check bestanden (SAFE)") for n in report.notes)
+    return report
+
+
+@pytest.mark.parametrize("offset,status", [
+    (6.02, "BESTANDEN"), (16.02, "NICHT_BESTANDEN"),
+    (16.02, "OFFEN"), (16.02, "UEBERSPRUNGEN"),
+])
+def test_sum_verdict(tmp_path, offset, status):
+    data = _input(tmp_path)
+    ref = data["positions"][0]
+    ref["lr"] = dict(ref["l"], spl_db=[v + offset for v in ref["l"]["spl_db"]])
+    data["lr_check_gate"] = {"zulaessig": status != "UEBERSPRUNGEN"}
+    if status != "OFFEN":
+        data["lr_check_t_e0_db"] = 1.0
+    report = _check(tmp_path, data, status != "NICHT_BESTANDEN")
+    assert report.lr_sum_check["status"] == status
+    if status == "NICHT_BESTANDEN":
+        assert report.do_no_harm.status.value == "INCONCLUSIVE"
+        assert status in report.do_no_harm.reason
