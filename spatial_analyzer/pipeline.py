@@ -719,7 +719,20 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             joint_lr.freq_hz, joint_lr.position_ids, l_complex, r_complex, filters_l, filters_r,
             target_db=absolute_target_db(joint_lr.freq_hz, reference_level_db, target_config),
         )
-        if do_no_harm.status is NoHarmStatus.SAFE:
+        if do_no_harm.status is NoHarmStatus.SAFE and not joint_lr.resampling_reliable:
+            # Befund G1 (Freigabepruefung 17.12.2026, Entscheidung Projektleiter 18.12.2026):
+            # Eine SAFE-Vorhersage aus einer L+R-Summe mit unzuverlaessiger oder unbekannter
+            # Phasenabtastung ist kein Freigabenachweis (fail-closed). Diagnose bleibt erhalten.
+            notes.append(
+                f"Do-No-Harm-Vorhersage SAFE, aber NICHT FREIGEGEBEN: {do_no_harm.reason}; "
+                "Phasenabtastung der L+R-Summe unzuverlaessig oder unbekannt (siehe Rasterhinweis, G1)."
+            )
+            do_no_harm = inconclusive_result(
+                "Do-No-Harm-Vorhersage SAFE, aber Phasenabtastung der L+R-Summe unzuverlaessig "
+                "oder unbekannt (#175); Freigabe nur mit belegter Quellaufloesung",
+                do_no_harm.n_positions,
+            )
+        elif do_no_harm.status is NoHarmStatus.SAFE:
             notes.append(f"Do-No-Harm-Check bestanden (SAFE): {do_no_harm.reason}.")
         elif do_no_harm.status is NoHarmStatus.UNSAFE:
             notes.append(

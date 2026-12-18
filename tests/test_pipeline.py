@@ -54,11 +54,15 @@ def _synthetic_position(position_id, with_ir=False, ir_tau_60db=1.0):
     spl += 8.0 / (1.0 + ((freq - 60.0) / 3.0) ** 2)
     phase = np.zeros_like(freq)
 
-    l_entry = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": phase.tolist()}
+    # Phase konstant 0 Grad: Energieanteil grober Rohphasenschritte tatsaechlich 0 (G1:
+    # ohne belegte Quellaufloesung gaebe es keine Freigabe).
+    l_entry = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": phase.tolist(),
+               "source_coarse_phase_fraction": 0.0}
     if with_ir:
         l_entry["impulse_response"] = _synthetic_ir_with_slow_decay(true_tau_60db=ir_tau_60db)
 
-    r_entry = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": phase.tolist()}
+    r_entry = {"freq_hz": freq.tolist(), "spl_db": spl.tolist(), "phase_deg": phase.tolist(),
+               "source_coarse_phase_fraction": 0.0}
     return {"id": position_id, "l": l_entry, "r": r_entry}
 
 
