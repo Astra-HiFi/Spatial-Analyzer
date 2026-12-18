@@ -155,3 +155,11 @@ grober Phasenschritte (> 45 Grad) unbekannt ist oder 1 % uebersteigt.
 Dann steht im Bericht `phase_reliable: false` und der Saxx-Export entfaellt.
 Ganze Umdrehungen (360 Grad) zwischen zwei Stuetzstellen sind aus der gewickelten
 Phase allein nicht erkennbar. Ein unabhaengiger Zeitbezug bleibt erforderlich.
+
+### APO-Export (#232)
+
+Fuer einen aktiven APO-Export muss der vollstaendige Ausgabeordner mit
+`run_files.json` vorliegen. Alle dort gelisteten Dateien werden per SHA-256
+geprueft. Die Pruefsummen belegen Konsistenz, keine Authentizitaet.
+Einzeln weitergegebene Dokumente ohne Manifest sind mit `--allow-unreleased`
+nur zur Sichtung nutzbar (OFF, Preamp 0 dB, gesperrter Dateiname).

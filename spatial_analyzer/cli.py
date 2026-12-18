@@ -211,9 +211,58 @@ def _run_saxx_preview(path: str) -> int:
     return 0
 
 
+def _verified_export(path: Path, allow_unreleased: bool):
+    """#232: Nur die tatsaechlich geprueften Bytes zur Anwendung weitergeben."""
+    import hashlib
+    import re
+
+    from spatial_analyzer.atomic_io import sha256_of
+    from spatial_analyzer.filter_export import validate_filter_export
+    from spatial_analyzer.pipeline import RUN_FILES_NAME, _FILTER_EXPORT_FILES, _RUN_OUTPUT_FILES
+
+    manifest = path.parent / RUN_FILES_NAME
+    content = path.read_bytes()
+    if not manifest.exists():
+        if not allow_unreleased or any((path.parent / name).exists() for name in _RUN_OUTPUT_FILES):
+            raise ValueError("run_files.json fehlt. Einzeldateien nur mit --allow-unreleased (OFF).")
+        return validate_filter_export(json.loads(content)), True
+
+    raw = manifest.read_bytes()
+    run = json.loads(raw)
+    if not isinstance(run, dict) or not re.fullmatch("[0-9a-f]{64}", str(run.get("input_sha256"))):
+        raise ValueError("run_files.json: ungueltiger Eingabehash")
+    files = run.get("files")
+    required = set(_RUN_OUTPUT_FILES) - {"NICHT_FREIGEGEBEN.txt"}
+    if (not isinstance(files, dict) or path.name not in _FILTER_EXPORT_FILES
+            or not (required | {path.name}) <= files.keys()
+            or set(files) - set(_RUN_OUTPUT_FILES + _FILTER_EXPORT_FILES)):
+        raise ValueError("run_files.json: unvollstaendige oder unbekannte Dateiliste")
+    for name, expected in files.items():
+        item = path.parent / name
+        if item.is_symlink() or not item.is_file():
+            raise ValueError(f"Lauf unvollstaendig: {name}")
+        digest = hashlib.sha256(content).hexdigest() if name == path.name else sha256_of(item)
+        if digest != expected:
+            raise ValueError(f"SHA-256 stimmt nicht: {name}")
+    if manifest.read_bytes() != raw:
+        raise ValueError("Lauf waehrend der Pruefung geaendert")
+    return validate_filter_export(json.loads(content)), False
+
+
+def _warn_previous_run(output_dir: str) -> None:
+    from spatial_analyzer.pipeline import RUN_FILES_NAME
+
+    try:
+        run = json.loads((Path(output_dir) / RUN_FILES_NAME).read_bytes())
+        digest = run["input_sha256"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    print(f"WARNUNG: Der Ordner enthaelt den vorherigen Lauf (Eingabe SHA-256: {digest}).")
+
+
 def _run_apo_export(path: str, output: str, allow_unreleased: bool, overwrite: bool) -> int:
     from spatial_analyzer.apo_export import ApoExportError, export_apo_txt
-    from spatial_analyzer.filter_export import FilterExportError, is_device_released, load_filter_export
+    from spatial_analyzer.filter_export import FilterExportError, is_device_released
 
     from pathlib import Path
 
@@ -227,9 +276,10 @@ def _run_apo_export(path: str, output: str, allow_unreleased: bool, overwrite: b
                   "sie wurde nicht ersetzt und ist nicht das Ergebnis dieses Aufrufs.")
 
     try:
-        doc = load_filter_export(path)
-        written = export_apo_txt(output, doc, allow_unreleased=allow_unreleased, overwrite=overwrite)
-        released = is_device_released(doc)
+        doc, standalone = _verified_export(Path(path), allow_unreleased)
+        written = export_apo_txt(output, doc, allow_unreleased=allow_unreleased, overwrite=overwrite,
+                                 force_off=standalone)
+        released = not standalone and is_device_released(doc)
     except (ApoExportError, FilterExportError, OSError, KeyError, TypeError, ValueError) as exc:
         print(f"APO-Export nicht moeglich: {exc}")
         _warn_stale(None)
@@ -301,6 +351,7 @@ def main(argv: list[str] | None = None) -> int:
 
         issues = validate_file(args.input)
         if has_errors(issues):
+            _warn_previous_run(args.output_dir)
             print("Eingabedatei enthaelt Fehler - Analyse wird nicht gestartet:\n")
             for issue in issues:
                 if issue.severity == "error":
@@ -308,7 +359,15 @@ def main(argv: list[str] | None = None) -> int:
             print("\nTipp: 'analyze ... --dry-run' zeigt auch die Hinweise (Warnungen) an.")
             return 1
 
-        report = run_pipeline(args.input, args.output_dir)
+        previous = Path(args.output_dir) / "run_files.json"
+        old_manifest = previous.read_bytes() if previous.is_file() else None
+        try:
+            report = run_pipeline(args.input, args.output_dir)
+        except (OSError, ValueError) as exc:
+            print(f"Analyse abgebrochen: {exc}")
+            if old_manifest is not None and previous.is_file() and previous.read_bytes() == old_manifest:
+                _warn_previous_run(args.output_dir)
+            return 1
         print(f"Report geschrieben nach: {args.output_dir}")
         # Issue #164: eindeutige Statuszeile (Bericht und CLI zeigen denselben Freigabestatus).
         print(f"Freigabe: {release_banner(report.do_no_harm)[1]}")

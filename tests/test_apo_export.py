@@ -137,10 +137,13 @@ def test_cli_refuses_unreleased_and_writes_released(tmp_path, capsys):
     # Die CLI nennt den tatsaechlich geschriebenen Pfad, nicht den angefragten.
     assert f"geschrieben: {tmp_path / 'out_NICHT_FREIGEGEBEN.txt'}\n" in printed
     assert f"geschrieben: {out}\n" not in printed and "NICHT FREIGEGEBEN" in printed
-    assert main(["apo-export", str(ok), str(out)]) == 0
-    assert f"geschrieben: {out}\n" in capsys.readouterr().out
-    assert out.read_text(encoding="utf-8").startswith("Preamp:")
-    assert main(["apo-export", str(ok), str(out)]) == 1  # kein stilles Ueberschreiben
+    assert main(["apo-export", str(ok), str(out)]) == 1
+    args = ["apo-export", str(ok), str(out), "--allow-unreleased"]
+    assert main(args) == 1  # gesperrte Datei bereits vorhanden
+    assert main(args + ["--overwrite"]) == 0
+    text = (tmp_path / "out_NICHT_FREIGEGEBEN.txt").read_text(encoding="utf-8")
+    assert "NICHT_FREIGEGEBEN" in text and ": OFF " in text and ": ON " not in text
+    assert not out.exists()
 
 
 def test_shelves_are_refused_failclosed():

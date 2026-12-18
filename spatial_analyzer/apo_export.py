@@ -73,7 +73,7 @@ def _filter_line(index: int, f: PeakingFilter, state: str = "ON") -> str:
     return f"Filter {index}: {state} {_APO_TYPE_CODE[f.type]} Fc {f.fc:.2f} Hz Gain {f.gain_db:.2f} dB Q {f.q:.3f}"
 
 
-def build_apo_text(doc: Any, *, allow_unreleased: bool = False) -> str:
+def build_apo_text(doc: Any, *, allow_unreleased: bool = False, force_off: bool = False) -> str:
     """Baut den APO-Text aus einem filter_export-Dokument.
 
     Wirft ApoExportError, wenn das Ziel kein KEF-Satellit ist oder das Dokument
@@ -82,7 +82,7 @@ def build_apo_text(doc: Any, *, allow_unreleased: bool = False) -> str:
     validate_filter_export(doc)
     if doc["target_device"] not in SATELLITE_TARGETS:
         raise ApoExportError(f"APO-Export nur fuer KEF-Satelliten, nicht fuer {doc['target_device']!r}.")
-    released = is_device_released(doc)
+    released = not force_off and is_device_released(doc)
     if not released and not allow_unreleased:
         raise ApoExportError(
             f"Export nicht freigegeben (approval {doc['approval']['status']}, "
@@ -117,15 +117,15 @@ def build_apo_text(doc: Any, *, allow_unreleased: bool = False) -> str:
     return "\n".join(lines) + "\n"
 
 
-def export_apo_txt(path: str | Path, doc: Any, *, allow_unreleased: bool = False, overwrite: bool = False) -> Path:
+def export_apo_txt(path: str | Path, doc: Any, *, allow_unreleased: bool = False, overwrite: bool = False, force_off: bool = False) -> Path:
     """Schreibt den APO-Text (UTF-8, LF) und gibt den TATSAECHLICH geschriebenen Pfad zurueck.
 
     Nicht freigegebene Exporte landen unter `<stem>_NICHT_FREIGEGEBEN<suffix>`. Ueberschreibt nur mit
     `overwrite=True`.
     """
-    text = build_apo_text(doc, allow_unreleased=allow_unreleased)
+    text = build_apo_text(doc, allow_unreleased=allow_unreleased, force_off=force_off)
     p = Path(path)
-    if not is_device_released(doc) and "NICHT_FREIGEGEBEN" not in p.stem:
+    if (force_off or not is_device_released(doc)) and "NICHT_FREIGEGEBEN" not in p.stem:
         p = p.with_name(f"{p.stem}_NICHT_FREIGEGEBEN{p.suffix}")  # nie als normale Datei ladbar aussehen
     if p.exists() and not overwrite:
         raise ApoExportError(f"{p} existiert bereits (overwrite=False).")

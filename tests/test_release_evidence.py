@@ -94,3 +94,50 @@ def test_sub_phase_sampling(tmp_path, monkeypatch, delay, step):
     assert report.sub_phase_reliable is reliable
     html = (tmp_path / "out" / "report.html").read_text(encoding="utf-8")
     assert ("Sub-Kandidat nicht belastbar" in html) is not reliable
+
+
+@pytest.mark.parametrize("filename", ["report.json", "filter_export_kef.json", "rew_eq_L.txt",
+                                      "rew_eq_R.txt", "kefplayer_profile.json"])
+def test_publish_failure(tmp_path, monkeypatch, filename):
+    import os
+    from spatial_analyzer.cli import main
+
+    data = _input(tmp_path)
+    _check(tmp_path, data, True)
+    out = tmp_path / "out"
+    path = tmp_path / "in.json"
+    data["provenance"]["trial"] = 2
+    path.write_text(json.dumps(data), encoding="utf-8")
+    replace = os.replace
+
+    def fail(src, dst):
+        if str(dst) == str(out / filename):
+            raise PermissionError(filename)
+        return replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(PermissionError):
+        run_pipeline(path, out)
+    target = tmp_path / "apo.txt"
+    assert main(["apo-export", str(out / "filter_export_kef.json"), str(target)]) == 1
+    assert not target.exists()
+
+
+def test_run_hashes(tmp_path, capsys):
+    from spatial_analyzer.cli import main
+
+    _check(tmp_path, _input(tmp_path), True)
+    out = tmp_path / "out"
+    target = tmp_path / "apo.txt"
+    args = ["apo-export", str(out / "filter_export_kef.json"), str(target)]
+    assert main(args) == 0
+    assert ": ON " in target.read_text(encoding="utf-8")
+    target.unlink()
+    path = tmp_path / "in.json"
+    path.write_text('{"positions":[]}', encoding="utf-8")
+    assert main(["analyze", str(path), str(out)]) == 1
+    digest = json.loads((out / "run_files.json").read_text())["input_sha256"]
+    assert digest in capsys.readouterr().out
+    (out / "report.html").write_bytes(b"changed")
+    assert main(args + ["--allow-unreleased"]) == 1
+    assert not target.exists()
