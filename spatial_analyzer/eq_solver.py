@@ -297,19 +297,32 @@ def smooth_power_db(freq_hz: np.ndarray, values_db: np.ndarray, fraction: int) -
     """Leistungsglaettung ueber +-1/(2*fraction) Oktave je Frequenzpunkt (letzte Achse).
 
     Nicht-positive Frequenzen bleiben ungeglaettet. Laufzeit O(n log n) ueber kumulierte Summen.
+    NaN (fehlender Wert) macht nur die Fenster ungueltig, die ihn enthalten (#252, Befund Astra
+    18.12.: vorher kontaminierte ein NaN die kumulierte Summe und damit alle spaeteren Fenster).
+    -Inf zaehlt als Leistung 0, +Inf ist kein Pegel -> ValueError.
     """
     freq_hz = np.asarray(freq_hz, dtype=np.float64)
     values_db = np.asarray(values_db, dtype=np.float64)
+    if np.any(np.isposinf(values_db)):
+        raise ValueError("values_db enthaelt +Inf; kein gueltiger Pegel")
     order = np.argsort(freq_hz)
     f = freq_hz[order]
     p = 10.0 ** (values_db[..., order] / 10.0)
-    csum = np.concatenate([np.zeros(p.shape[:-1] + (1,)), np.cumsum(p, axis=-1)], axis=-1)
+    missing = np.isnan(p)
+    p = np.where(missing, 0.0, p)
+    zero = np.zeros(p.shape[:-1] + (1,))
+    csum = np.concatenate([zero, np.cumsum(p, axis=-1)], axis=-1)
+    cmiss = np.concatenate([zero, np.cumsum(missing, axis=-1)], axis=-1)
     half = 2.0 ** (1.0 / (2 * fraction))
     lo = np.searchsorted(f, f / half, side="left")
     hi = np.searchsorted(f, f * half, side="right")
     hi = np.maximum(hi, lo + 1)
     mean = (np.take(csum, hi, axis=-1) - np.take(csum, lo, axis=-1)) / (hi - lo)
-    out_sorted = np.where(f > 0, 10.0 * np.log10(mean), values_db[..., order])
+    has_missing = (np.take(cmiss, hi, axis=-1) - np.take(cmiss, lo, axis=-1)) > 0
+    # Rundungsreste der Differenz kumulierter Summen duerfen nicht negativ werden.
+    mean = np.where(has_missing, np.nan, np.maximum(mean, 0.0))
+    with np.errstate(divide="ignore"):
+        out_sorted = np.where(f > 0, 10.0 * np.log10(mean), values_db[..., order])
     out = np.empty_like(out_sorted)
     out[..., order] = out_sorted
     return out
@@ -324,12 +337,14 @@ def consensus_deviation_db(
     """Abweichung zur Zielkurve, die ALLE Positionen teilen (Issue #157).
 
     Je Frequenz: haben alle (geglaetteten, pegelangeglichenen) Positionen dasselbe Vorzeichen,
-    gilt die betragskleinste Abweichung, sonst 0.
+    gilt die betragskleinste Abweichung, sonst 0. Fehlt an einer Frequenz der geglaettete Wert
+    einer Position, ist der Konsens dort NaN (keine Aussage), nicht 0 (#252).
     """
     dev = smooth_power_db(freq_hz, per_position_db, smoothing_fraction) - np.asarray(target_spl_db, dtype=np.float64)
     pos = np.all(dev > 0, axis=0)
     neg = np.all(dev < 0, axis=0)
-    return np.where(pos, np.min(dev, axis=0), np.where(neg, np.max(dev, axis=0), 0.0))
+    cons = np.where(pos, np.min(dev, axis=0), np.where(neg, np.max(dev, axis=0), 0.0))
+    return np.where(np.any(np.isnan(dev), axis=0), np.nan, cons)
 
 
 def propose_consensus_broadband_correction(

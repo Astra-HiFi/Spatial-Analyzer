@@ -381,3 +381,51 @@ class TestConsensusBroadband:
             m = (self.freq >= self.freq[j] / half) & (self.freq <= self.freq[j] * half)
             ref = 10 * np.log10(np.mean(10 ** (v[:, m] / 10), axis=1))
             assert np.allclose(got[:, j], ref)
+
+
+class TestGlaettungMitLuecken:
+    """#252 (Befund Astra 18.12.): ein NaN darf nur die Fenster ungueltig machen, die ihn enthalten."""
+
+    F = np.geomspace(20.0, 20000.0, 200)
+
+    def test_nan_bleibt_lokal(self):
+        from spatial_analyzer.eq_solver import smooth_power_db
+
+        v = np.full((1, 200), 70.0)
+        v[0, 50] = np.nan
+        out = smooth_power_db(self.F, v, 6)
+        kaputt = np.where(np.isnan(out[0]))[0]
+        assert 50 in kaputt and kaputt.max() < 60 and kaputt.min() > 40
+        np.testing.assert_allclose(out[0, 60:], 70.0, atol=1e-9)
+
+    def test_endliche_werte_unveraendert(self):
+        from spatial_analyzer.eq_solver import smooth_power_db
+
+        rng = np.random.default_rng(3)
+        v = rng.normal(70, 6, (3, 200))
+        out = smooth_power_db(self.F, v, 6)
+        half = 2.0 ** (1 / 12)
+        for i in (0, 77, 199):
+            m = (self.F >= self.F[i] / half) & (self.F <= self.F[i] * half)
+            np.testing.assert_allclose(out[:, i], 10 * np.log10(np.mean(10 ** (v[:, m] / 10), axis=1)), atol=1e-9)
+
+    def test_plus_inf_fehler_minus_inf_leistung_null(self):
+        from spatial_analyzer.eq_solver import smooth_power_db
+
+        v = np.full((1, 200), 70.0)
+        v[0, 50] = np.inf
+        with pytest.raises(ValueError, match=r"\+Inf"):
+            smooth_power_db(self.F, v, 6)
+        v[0, 50] = -np.inf
+        out = smooth_power_db(self.F, v, 6)
+        assert np.all(np.isfinite(out[0])) and out[0, 50] < 70.0
+
+    def test_konsens_nan_statt_null_bei_luecke(self):
+        from spatial_analyzer.eq_solver import consensus_deviation_db
+
+        v = np.full((2, 200), 71.0)
+        v[0, 50] = np.nan
+        cons = consensus_deviation_db(self.F, v, np.full(200, 70.0))
+        assert np.isnan(cons[50])
+        assert np.isnan(cons).sum() < 20
+        np.testing.assert_allclose(cons[~np.isnan(cons)], 1.0, atol=1e-9)
