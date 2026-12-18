@@ -48,10 +48,19 @@ def energetic_mean_db(values_db: np.ndarray, axis: int = 0) -> np.ndarray:
     Auto-Messungen Unterschiede bis ca. 0,9 dB im Mittel.
     """
     values_db = np.asarray(values_db, dtype=np.float64)
-    linear_power = 10.0 ** (values_db / 10.0)
-    mean_power = np.nanmean(linear_power, axis=axis)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return 10.0 * np.log10(mean_power)
+    # Festlegung Opus 18.12. (Befund Astra): +Inf ist kein Pegel -> Fehler. -Inf bedeutet
+    # Leistung 0 und geht als 0 in das Leistungsmittel ein (mathematisch exakt).
+    if np.any(np.isposinf(values_db)):
+        raise ValueError("values_db enthaelt +Inf; kein gueltiger Pegel")
+    # Stabil gegen Ueberlauf (10**(L/10) bei sehr grossen L): vor dem Potenzieren den
+    # Maximalwert je Mittelungsachse abziehen (log-sum-exp). Ergebnis unveraendert.
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        finite_or_nan = np.where(np.isfinite(values_db), values_db, np.nan)
+        all_missing = np.all(np.isnan(finite_or_nan), axis=axis, keepdims=True)
+        ref = np.where(all_missing, 0.0, np.nanmax(np.where(all_missing, 0.0, finite_or_nan), axis=axis, keepdims=True))
+        linear_power = 10.0 ** ((values_db - ref) / 10.0)  # -Inf -> 0, NaN bleibt NaN
+        mean_power = np.nanmean(linear_power, axis=axis)
+        return 10.0 * np.log10(mean_power) + np.squeeze(ref, axis=axis)
 
 
 def average_variant_a(values_db: np.ndarray) -> np.ndarray:
@@ -113,6 +122,10 @@ class SpreadMetrics:
 def spread_metrics(values_db: np.ndarray) -> SpreadMetrics:
     """Streuungsmasse je Frequenzbin ueber alle Positionen (Zeilen), NaN-sicher."""
     values_db = _validate_matrix(values_db)
+    # Festlegung Opus 18.12. (Befund Astra): Streuung in dB ist bei +-Inf nicht definiert
+    # (std -> NaN/Inf, range -> Inf). Nicht still verfaelschen, sondern abweisen.
+    if np.any(np.isinf(values_db)):
+        raise ValueError("values_db enthaelt +-Inf; Streuung in dB nicht definiert")
     n_valid = np.sum(~np.isnan(values_db), axis=0)
     # Die Stichproben-Standardabweichung ist erst ab zwei gueltigen Werten
     # definiert. Solche Bins bleiben NaN; nanstd wird nur darauf angewendet,

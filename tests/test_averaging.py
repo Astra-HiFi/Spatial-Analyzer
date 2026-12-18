@@ -122,3 +122,36 @@ class TestCaseBootstrapBand:
         values = np.full((11, 1), 65.0)
         band = case_bootstrap_band(values, n_resamples=100, rng=rng)
         np.testing.assert_allclose(band.lower_db, band.upper_db, atol=1e-9)
+
+
+class TestUnendlichePegel:
+    """Festlegung Opus 18.12. (Befund Astra): +Inf Fehler, -Inf = Leistung 0 im Mittel, Streuung bei +-Inf Fehler."""
+
+    def test_plus_inf_im_mittel_ist_fehler(self):
+        with pytest.raises(ValueError, match=r"\+Inf"):
+            energetic_mean_db(np.array([[60.0], [np.inf]]))
+
+    def test_minus_inf_zaehlt_als_leistung_null(self):
+        got = energetic_mean_db(np.array([[60.0], [-np.inf]]))
+        assert got[0] == pytest.approx(60.0 - 10 * np.log10(2))
+
+    def test_nur_minus_inf_ergibt_minus_inf(self):
+        assert energetic_mean_db(np.array([[-np.inf], [-np.inf]]))[0] == -np.inf
+
+    def test_kein_ueberlauf_bei_grossen_pegeln(self):
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            got = energetic_mean_db(np.array([[4000.0], [3990.0]]))
+        assert np.isfinite(got[0]) and got[0] == pytest.approx(4000.0 + 10 * np.log10((1 + 0.1) / 2))
+
+    def test_ergebnis_unveraendert_fuer_endliche_werte(self):
+        x = np.random.default_rng(1).normal(70, 8, (7, 50))
+        expected = 10 * np.log10(np.mean(10 ** (x / 10), axis=0))
+        np.testing.assert_allclose(energetic_mean_db(x), expected, atol=1e-10)
+
+    @pytest.mark.parametrize("wert", [np.inf, -np.inf])
+    def test_streuung_bei_unendlich_ist_fehler(self, wert):
+        with pytest.raises(ValueError, match="Inf"):
+            spread_metrics(np.array([[60.0, 61.0], [70.0, wert]]))
