@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from spatial_analyzer.grid import valid_coarse_phase_fraction
 from spatial_analyzer.spatial_coverage import valid_position_m
 
 PLAUSIBLE_FREQ_RANGE_HZ = (1.0, 40000.0)
@@ -61,11 +62,11 @@ def _check_native_fr(prefix: str, channel: dict[str, Any]) -> list[ValidationIss
     issues: list[ValidationIssue] = []
     if "source_coarse_phase_fraction" in channel:
         frac = channel["source_coarse_phase_fraction"]
-        if not _is_number(frac) or not 0.0 <= float(frac) <= 1.0:
+        if not valid_coarse_phase_fraction(frac):
             issues.append(
                 ValidationIssue(
                     "warning", f"{prefix}.source_coarse_phase_fraction",
-                    "muss eine Zahl zwischen 0 und 1 sein - die L+R-Summe gilt sonst als unzuverlaessig (#175)",
+                    "muss eine Zahl zwischen 0 und 1 sein - bei R160-Umrasterung gilt der Anteil als unbekannt (#175)",
                 )
             )
     if "native_fr" not in channel:

@@ -135,6 +135,11 @@ def is_log_equidistant(freq_hz: np.ndarray, rtol: float = 1e-6) -> bool:
     return bool(np.allclose(ratios, ratios[0], rtol=rtol, atol=0.0))
 
 
+def valid_coarse_phase_fraction(value: object) -> bool:
+    """JSON-Zahl in [0, 1]. Vor float-Konvertierung auch grosse Integer abweisen."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
+
+
 def coarse_phase_energy_fraction(spl_db: np.ndarray, phase_deg: np.ndarray, step_limit_deg: float = 45.0) -> float:
     """Energieanteil der Rasterintervalle, in denen sich die (gewickelte) Phase
     zwischen Nachbarpunkten um mehr als `step_limit_deg` dreht (#175).

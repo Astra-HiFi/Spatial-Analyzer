@@ -75,7 +75,10 @@ from spatial_analyzer.eq_solver import (
     validate_no_harm,
 )
 from spatial_analyzer.exporters import export_kefplayer_json, export_rew_generic_eq_txt
-from spatial_analyzer.grid import interpolate_to_grid, coarse_phase_energy_fraction, is_log_equidistant, r160_grid
+from spatial_analyzer.grid import (
+    coarse_phase_energy_fraction, interpolate_to_grid, is_log_equidistant, r160_grid,
+    valid_coarse_phase_fraction,
+)
 from spatial_analyzer.lr_sum import compare_predicted_vs_measured, predict_complex_sum
 from spatial_analyzer.models import RoomModel
 from spatial_analyzer.provenance import analyzer_build_info, file_sha256
@@ -213,11 +216,9 @@ def _interpolate_channel_to_common_grid(
 
 
 # #175: Rohphasenschritte ueber 45 Grad zwischen Nachbarpunkten gelten als grob
-# (Entpacken nahe der Mehrdeutigkeit). Die R160-Umrasterung vor der komplexen
-# Summe gilt als verlaesslich, wenn solche Schritte hoechstens 1 % der Energie
-# tragen (Kammnullstellen/Rauschen zaehlen kaum, siehe
-# grid.coarse_phase_energy_fraction). Belegt synthetisch: lineares REW-Raster
-# 0,37 Hz bis 50 ms exakt; ppo 96 mit Laufzeit/Reflexionen nicht.
+# (siehe grid.coarse_phase_energy_fraction). 1 % ist nur eine Warnschwelle.
+# Auch bei 0 % koennen ganze Phasenumlaeufe zwischen Stuetzstellen fehlen.
+# Der Anteil liefert keinen Freigabenachweis.
 MAX_COARSE_PHASE_FRACTION = 0.01
 # Ohne Importangabe wird das gelieferte Raster nur bewertet, wenn es dicht ist
 # (medianer Punktabstand < 1 Hz, z. B. FFT-Daten); sonst (z. B. alte JSONs mit
@@ -227,9 +228,10 @@ MAX_MEDIAN_STEP_HZ_WITHOUT_SOURCE_INFO = 1.0
 
 def _source_coarse_fraction(entry: dict[str, Any]) -> float:
     """Energieanteil grober Rohphasenschritte eines Eintrags (inf = unbekannt)."""
-    frac = entry.get("source_coarse_phase_fraction")
-    if isinstance(frac, (int, float)) and not isinstance(frac, bool) and np.isfinite(frac):
-        return float(frac)
+    if "source_coarse_phase_fraction" in entry:
+        frac = entry["source_coarse_phase_fraction"]
+        # Nur bei fehlender Angabe darf das gelieferte Raster als Ersatz dienen.
+        return float(frac) if valid_coarse_phase_fraction(frac) else float("inf")
     try:
         freq = np.asarray(entry["freq_hz"], dtype=np.float64)
         if freq.size < 2 or not float(np.median(np.diff(freq))) < MAX_MEDIAN_STEP_HZ_WITHOUT_SOURCE_INFO:
@@ -713,8 +715,8 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         if not joint_lr.resampling_reliable:
             notes.append(
                 "Do-No-Harm: L+R-Summe aus auf R160 umgerasterten Kanaelen mit zu grobem oder "
-                "unbekanntem Quellraster (Rohphasenschritte > 45 Grad in mehr als "
-                f"{MAX_COARSE_PHASE_FRACTION:.0%} der Energie; "
+                "unbekanntem Quellraster (Energieanteil der Rohphasenschritte > 45 Grad "
+                f"unbekannt oder ueber {MAX_COARSE_PHASE_FRACTION:.0%}; "
                 f"{joint_lr.fallback_reason or 'natives REW-Raster nicht verwendbar'}) - "
                 "oberhalb ~1 kHz rechnerisch ungesichert (#175)."
             )

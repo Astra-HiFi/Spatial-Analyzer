@@ -149,3 +149,48 @@ def test_pipeline_falls_back_with_reason_in_hint(tmp_path, monkeypatch, base_dat
     hints = _hint(report)
     assert len(hints) == 1
     assert reason in hints[0]
+
+
+@pytest.mark.parametrize("value", [
+    -0.01, 1.01, None, False, True, "0", float("nan"), float("inf"),
+    -float("inf"), 10**400, [], {},
+])
+def test_invalid_fraction_never_falls_back_to_dense_grid(base_data, value):
+    channel = {"freq_hz": [20, 20.5], "spl_db": [0, 0], "phase_deg": [0, 0]}
+    assert pipeline._source_coarse_fraction(channel) == 0.0  # fehlender Schluessel
+    channel["source_coarse_phase_fraction"] = value
+    assert pipeline._source_coarse_fraction(channel) == float("inf")
+    data = copy.deepcopy(base_data)
+    data["positions"][0]["r"]["source_coarse_phase_fraction"] = value
+    assert len(_warnings(validate_input(data), ".source_coarse_phase_fraction")) == 1
+    assert pipeline._build_joint_lr_data(data["positions"]).native_grid
+
+
+@pytest.mark.parametrize("value, reliable", [
+    (0, True), (0.01, True), (0.010001, False), (1, False), (-0.01, False),
+])
+def test_fraction_on_r160_fallback(base_data, value, reliable):
+    positions = copy.deepcopy(base_data["positions"])
+    for pos in positions:
+        for ch in ("l", "r"):
+            del pos[ch]["native_fr"]
+            pos[ch]["source_coarse_phase_fraction"] = 0
+    positions[-1]["r"]["source_coarse_phase_fraction"] = value
+    joint = pipeline._build_joint_lr_data(positions)
+    assert not joint.native_grid
+    assert joint.resampling_reliable is reliable
+    if 0 <= value <= 1:
+        assert pipeline._source_coarse_fraction(positions[-1]["r"]) == value
+
+
+def test_negative_fraction_triggers_pipeline_hint(tmp_path, monkeypatch, base_data):
+    data = copy.deepcopy(base_data)
+    for pos in data["positions"]:
+        for ch in ("l", "r"):
+            del pos[ch]["native_fr"]
+            pos[ch]["source_coarse_phase_fraction"] = 0
+    data["positions"][0]["l"]["source_coarse_phase_fraction"] = -0.01
+    report, seen = _run(tmp_path, data, monkeypatch)
+    assert "freq_hz" in seen
+    assert len(_hint(report)) == 1
+    assert "unbekannt" in _hint(report)[0]
