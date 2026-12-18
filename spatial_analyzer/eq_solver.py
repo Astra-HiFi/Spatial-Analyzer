@@ -132,7 +132,7 @@ def propose_mode_cuts(
 
     Nur Confirmations mit classification in
     ("mode_candidate", "mode_candidate_unmodeled") UND decay_confirmed is
-    True werden beruecksichtigt - alles andere (Kammfilter-Kandidaten,
+    True werden beruecksichtigt - alles andere (raeumlich uneinheitliche Befunde,
     unbestaetigte oder nicht abklingbestaetigte Einbrueche) wird bewusst
     uebersprungen, auch wenn an der Stelle ein messbarer Peak vorliegt.
     """
@@ -238,8 +238,8 @@ def propose_broadband_correction(
     """Breitbandige Korrektur oberhalb des Modenbereichs: greedy Auswahl der
     groessten Abweichungen zur Zielkurve, mit begrenzter Guete (max_q) und
     begrenztem Gain, Mindestabstand zwischen Filtern (Oktaven) und
-    Ausschluss bekannter Kammfilter-Frequenzen (`excluded_freqs_hz`, z. B.
-    aus etc.classify_bass_dip()=="comb_filter_candidate" - Boosts werden
+    Ausschluss raeumlich uneinheitlicher Befunde (`excluded_freqs_hz`, z. B.
+    aus etc.classify_bass_dip()=="spatially_inconsistent" - Boosts werden
     dort NICHT vorgeschlagen, siehe Projekt-EQ-Regeln).
     """
     freq_hz = np.asarray(freq_hz, dtype=np.float64)
@@ -255,7 +255,7 @@ def propose_broadband_correction(
     proposals: list[EqProposal] = []
 
     working = deviation.copy()
-    # Uebersprungene Kandidaten (zu nah, Kammfilter, Boost ueber max_boost_fc_hz)
+    # Uebersprungene Kandidaten (zu nah, ausgeschlossene Frequenz, Boost ueber max_boost_fc_hz)
     # verbrauchen kein Filterbudget; die Schleife endet, wenn nichts mehr uebrig ist.
     while len(proposals) < max_filters:
         with np.errstate(invalid="ignore"):
@@ -343,7 +343,7 @@ def propose_consensus_broadband_correction(
 
     `per_position_db`: (n_pos, n_freq), pegelangeglichen (z. B. averaging.align_spl). Korrigiert wird
     nur `shrink` x Konsensabweichung; sonst wie `propose_broadband_correction` (Grenzen, Abstand,
-    Kammfilter-Ausschluss ueber kwargs).
+    Frequenzausschluss ueber kwargs).
     """
     target = np.asarray(target_spl_db, dtype=np.float64)
     cons = consensus_deviation_db(freq_hz, per_position_db, target)

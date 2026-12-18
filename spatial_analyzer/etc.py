@@ -1,14 +1,7 @@
-"""ETC (Energy-Time Curve) basierte Erstreflexions- & Kammfilter-Trennung.
+"""Fruehe Reflexionen aus der ETC und raeumliche Konsistenz von Frequenzbefunden.
 
-Siehe docs/SPECIFICATION.md Abschnitt 3.D.4 und Zwischenstand-Doku Abschnitt
-10.3: fruehe Reflexionen (2-15 ms) erzeugen Kammfilter-Einbrueche, deren
-Frequenzbereich (grob 67-500 Hz) sich mit dem Bereich echter Raummoden
-(70-150 Hz) ueberlappt. Die Unterscheidung erfolgt hier - anders als in der
-geprueften RoomEQ-Referenz (siehe Abschnitt 5a/7a der Zwischenstand-Doku,
-die trotz gegenteiliger Eigenaussage nie tatsaechlich raeumliche Konsistenz
-prueft) - ueber eine echte Konsistenzpruefung ueber alle 11 Positionen:
-ortsfest (an vielen Positionen bei fast derselben Frequenz) -> eher Mode;
-nur an wenigen/wandernden Positionen -> eher Kammfilter.
+Die beiden Auswertungen sind getrennt. Der Positionsanteil allein kann
+eine lokal sichtbare Raummode nicht von Interferenz unterscheiden (#136).
 
 Der Reflexions-Schwellenwert (threshold_db) ist eine Modellannahme/
 Platzhalter (siehe Spezifikation G.2 - Kalibrierung anhand realer
@@ -23,6 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.signal import hilbert
 
+SPATIALLY_INCONSISTENT = "spatially_inconsistent"
 DEFAULT_REFLECTION_WINDOW_MS = (2.0, 15.0)
 DEFAULT_REFLECTION_THRESHOLD_DB = -20.0  # Platzhalter, siehe Modul-Docstring
 DEFAULT_FREQ_TOLERANCE_HZ = 2.0
@@ -158,7 +152,8 @@ def classify_bass_dip(
     `theoretical_mode_candidates_hz`: Modellwerte aus RoomModel (siehe
     models.py) - nur zur Einordnung, nicht als Beweis.
 
-    Rueckgabe: "mode_candidate", "comb_filter_candidate" oder "unclassified".
+    Unter der Konsistenzschwelle: "spatially_inconsistent" ohne Ursachenurteil.
+    Sonst "mode_candidate", "mode_candidate_unmodeled" oder "unclassified".
     Dies ist eine Modellklassifikation, kein gesicherter physikalischer
     Nachweis (siehe docs/SPECIFICATION.md Abschnitt 2, "Physikalische
     Ehrlichkeit").
@@ -183,4 +178,4 @@ def classify_bass_dip(
             if _binomial_tail(sum(close_enough), n_positions, p0) > CHANCE_SIGNIFICANCE_ALPHA:
                 return "unclassified"
         return "mode_candidate" if near_theoretical_mode else "mode_candidate_unmodeled"
-    return "comb_filter_candidate"
+    return SPATIALLY_INCONSISTENT

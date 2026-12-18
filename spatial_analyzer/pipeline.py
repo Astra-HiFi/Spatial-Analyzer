@@ -63,7 +63,7 @@ from spatial_analyzer.bass_resonance import (
     validated_decay_time,
 )
 from spatial_analyzer.complex_response import to_complex
-from spatial_analyzer.etc import chance_presence, classify_bass_dip
+from spatial_analyzer.etc import SPATIALLY_INCONSISTENT, chance_presence, classify_bass_dip
 from spatial_analyzer.eq_solver import (
     BASS_MODE_EQ_ENABLED,
     ModeConfirmation,
@@ -691,8 +691,8 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     confirmations_r = _confirm_mode_candidates(
         r_data.freq_hz, averaged_r, r_data.spl_db, room, reference_ir_r
     )
-    comb_filter_freqs_l = [c.freq_hz for c in confirmations_l if c.classification == "comb_filter_candidate"]
-    comb_filter_freqs_r = [c.freq_hz for c in confirmations_r if c.classification == "comb_filter_candidate"]
+    inconsistent_freqs_l = [c.freq_hz for c in confirmations_l if c.classification == SPATIALLY_INCONSISTENT]
+    inconsistent_freqs_r = [c.freq_hz for c in confirmations_r if c.classification == SPATIALLY_INCONSISTENT]
 
     # Entscheidung A (10.12.2026, #144): Modenband nur als Diagnose; Cuts nur, wenn
     # BASS_MODE_EQ_ENABLED (Standard aus). Breitbandkorrektur und Gate unveraendert.
@@ -728,11 +728,11 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     # aus dem ungeglaetteten Mittel.
     eq_proposals_l += propose_consensus_broadband_correction(
         l_data.freq_hz, align_spl(l_data.spl_db, l_data.freq_hz, REFERENCE_BAND_HZ), target_l,
-        excluded_freqs_hz=comb_filter_freqs_l,
+        excluded_freqs_hz=inconsistent_freqs_l,
     )
     eq_proposals_r += propose_consensus_broadband_correction(
         r_data.freq_hz, align_spl(r_data.spl_db, r_data.freq_hz, REFERENCE_BAND_HZ), target_r,
-        excluded_freqs_hz=comb_filter_freqs_r,
+        excluded_freqs_hz=inconsistent_freqs_r,
     )
 
     filters_l = [p.filter for p in eq_proposals_l]

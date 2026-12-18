@@ -19,11 +19,11 @@ def _peak(f0: float, height_db: float = 10.0, width_oct: float = 0.03) -> np.nda
 
 
 class TestConfirmUsesPositionIdentity:  # Befund 49
-    def test_peak_at_one_position_only_is_not_a_mode(self):
+    def test_single_position_peak_has_no_causal_label(self):
         flat = np.full(FREQ.size, 70.0)
         positions = np.vstack([flat + _peak(60.0)] + [flat] * 6)
         confs = _confirm_mode_candidates(FREQ, flat + _peak(60.0), positions, None, None)
-        assert confs and all(c.classification == "comb_filter_candidate" for c in confs)
+        assert confs and all(c.classification == "spatially_inconsistent" for c in confs)
 
     def test_modes_present_everywhere_are_not_diluted(self):
         spl = np.full(FREQ.size, 70.0) + _peak(46.0) + _peak(80.0) + _peak(140.0)

@@ -181,9 +181,11 @@ MODE_LABEL_NOTE = (
     "an einzelnen Positionen anders ausfallen. Etiketten: mode_candidate = raeumlich konsistenter "
     "Kandidat, der zusaetzlich innerhalb +-2 Hz einer axialen Mode aus den eingegebenen Raummassen "
     "liegt; das trifft auch zufaellig zu (Kontrollinstanz D4: etwa 14 % des Bands 30-200 Hz, "
-    "abhaengig von den Raummassen) und ist kein Nachweis; mode_candidate_unmodeled / "
-    "comb_filter_candidate / unclassified = Einordnung aus den Messdaten, kein Nachweis einer "
-    "Raummode. Abklingpruefung: hat kein Beweisgewicht; sie ergab in Pruefdaten fast nur ja oder "
+    "abhaengig von den Raummassen) und ist kein Nachweis einer Raummode. "
+    "mode_candidate_unmodeled = raeumlich konsistent ohne passende axiale Modellfrequenz. "
+    "spatially_inconsistent = raeumlich uneinheitlich. Aus dem Positionsanteil allein folgt "
+    "keine Ursache. Auch eine Raummode kann nur an wenigen Positionen sichtbar sein. "
+    "unclassified = nicht entscheidbar. Abklingpruefung: hat kein Beweisgewicht; sie ergab in Pruefdaten fast nur ja oder "
     "unbekannt, und auch ein nein widerlegt eine Mode nicht belastbar."
 )
 CHANNEL_ONLY_NOTE = (

@@ -71,7 +71,7 @@ class TestClassifyBassDip:
         )
         assert result == "mode_candidate"
 
-    def test_inconsistent_across_positions_is_comb_filter(self):
+    def test_inconsistent_across_positions_has_no_causal_label(self):
         result = classify_bass_dip(
             freq_hz=120.0,
             position_freqs_hz=[120.0, 150.0],  # 2 von 11 Positionen mit Peak, 1 nahe genug
@@ -79,7 +79,7 @@ class TestClassifyBassDip:
             n_positions=11,
         )
         # presence_fraction = 1/11 < 0.7
-        assert result == "comb_filter_candidate"
+        assert result == "spatially_inconsistent"
 
     def test_empty_position_list_is_unclassified(self):
         assert classify_bass_dip(60.0, [], [60.0], n_positions=7) == "unclassified"
@@ -95,7 +95,7 @@ class TestClassifyBassDip:
 
     def test_single_position_peak_is_not_spatially_consistent(self):  # Befund 49
         # Vorher: flache Liste [60.0] -> 1/1 = 100 % -> "mode_candidate".
-        assert classify_bass_dip(60.0, [60.0], [60.0], n_positions=7) == "comb_filter_candidate"
+        assert classify_bass_dip(60.0, [60.0], [60.0], n_positions=7) == "spatially_inconsistent"
 
     def test_mode_at_all_positions_is_not_diluted_by_other_modes(self):  # Befund 49
         # Je Position der naechste Peak; drei Moden ueberall duerfen sich nicht
