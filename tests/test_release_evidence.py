@@ -54,3 +54,23 @@ def test_sum_verdict(tmp_path, offset, status):
     if status == "NICHT_BESTANDEN":
         assert report.do_no_harm.status.value == "INCONCLUSIVE"
         assert status in report.do_no_harm.reason
+
+
+@pytest.mark.parametrize("missing,no_phase", [(None, False), ("r", False), ("r", True), ("l", True)])
+@pytest.mark.parametrize("attenuation", [0, 20])
+def test_positions(tmp_path, missing, no_phase, attenuation):
+    data = _input(tmp_path, peak=12)
+    last = data["positions"][-1]
+    last["l"]["spl_db"] = [v - attenuation for v in last["l"]["spl_db"]]
+    if missing:
+        del last[missing]
+        if no_phase:
+            del last["l" if missing == "r" else "r"]["phase_deg"]
+    report = _check(tmp_path, data, missing is None)
+    summary = report.measurement_summary
+    ids = {p["id"] for p in data["positions"]}
+    for ch in ("l", "r"):
+        assert set(summary["positions_eq_" + ch]) == (ids - {last["id"]} if ch == missing else ids)
+    assert set(summary["positions_gate"]) == (ids - {last["id"]} if missing else ids)
+    if missing:
+        assert any(last["id"] in note for note in report.notes)

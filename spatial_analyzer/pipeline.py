@@ -699,12 +699,14 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     # identischer Positionsreihenfolge (siehe `_build_joint_lr_data`) - die
     # vormals hier verwendeten `l_data`/`r_data` sind je Kanal unabhaengig
     # aufgebaut und duerfen dafuer NICHT direkt kombiniert werden.
+    positions_gate: list[str] = []
     try:
         joint_lr = _build_joint_lr_data(positions)
     except ValueError as exc:
         do_no_harm = inconclusive_result(str(exc))
         notes.append(f"Do-No-Harm-Check uebersprungen: {exc} - Exporte UNGEPRUEFT / NICHT FREIGEGEBEN.")
     else:
+        positions_gate = joint_lr.position_ids
         if not joint_lr.resampling_reliable:
             notes.append(
                 "Do-No-Harm: L+R-Summe aus auf R160 umgerasterten Kanaelen mit zu grobem oder "
@@ -761,6 +763,13 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             "zustandsnachweis": gate if isinstance(gate, dict) else None,
         }
 
+    # #229: Verwendete Positionen je Kanal mit den geprueften Paaren abgleichen.
+    unmatched = sorted({pos["id"] for pos in positions} - set(positions_gate))
+    position_reason = ""
+    if unmatched:
+        position_reason = "Positionen ohne geprueftes L/R-Paar: " + ", ".join(unmatched)
+        notes.append(position_reason)
+
     # Freigabebindung an den Importnachweis (Issue #160): Eine Freigabe zur Anwendung am
     # Geraet setzt einen gueltigen Import voraus (provenance.import_status == "GUELTIG").
     # Eingeschraenkte Importe und Eingaben ohne Nachweis bleiben fuer Diagnose und Bericht
@@ -769,7 +778,7 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
     if do_no_harm.status is NoHarmStatus.SAFE:
         provenance_in = data.get("provenance")
         import_status = provenance_in.get("import_status") if isinstance(provenance_in, dict) else None
-        reasons = []
+        reasons = [position_reason] if position_reason else []
         if lr_sum_check and lr_sum_check["status"] == "NICHT_BESTANDEN":
             reasons.append("L+R-Summenpruefung NICHT_BESTANDEN (#230)")
         if import_status != IMPORT_STATUS_VALID:
@@ -877,6 +886,9 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
             "l_averaged_spl_db_at_1khz": float(
                 np.interp(1000.0, l_data.freq_hz, averaged_l)
             ),
+            "positions_eq_l": l_data.position_ids,
+            "positions_eq_r": r_data.position_ids,
+            "positions_gate": positions_gate,
             "n_positions_l": len(l_data.position_ids),
             "n_positions_r": len(r_data.position_ids),
             "l_spread_db_mean": _finite_mean_or_none(spread_l.std_db),
