@@ -38,7 +38,10 @@ DEFAULT_MAX_MODE_Q = 8.0
 # Vorab-Festlegung). Die Befunde stehen als Diagnose im Bericht (`describe_mode_findings`).
 BASS_MODE_EQ_ENABLED = False
 DEFAULT_MAX_BROADBAND_Q = 2.0
-DEFAULT_MAX_BROADBAND_GAIN_DB = 6.0
+DEFAULT_MAX_BROADBAND_GAIN_DB = 6.0  # Absenkung (Cut) im Breitbandvorschlag
+# Kontrollinstanz/SPEZIFIKATION.md 10.5: breitbandig nur auf 1/3-Okt.-geglaetteter Kurve und
+# Anhebung hoechstens +3 dB (Fable B7: schmale Kerbe bei 3 kHz loeste +6 dB, Q 2 aus).
+DEFAULT_MAX_BROADBAND_BOOST_DB = 3.0
 # Externe Testdaten B3 (09.12.2026): Anhebungen nur bis 5 kHz. Darueber ist die
 # Raum-Mehrpunktmessung von Mikrofon-Richtwirkung/-Kalibrierung und Luftdaempfung
 # gepraegt, ein Boost kostet Hochton-Headroom. Absenkungen bleiben erlaubt.
@@ -224,7 +227,7 @@ def propose_broadband_correction(
     target_spl_db: np.ndarray,
     band_hz: tuple[float, float] = (200.0, 20000.0),
     max_q: float = DEFAULT_MAX_BROADBAND_Q,
-    max_boost_db: float = DEFAULT_MAX_BROADBAND_GAIN_DB,
+    max_boost_db: float = DEFAULT_MAX_BROADBAND_BOOST_DB,
     max_cut_db: float = DEFAULT_MAX_BROADBAND_GAIN_DB,
     max_boost_fc_hz: float = DEFAULT_MAX_BOOST_FC_HZ,
     min_fc_spacing_oct: float = DEFAULT_MIN_FC_SPACING_OCT,
@@ -271,7 +274,9 @@ def propose_broadband_correction(
             working[idx] = np.nan
             continue
 
-        gain_db = -float(np.clip(dev, -max_cut_db, max_boost_db))
+        # dev > 0: zu laut -> Absenkung (begrenzt durch max_cut_db); dev < 0: zu leise -> Anhebung
+        # (begrenzt durch max_boost_db). Vorher waren beide Grenzen vertauscht (wirkungslos, solange gleich).
+        gain_db = float(np.clip(-dev, -max_cut_db, max_boost_db))
         proposals.append(
             EqProposal(
                 filter=PeakingFilter(type="peq", fc=fc, gain_db=gain_db, q=max_q),
