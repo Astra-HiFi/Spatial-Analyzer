@@ -131,13 +131,14 @@ def find_peak_candidates(
     if indices.size < 3:
         return []
 
-    log_f = np.log10(freq_hz)
+    log_window = octave_window * np.log10(2.0)
     candidates: list[PeakCandidate] = []
     for idx in indices[1:-1]:
         # Befund #48: links streng, rechts >= - ein Plateau zaehlt einmal (erste Stelle).
         if not (spl_db[idx] > spl_db[idx - 1] and spl_db[idx] >= spl_db[idx + 1]):
             continue
-        neighborhood_mask = np.abs(log_f - log_f[idx]) <= octave_window
+        # Verhaeltnis zuerst bilden, damit beide exakten Oktavgrenzen enthalten sind.
+        neighborhood_mask = np.abs(np.log10(freq_hz / freq_hz[idx])) <= log_window
         neighborhood_mask[idx] = False
         if not np.any(neighborhood_mask):
             continue
