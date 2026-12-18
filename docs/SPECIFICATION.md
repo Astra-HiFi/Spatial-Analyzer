@@ -117,6 +117,8 @@
 
 ### D. Gesamtspektrum-Analyse (`20 Hz – 20 kHz`) & 4 Profi-Erweiterungen
 1. **Bassresonanz- & Abklinganalyse (`20–200 Hz`):**
+   - **Abklingen ab Hüllkurvenmaximum (#92).** Der Bericht zeigt je Bassbefund und Kanal an der Referenzposition drei auf 60 dB extrapolierte Terz-Schätzungen. Die Fits umfassen −5 bis −25, −10 bis −30 und −15 bis −35 dB. Die Fit-Start-Sensitivität `S = |T(−5) − T(−15)| / T(−10)` ist unter 10 % unauffällig, ab 10 % erhöht und ab 25 % ein Warnsignal. Ein kleiner Wert belegt keine verlässliche T60. Kein Fit wird anhand von S ausgewählt.
+   - JSON unter `diagnose_bass.befunde_l/r[].fit_start` enthält `t5_s`, `t10_s`, `t15_s` in Sekunden, `sensitivity` als Anteil und `status`. Ohne Referenz-IR ist `fit_start` null. Ungültige Einzelwerte und damit S sind null, der Status lautet dann `NICHT_BEURTEILBAR`. Die separate Abklingprüfung verwendet weiterhin den bisherigen Standardfit und die bestehende Validierung.
    - Kombination aus Peak-Prominenz, Q-Faktor, räumlicher Häufigkeit über alle gemessenen Positionen (Messplan P01–P07, Auswertung ab 3), echtem Ausschwingverhalten (`Waterfall` / `CSD` aus der Impulsantwort, Bewertung angelehnt an perzeptive Hörschwellen nach *Fazenda, Stephenson & Goldberg 2015, JASA*) und Abgleich mit den Raummaßen (`5,72 × 3,72 × 2,40 m`).
 2. **Dritte Prüfebene (`L + R` Summenmessung an Sofamitte):**
    - Primär reale akustische `L + R`-Summenmessung plus komplexe `L + R`-Addition aus den Einzelmessungen als Konsistenz-Check für Interferenzen im Bereich `20–80 Hz`.

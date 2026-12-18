@@ -60,6 +60,7 @@ from spatial_analyzer.averaging import align_spl, average_variant_b, energetic_m
 from spatial_analyzer.bass_resonance import (
     evaluate_decay_against_threshold,
     find_peak_candidates,
+    fit_start_sensitivity,
     validated_decay_time,
 )
 from spatial_analyzer.complex_response import to_complex
@@ -950,6 +951,14 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         suppressed_bass=any(f.meets_cut_rules for f in bass_findings_l + bass_findings_r),
     )
 
+    # #92: nur Diagnose. Referenz-IR pro Kanal einmal einlesen.
+    decay_fits = {}
+    for ch, ir, findings in (("l", reference_ir_l, bass_findings_l), ("r", reference_ir_r, bass_findings_r)):
+        if ir is not None and findings:
+            samples = np.asarray(ir["samples"], dtype=np.float64)
+            dt = float(ir["sample_interval_s"])
+            decay_fits[ch] = {f.freq_hz: fit_start_sensitivity(samples, dt, f.freq_hz) for f in findings}
+
     report = Report(
         generated_at=datetime.now(timezone.utc).isoformat(),
         room_dimensions_m=tuple(room_dims) if room_dims else None,
@@ -973,6 +982,8 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         mode_confirmations_l=confirmations_l,
         mode_confirmations_r=confirmations_r,
         bass_eq_suspended=not BASS_MODE_EQ_ENABLED,
+        decay_reference_id=reference_position["id"],
+        decay_fits=decay_fits,
         bass_findings_l=bass_findings_l,
         bass_findings_r=bass_findings_r,
         spatial_coverage={"l": coverage_l, "r": coverage_r, "hinweis": spatial_coverage.HINWEIS},

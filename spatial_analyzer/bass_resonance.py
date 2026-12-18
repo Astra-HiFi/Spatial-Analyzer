@@ -350,6 +350,39 @@ def narrowband_decay_time(
     return decay_time_s
 
 
+@dataclass(frozen=True)
+class FitStartSensitivity:
+    """#92: drei unvalidierte T60-Schaetzungen, ausschliesslich fuer den Bericht."""
+
+    t5_s: float | None
+    t10_s: float | None
+    t15_s: float | None
+    sensitivity: float | None
+    status: str
+
+
+def fit_start_sensitivity(
+    ir_samples: np.ndarray, sample_interval_s: float, center_freq_hz: float,
+) -> FitStartSensitivity:
+    """Gleiche Terz und je 20 dB Fitbereich. Der Standardfit bleibt unveraendert."""
+    def estimate(start: float) -> float | None:
+        try:
+            t = narrowband_decay_time(
+                ir_samples, sample_interval_s, center_freq_hz, fit_range_db=(start, start - 20.0)
+            )
+        except (ValueError, np.linalg.LinAlgError, FloatingPointError):
+            return None
+        return float(t) if np.isfinite(t) and t > 0 else None
+
+    t5, t10, t15 = (estimate(start) for start in (-5.0, -10.0, -15.0))
+    if t5 is not None and t10 is not None and t15 is not None:
+        sensitivity = abs(t5 - t15) / t10
+        if np.isfinite(sensitivity):
+            status = "UNAUFFAELLIG" if sensitivity < 0.10 else "WARNUNG" if sensitivity >= 0.25 else "ERHOEHT"
+            return FitStartSensitivity(t5, t10, t15, sensitivity, status)
+    return FitStartSensitivity(t5, t10, t15, None, "NICHT_BEURTEILBAR")
+
+
 def validated_decay_time(
     ir_samples: np.ndarray,
     sample_interval_s: float,
