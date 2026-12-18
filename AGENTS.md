@@ -136,3 +136,19 @@ Grundsatz: **Entscheidend ist, welche Daten ein Werkzeug (REW, DSP-Software, Bib
 3. **Zugriffsweg belegt:** GUI / API / kombiniert. Bei API Endpunkt und alle Parameter (`ppo=96` erzwingt in REW 5.40 b154 1/48-Oktav-Glättung, auch bei `smoothing=None`; ohne `ppo` linear und ungeglättet). Bei GUI Funktion und Einstellungen. Erzeugungsversion (`rewVersion` der Messung) und Abrufversion getrennt. Übernommene Zwischendaten mit Kette bis zur Messung und SHA-256. API-Nutzung und Glättung sind getrennte Merkmale.
 4. **Vor jedem Vergleich:** Identitätskontrolle mit bekanntem Ergebnis (z. B. Re-Import, Mittel identischer Kopien), Rauschniveau (zweimal rechnen), unabhängig berechnete Wahrheit plus Positivkontrolle, Reproduktion des alten Befunds vor jeder Ursachendiagnose. Synthetische Daten nur über den echten Importweg; was der Import selbst setzt (z. B. andere Standard-IR-Fenster als echte Messungen), wird protokolliert.
 5. **Fehlt ein Beleg aus 2 oder 3** (oder „unbekannt“), wird die Festlegung nicht eingefroren und kein Vergleich gewertet. Archivdaten unbekannter Herkunft nur mit ausdrücklich genannter Grenze.
+
+## Verbindliche Eigenprüfung für Claude und Astra
+
+Vor jedem Arbeitsschritt und vor dem Erstellen jedes Übergabeprotokolls alle sieben Fragen durchgehen. Vor Abschluss jedes wissenschaftlichen Arbeitspakets die Antworten anhand der tatsächlichen Ergebnisse erneut prüfen.
+
+1. Belegt das Ergebnis tatsächlich die untersuchte Hypothese?
+2. Könnte auch eine ungeeignete Methode dieselbe Prüfung bestehen?
+3. Besitzen die Attrappen ausreichende Trennschärfe?
+4. Gibt es triviale oder konstruktionsbedingt garantierte Prüfergebnisse?
+5. Ist dieselbe Urteilsfunktion unverändert auf den vorgesehenen Hauptlauf übertragbar?
+6. Sind sämtliche Entscheidungen in den maßgeblichen Dokumenten konsistent festgehalten?
+7. Wurden notwendige Freigabefragen ausdrücklich gestellt?
+
+Jedes Übergabeprotokoll enthält für alle sieben Punkte eine kurze Antwort mit Beleg oder Begründung. Noch fehlende Ergebnisse als **offen** kennzeichnen und den nächsten Prüfschritt nennen. **Nicht anwendbar** jeweils begründen. Offene Befunde, die die Aussagekraft einschränken, im Urteil ausweisen.
+
+Erforderliche Freigabefragen ausdrücklich an den Projektleiter richten und die Freigabe vor dem betroffenen Schritt abwarten. Eingefrorene Kriterien oder Prüfskripte niemals eigenmächtig ändern. Die Eigenprüfung ersetzt das unabhängige Review gemäß Abschnitt 2 der `AGENTS.md` nicht.
