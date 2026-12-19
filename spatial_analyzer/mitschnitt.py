@@ -216,7 +216,15 @@ class Mitschnitt:
         self._ziel.mkdir(parents=True, exist_ok=True)
         # mkdir reserviert die Kennung auch gegen einen zweiten Prozess.
         # Erst nach erfolgreichem mkdir darf dieser Aufruf sie wieder freigeben.
-        self._reservierung.mkdir()
+        try:
+            self._reservierung.mkdir()
+        except FileExistsError as exc:
+            # Laeuft parallel ein Mitschnitt mit dieser Kennung, oder ist ein frueherer Lauf abgestuerzt?
+            # Beides wird nie automatisch aufgeloest (sonst koennte eine laufende Aufnahme ueberschrieben werden).
+            raise FileExistsError(
+                f"Mitschnitt {self._kennung!r} ist reserviert ({self._reservierung}). Entweder laeuft gerade ein "
+                "Mitschnitt mit dieser Kennung, oder ein frueherer Lauf wurde hart abgebrochen. Im zweiten Fall den "
+                "leeren Ordner von Hand loeschen oder eine neue Kennung waehlen.") from exc
         try:
             return self._start()
         except BaseException:

@@ -242,3 +242,15 @@ def test_zwischenzeitlich_erstellte_datei_bleibt_erhalten(tmp_path, endung):
             datei.write_bytes(b"fremd")
     assert datei.read_bytes() == b"fremd"
     assert not (tmp_path / "P01.lock").exists()
+
+
+def test_liegengebliebene_reservierung_wird_erklaert_und_nie_aufgeloest(tmp_path):
+    # Nach hartem Prozessabbruch bleibt <kennung>.lock; die Meldung muss den Weg nennen (Review Opus 19.12.).
+    (tmp_path / "P1.lock").mkdir()
+    quelle = Ersatzquelle([_signal(480)])
+    with pytest.raises(FileExistsError, match="hart abgebrochen") as info:
+        with Mitschnitt(quelle, tmp_path, "P1"):
+            pass
+    assert "P1.lock" in str(info.value)
+    assert (tmp_path / "P1.lock").is_dir()  # nie automatisch entfernt
+    assert not quelle.gestoppt and not (tmp_path / "P1.wav").exists()
