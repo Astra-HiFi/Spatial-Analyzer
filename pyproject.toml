@@ -52,4 +52,5 @@ pythonVersion = "3.12"
 testpaths = ["tests"]
 markers = [
     "real_discard_prompt: guided-session-Tests mit echter Verwerfen-Rueckfrage (sonst automatisch uebernehmen)",
+    "live: Live-Vertragstest gegen laufendes REW (nur mit SPATIAL_REW_LIVE, sonst uebersprungen)",
 ]

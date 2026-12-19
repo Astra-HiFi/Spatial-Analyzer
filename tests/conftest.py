@@ -1,5 +1,6 @@
 """Gemeinsame Test-Einstellungen."""
 
+import os
 import socket
 from contextvars import ContextVar
 from urllib.parse import urlsplit
@@ -12,7 +13,15 @@ import requests
 _test_servers: set[tuple[str, int]] = set()
 
 
+def live_modus(config) -> bool:
+    """M3: Nur mit SPATIAL_REW_LIVE UND `-m live` laufen ausschliesslich die Live-Vertragstests,
+    dann ohne Netzsperre. Jeder andere Lauf behaelt die Sperre (G1 i)."""
+    return bool(os.environ.get("SPATIAL_REW_LIVE")) and config.getoption("markexpr") == "live"
+
+
 def pytest_configure(config):
+    if live_modus(config):
+        return
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
     send = requests.Session.send

@@ -1,0 +1,17 @@
+{
+ "zweck": "M3 Live-Vertragstest tests/test_rew_live_vertrag.py (pytest -m live)",
+ "datum": "2026-12-19",
+ "rew": "5.40 Beta 156 API 0.9.9",
+ "port": 4735,
+ "basis_commit": "67218bc (main) + Branch opus/m3-live-vertrag",
+ "eingaben": "synthetische IR 8192 Samples, 48 kHz, Peak bei Sample 300, Seed 20261219; Import ueber RewWorkspace, danach geloescht; kein Ton",
+ "ergebnis": {
+  "test_profil_fuer_laufende_version": "bestanden",
+  "test_schnittstellenstand_unveraendert": "bestanden (doc.json + 3 Befehlslisten = Stand b156)",
+  "test_ir_einheit_percent_bitgenau": "bestanden",
+  "test_fenster_rechte_breite_gekappt": "bestanden",
+  "test_fr_ungeglaettet_gleich_fft": "bestanden (Versatz -3,0103 dB gegen |FFT(h)|, p95 < 1e-3 dB)",
+  "test_aufraeumen_vollstaendig": "bestanden"
+ },
+ "zusammenfassung": "6 bestanden, 0 fehlgeschlagen, 0 uebersprungen"
+}
