@@ -84,6 +84,15 @@ def _key(x: Any) -> str:
     return json.dumps(x, sort_keys=True, ensure_ascii=False)
 
 
+def _voreinst_key(pfad: str, x: Any) -> str:
+    """GP1 (Generalprobe 19.12.2026, b156): `currentInputSelection` in /audio/input-cal spiegelt nur das
+    gewaehlte Eingabegeraet. Das waehlt der Mensch am Messabend selbst (Setzen unbelegt) und die
+    Sofortpruefung kontrolliert es je Messung; als Voreinstellung zaehlen nur die Kalibrierangaben."""
+    if pfad == "/audio/input-cal" and isinstance(x, dict):
+        x = {k: v for k, v in x.items() if k != "currentInputSelection"}
+    return _key(x)
+
+
 def _gleich(a: Any, b: Any) -> bool:
     """Ruecklesevergleich: Zahlen relativ 1e-6, sonst exakt."""
     if isinstance(a, bool) or isinstance(b, bool):
@@ -168,7 +177,7 @@ class RewWorkspace:
             self._stoppe("/version", "REW-Version abweichend oder nicht lesbar")
         # Auch ein Wechsel der Raumkurve kann auf eine fremde Aktion hinweisen.
         for pfad, alt in self._voreinst.items():
-            if pfad not in self._erwartet and _key(self._lies(pfad)) != _key(alt):
+            if pfad not in self._erwartet and _voreinst_key(pfad, self._lies(pfad)) != _voreinst_key(pfad, alt):
                 self._stoppe(pfad, "globale Voreinstellungen veraendert oder nicht lesbar")
         for pfad, erwartet in self._erwartet.items():
             try:
@@ -556,7 +565,7 @@ class RewWorkspace:
                 art = "EQ-Endvergleich" if pfad in EQ_PFADE else "Endvergleich"
                 fehler.append(f"{art} weicht ab: {pfad}")
         fremd_geaendert = [p for p, alt in self._voreinst.items()
-                           if p not in self._gesichert and _key(self._lies(p)) != _key(alt)]
+                           if p not in self._gesichert and _voreinst_key(p, self._lies(p)) != _voreinst_key(p, alt)]
         if fremd_geaendert:
             fehler.append(f"globale Voreinstellungen unerklaert veraendert (nicht zurueckgesetzt): {fremd_geaendert}")
         anwender_ok = False
@@ -830,7 +839,7 @@ class RewWorkspace:
             altwert = self._t("GET", pfad, None)
             if altwert is None:
                 self._stoppe(pfad, "kein Wert zur Sicherung")
-            if pfad in self._voreinst and _key(altwert) != _key(self._voreinst[pfad]):
+            if pfad in self._voreinst and _voreinst_key(pfad, altwert) != _voreinst_key(pfad, self._voreinst[pfad]):
                 self._stoppe(pfad, "Einstellung seit Start veraendert")
             self._gesichert[pfad] = deepcopy(altwert)
             self._erwartet[pfad] = _key(altwert)

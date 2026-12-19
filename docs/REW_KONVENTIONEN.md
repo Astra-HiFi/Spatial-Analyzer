@@ -62,6 +62,7 @@ Ein Eintrag gilt nur für die genannte Version. Nach einem REW-Update ist jeder 
 | `Save all` [Pfad] über `/measurements/command` antwortet synchron (200), `Load` [Pfad] asynchron (202). Rundweg bitgenau inklusive UUID, IR, Fenster, FR und Notizen | b156 | `sicherung_mdat` |
 | `Load` fügt hinzu und ersetzt nicht. Dieselbe Datei zweimal geladen ergibt Messungen mit gleicher UUID. Laden deshalb nur in eine leere Sitzung | b156 | `sicherung_mdat.doppelladen` |
 | Linear importierter Frequenzgang ab 0 Hz: API liefert `startFreq` 0.0 mit `freqStep`. `Save all` schreibt ihn korrekt, nach `Load` meldet REW `startFreq` = 1 Schritt bei gleichen Werten (Achse verschoben). Spatial erkennt das beim Load-Vergleich und stoppt | b156 | `rew_g2_b1b5_b156_20261219.json` F1/F3 |
+| `GET /audio/input-cal` enthält `currentInputSelection` = aktuell gewähltes Eingabegerät; wechselt mit jeder Gerätewahl. Für den Voreinstellungsvergleich zählen nur die Kalibrierangaben | b156 | `generalprobe_b156_20261219.json` GP1 |
 | `Save all` mit 29 IR à 264 000 Samples: 93 MB in 1,6 s, MDAT-Parser 0,09 s | b156 | `rew_g2_b1b5_b156_20261219.json` |
 | `.mdat` aus REW 5.20 ohne UUID bekommt bei jedem Laden neue UUIDs | b154 | Profil b154 `uuid` |
 

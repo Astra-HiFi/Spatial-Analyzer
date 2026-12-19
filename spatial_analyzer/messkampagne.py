@@ -755,7 +755,11 @@ def main(argv: list[str] | None = None) -> int:
         fenster_nach_vorne()
         return _kampagne(a, punkte, befunde)
     except (SchutzFehler, RewApiError, RewStepError, ToolProfileError) as exc:
-        print(f"STOPP: {exc}")
+        if rew_antwortet_nicht(exc):  # R2: auch als Schreibstopp (z. B. Zeitablauf in der Sicherung)
+            print(REW_HAENGT_MELDUNG)
+            print(f"   (technisch: {exc})")
+        else:
+            print(f"STOPP: {exc}")
         for hinweis in getattr(exc, "__notes__", ()):
             if hinweis.startswith("REW-Abschluss:"):
                 print(hinweis)
@@ -763,6 +767,47 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nAbgebrochen mit Strg+C. REW wurde noch nicht verändert.", flush=True)
         return 130
+
+
+#: GP3 (Generalprobe 19.12.2026): REW 90 s angehalten -> nur "Read timed out" ohne Handlungsanweisung.
+#: R2 (Astra 19.12.): nur Belegtes sagen - ob ein Teilbericht entstand, meldet _teilbericht selbst;
+#: der Zustand der Messungen steht in den REW-Abschluss-Hinweisen bzw. ist in REW zu pruefen.
+REW_HAENGT_MELDUNG = "\n".join((
+    "STOPP: REW antwortet nicht oder die Verbindung zu REW ist abgebrochen.",
+    "   REW nicht schließen und nicht neu messen. Warten, bis REW wieder reagiert.",
+    "   Danach in REW prüfen: Messungen mit '[SPATIAL' und deine eigenen Messungen.",
+    "   Die Kampagne erst neu starten, wenn REW wieder normal läuft.",
+))
+
+_VERBINDUNG = ("timed out", "ConnectTimeout", "ReadTimeout", "Connection refused", "Max retries exceeded",
+               "ConnectionError", "RemoteDisconnected", "Connection aborted")
+
+
+def rew_antwortet_nicht(exc: BaseException) -> bool:
+    """Zeitablauf oder Verbindungsabbruch zur REW-API irgendwo in der Fehlerkette (auch hinter einem
+    Schreibstopp, der die Ursache nur als Text oder als __context__ traegt)."""
+    gesehen: set[int] = set()
+    kette: BaseException | None = exc
+    while kette is not None and id(kette) not in gesehen:
+        gesehen.add(id(kette))
+        if any(s in f"{type(kette).__name__} {kette}" for s in _VERBINDUNG):
+            return True
+        kette = kette.__cause__ or kette.__context__
+    return False
+
+
+def _teilbericht(ws: RewWorkspace, a: argparse.Namespace, befunde: list[Messbefund], grund: str) -> None:
+    """GP2 (Generalprobe 19.12.2026): auch nach Abbruch festhalten, welche Positionen schon gemessen sind."""
+    bericht = {"lauf": ws.lauf, "abgebrochen": grund, "schutz_db_spl": a.schutz_db,
+               "messgrenze_db_spl": a.messgrenze_db,
+               "geraete": {"ausgang": a.ausgang, "eingang": a.eingang, "timing": a.timing,
+                           "positionen": a.positionen, "rew": ws.version},
+               "messungen": [{"titel": b.titel, "urteil": b.urteil, "gruende": b.gruende, "werte": b.werte}
+                             for b in befunde],
+               "protokoll": ws.protokoll}
+    datei = _bericht_speichern(bericht, a.berichtordner)
+    print(f"Teilbericht ({len(befunde)} von {a.positionen} Positionen): {datei}" if datei
+          else "WARNUNG: Teilbericht nicht gespeichert.", flush=True)
 
 
 def abbruch_meldung(protokoll: list[dict[str, Any]]) -> str:
@@ -781,11 +826,14 @@ def abbruch_meldung(protokoll: list[dict[str, Any]]) -> str:
 def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Messbefund]) -> int:
     from .rew_workspace import http_transport
     arbeitsbereich = RewWorkspace(http_transport(a.url))
+    gespeichert = False
     try:
         with arbeitsbereich as ws:
             ws._log("pegelplan", schutz_db_spl=a.schutz_db, messgrenze_db_spl=a.messgrenze_db,
                     generator_dbfs=MESSPEGEL_DBFS)
             if a.jbl_vorabtest:
+                # R1 (Astra 19.12.): _jbl_reihe schreibt ihren Bericht selbst im finally - nie ueberschreiben.
+                gespeichert = True
                 return _jbl_reihe(ws, a, punkte)
             if not vorbereiten(ws, punkte).bereit:
                 return 2
@@ -827,6 +875,7 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
                 bericht["auswertung_fehler"] = str(x)
             bericht["protokoll"] = ws.protokoll
             datei = _bericht_speichern(bericht, a.berichtordner)
+            gespeichert = datei is not None
             if datei:
                 anzeige.letzte.append(f"   Bericht: {datei}")
             anzeige.zeige([f"ERGEBNIS: {gut} von {len(befunde)} Messungen gut.",
@@ -837,7 +886,13 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
                            "Fertig. Zum Schließen eine beliebige Taste drücken."])
     except KeyboardInterrupt:
         print("\n" + abbruch_meldung(arbeitsbereich.protokoll), flush=True)
+        if not gespeichert and arbeitsbereich.version:
+            _teilbericht(arbeitsbereich, a, befunde, "Strg+C")
         return 130
+    except BaseException as exc:
+        if not gespeichert and arbeitsbereich.version:
+            _teilbericht(arbeitsbereich, a, befunde, f"{type(exc).__name__}: {exc}")
+        raise
     return 0 if gut == len(befunde) else 1
 
 
