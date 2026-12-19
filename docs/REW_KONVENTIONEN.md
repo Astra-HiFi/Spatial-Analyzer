@@ -1,0 +1,80 @@
+# REW-API: belegte Konventionen
+
+Stand: 19.12.2026, REW 5.40 Beta 156 (API 0.9.9). Bezug: docs/SPECIFICATION.md Abschnitt 3.H.
+
+Diese Datei ist die eine Stelle, an der festgehalten wird, wie sich REW über die API tatsächlich verhält.
+Neuer REW-Code, Test-Attrappen und Reviews prüfen dagegen (Regeln E1–E4, todo 19.12.2026).
+
+**Anlass.** Am 19.12. hätte ein G1-Weg am echten REW bei jedem Import versagt, obwohl alle Tests grün waren.
+Die Attrappe gab die IR unverändert zurück, REW liefert sie dagegen mal 100. Das Wissen stand seit 28.11.
+in einem Code-Kommentar. Am selben Tag fielen zwei weitere solche Fälle auf.
+
+## Regeln
+
+- **E1:** Attrappen bilden nur belegtes Verhalten nach und nennen ihren Beleg.
+- **E2:** Jeder neue REW-Weg läuft vor dem Merge einmal live mit bekannter Wahrheit (synthetische IR, danach löschen). Der Beleg steht im PR als `Live-Beleg: docs/belege/…`.
+- **E3:** Diese Datei pflegen. Ein neuer Befund kommt hierher, nicht nur in einen Kommentar.
+- **E4:** Jedes Review fragt: „Verhält sich die Attrappe wie das echte REW? Woher wissen wir das?“
+
+Ein Eintrag gilt nur für die genannte Version. Nach einem REW-Update ist jeder Punkt erneut zu prüfen (Profilprinzip, `tool_profile.py`).
+
+## Impulsantwort
+
+| Verhalten | Version | Beleg |
+|---|---|---|
+| `GET …/impulse-response?normalised=false` liefert `unit: "percent"`, Werte bitgenau `float32(h) * float32(100)` der importierten Samples (48 und 44,1 kHz) | b156 | `rew_rohdaten_b156_20261219.json` → `ir_rueckweg` |
+| Ohne Parameter und mit `normalised=true`: Peak auf 1,0 normiert. Für Pegel und Identität deshalb immer `normalised=false` ausdrücklich senden | b154, b156 | Docstring `get_impulse_response`, `ir_rueckweg` |
+| Import über `/import/impulse-response-data` mit `startTime 0`: Länge und t=0 beim Rücklesen unverändert | b156 | `ir_detail` |
+| Messungen ohne IR: RMS-Mittelwerte und importierte Frequenzgänge. `impulse-response` und `ir-windows` antworten mit HTTP 400 „… does not have an impulse response“ | b156 | `rms_average.ohne_ir` |
+
+## Fenster
+
+| Verhalten | Version | Beleg |
+|---|---|---|
+| Der Import setzt automatisch Tukey-0,25-Fenster um den Peak | b154, b156 | `fenster`, Memory rew-api-provenance |
+| `POST …/ir-windows` wirkt auf die FR. Rechteck über die ganze IR ergibt die FFT der IR, rechts 10 ms ergibt die FFT der bei 10 ms abgeschnittenen IR (p95 4·10⁻⁶ dB) | b156 | `ir_fenster` |
+| REW kürzt die rechte Breite auf höchstens `(n − 1 − pk) / fs` und rundet `refTimems` auf das Sample. Rücklesen deshalb mit diesem Maximum bzw. einer Toleranz von 1 Sample vergleichen | b156 | `ir_fenster`, `spatial_live_E2` |
+
+## Frequenzgang und Glättung
+
+| Verhalten | Version | Beleg |
+|---|---|---|
+| `frequency-response?smoothing=None` = FFT der gefensterten IR auf N = 131072, lineares Raster `fs/N`, Phase auf t=0. Konstanter Pegelversatz −3,0103 dB gegenüber `|FFT|` | b156 | `fr_gegen_fft` (p95 3·10⁻⁶ dB, Phase 10⁻⁵°) |
+| Ohne `smoothing`-Parameter liefert REW die Glättung, die an der Messung eingestellt ist. Geglättete Antworten haben ein `ppo`-Raster statt `freqStep` | b154, b156 | `rew_smoothing_none_20261219.json` |
+| `ppo=48` liefert still 1/24-Glättung, `ppo ≥ 96` 1/48. Für ungeglättete Daten nie `ppo` senden | b154 | Memory rew-api-provenance, Kontrollinstanz E_NEU |
+| `rew_client` verlangt bei FR und Gruppenlaufzeit `smoothing == "None"`, `freqStep` vorhanden und kein `ppo` (`_require_unsmoothed`) | Code | `rew_client.py` |
+
+## Messungsbefehle und Prozesse
+
+| Verhalten | Version | Beleg |
+|---|---|---|
+| Messungsbefehle (`/measurements/{id}/command`) und `process-measurements` laufen meist asynchron (202). Das Ergebnis steht in `/measurements/process-result`, neue Messungen in `results` | b154, b156 | `rew_g5_funktionen_20261219.json`, `rms_average` |
+| `process:Smooth` antwortet synchron mit 200 | b156 | `process_smooth` |
+| `RMS average` ist das energetische Mittel `10·log10(mean(10^(L/10)))` der ungeglätteten FR der Eingänge (p95 10⁻⁴ dB). Eingänge bleiben unverändert. Das Ergebnis hat keine IR, sein Raster beginnt 16 Bins später | b156 | `rms_average` |
+| RT60: T20/T30 rechnen normgerecht, aber ohne Gültigkeitsfeld (T20 bei 25 dB Dynamik 10,2 s statt 0,2 s). EDT/Topt unbrauchbar | b154 | `REW_RT60_VALIDIERUNG.md` |
+
+## Messungen verwalten
+
+| Verhalten | Version | Beleg |
+|---|---|---|
+| `PUT /measurements/{uuid}` mit `title`: Titel kommt exakt zurück (60 Zeichen, Umlaute). Keine Kürzung über die API | b156 | `umbenennen` |
+| Nie eine vollständige Summary zurück-PUTten: neue Kalibrierpfade laden die Datei. Feldname `micCalPath` (nicht `micCalFilePath`) | b154 | Memory rew-api-provenance |
+| `Save all` [Pfad] über `/measurements/command` antwortet synchron (200), `Load` [Pfad] asynchron (202). Rundweg bitgenau inklusive UUID, IR, Fenster, FR und Notizen | b156 | `sicherung_mdat` |
+| `Load` fügt hinzu und ersetzt nicht. Dieselbe Datei zweimal geladen ergibt Messungen mit gleicher UUID. Laden deshalb nur in eine leere Sitzung | b156 | `sicherung_mdat.doppelladen` |
+| `.mdat` aus REW 5.20 ohne UUID bekommt bei jedem Laden neue UUIDs | b154 | Profil b154 `uuid` |
+
+## Instanzen und Schnittstelle
+
+| Verhalten | Version | Beleg |
+|---|---|---|
+| Eine zweite Instanz bekommt Port 4736, die erste behält 4735. Die Messungslisten sind getrennt, Version und `doc.json` gleich | b156 | `instanzen` |
+| Ob Instanzen ihre Einstellungen teilen: **offen** | – | – |
+| `doc.json` (Swagger 2, `definitions`) ist an b156 bitgenau gleich b154. Gleiche Schnittstelle ist aber kein Verhaltensbeleg | b156 | `schnittstelle` |
+| Defaults stehen oft nur in der Beschreibung (z. B. „default is the measurement's current smoothing“). Der G4-Fingerabdruck schließt Beschreibungen deshalb ein | b154 | `rew_schnittstelle.py` |
+| Messbefehle unter `/measure/command`: `SPL`, `Filtered SPL`, `Impedance…`, `Check levels`, `Cancel`. `/measure/notes` und `/measure/naming` gelten für die nächste Messung. **Alles S3 bzw. unbelegt bis zum Livetest mit Klaus** | b156 (nur gelesen) | `GET /measure/commands` |
+
+## Offen
+
+- Einstellungen zwischen Instanzen geteilt?
+- Import-Padding: An b154 war „padded auf 65536“ notiert, an b156 lieferte das Rücklesen genau die gesendete Länge (8192). Maßgeblich ist b156. Ob nur die FFT-Länge gemeint war, ist ungeklärt.
+- Der englische API-Text von `timingReference` (siehe REW_540_HINWEISE.md).
