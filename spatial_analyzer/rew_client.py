@@ -478,21 +478,37 @@ class ReadOnlyRewClient:
         (Objekt, Text oder Zahl, z. B. `/measure/timing/reference` -> "None",
         `/measure/timing/offset` -> 0.0). Ein nicht abrufbarer Endpunkt ergibt
         `None` - nie einen Default und nie einen Abbruch (ASIO-Pfade liefern
-        beim Java-Treiber HTTP 400). Diese Werte stehen NICHT im
+        beim Java-Treiber HTTP 400). Bei Fehlern nennt
+        `nicht_abrufbar_gruende` je Schluessel die Ursache ohne Antworttexte.
+        Diese Werte stehen NICHT im
         MeasurementSummary und muessen deshalb zum Messzeitpunkt gelesen werden.
         Am echten REW 5.40 Beta 154 (API 0.9.9) belegt, 07.12.2026.
         """
         result: dict[str, Any] = {}
-        failed: list[str] = []
+        reasons: dict[str, str] = {}
         for key, path in CHAIN_SETTINGS_PATHS.items():
             try:
                 result[key] = self._request(path)
-            except RewApiError:
+            except RewApiError as exc:
                 result[key] = None
-                failed.append(key)
+                # Keine Pfade, lokalen URLs oder fremden Antworttexte ins Manifest.
+                message = str(exc)
+                status = re.search(r"\bHTTP [1-5][0-9]{2}\b", message)
+                if isinstance(exc.__cause__, ToolProfileError) or "ohne Profilfreigabe" in message:
+                    reasons[key] = "Profilfreigabe fehlt"
+                elif message == "REW-Version nicht belegbar":
+                    reasons[key] = message
+                elif status:
+                    reasons[key] = status.group()
+                elif "kein gueltiges JSON" in message:
+                    reasons[key] = "Ungueltiges JSON"
+                else:
+                    reasons[key] = "REW-API-Abruf fehlgeschlagen"
         # Befund #29: None allein unterscheidet nicht zwischen "REW liefert nichts"
         # und "Abruf gescheitert" - die gescheiterten Abrufe stehen hier ausdruecklich.
-        result["nicht_abrufbar"] = failed
+        result["nicht_abrufbar"] = list(reasons)
+        if reasons:
+            result["nicht_abrufbar_gruende"] = reasons
         return result
 
     def get_rew_messages(self) -> dict[str, list[dict[str, Any]]]:

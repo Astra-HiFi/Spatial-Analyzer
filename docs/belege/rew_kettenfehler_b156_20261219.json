@@ -1,0 +1,43 @@
+{
+  "zeit": "2026-12-19T06:25:22.344036+00:00",
+  "python": "3.12.10",
+  "version": "5.40 Beta 156 API 0.9.9",
+  "zugriff": "2x get_chain_settings() lokal GET, keine Schreibzugriffe",
+  "soll": "Vier ASIO-Pfade fehlen in der b156-Positivliste, andere Kettenpfade abrufbar",
+  "ist": {
+    "asio_device": "Profilfreigabe fehlt",
+    "asio_input": "Profilfreigabe fehlt",
+    "asio_output": "Profilfreigabe fehlt",
+    "asio_ref_input": "Profilfreigabe fehlt"
+  },
+  "pfade": {
+    "driver": "/audio/driver",
+    "sample_rate": "/audio/samplerate",
+    "java_input_device": "/audio/java/input-device",
+    "java_output_device": "/audio/java/output-device",
+    "java_input_channel": "/audio/java/input-channel",
+    "java_output_channel": "/audio/java/output-channel",
+    "asio_device": "/audio/asio/device",
+    "asio_input": "/audio/asio/input",
+    "asio_output": "/audio/asio/output",
+    "asio_ref_input": "/audio/asio/ref-input",
+    "input_cal": "/audio/input-cal",
+    "output_cal": "/audio/output-cal",
+    "sweep": "/measure/sweep/configuration",
+    "level": "/measure/level",
+    "timing_reference": "/measure/timing/reference",
+    "timing_offset": "/measure/timing/offset",
+    "measure_protection": "/measure/protection-options",
+    "generator_protection": "/generator/protection",
+    "sweep_repetitions": "/measure/sweep/repetitions",
+    "timing_tzero_without_reference": "/measure/timing/reference/none/tzero",
+    "timing_loopback_cal_merge": "/measure/timing/reference/looback-cal/merge",
+    "timing_acoustic_trim": "/measure/timing/reference/acoustic/trim",
+    "timing_wired_trim": "/measure/timing/reference/wired/trim"
+  },
+  "grenze": "Nur Fehlerkennzeichnung, kein Beleg fuer ASIO-Hardware oder Richtigkeit der Messkette",
+  "sha256_lf": {
+    "rew_client.py": "750e5244ee549c43a322cc0ce073d856ab7358c77479f7c1222433aad0611db4",
+    "tool_profiles/rew_5_40_b156.json": "23056f3da597aa1338b8244de997393439aa5c1c920eb611abf82a24aedf58c3"
+  }
+}

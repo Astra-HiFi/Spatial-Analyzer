@@ -557,6 +557,7 @@ class TestGetChainSettings:
 
         monkeypatch.setattr(client, "_request", fake)
         result = client.get_chain_settings()
+        assert result["nicht_abrufbar_gruende"]["asio_device"] == "HTTP 400"
         assert result["asio_device"] is None and result["asio_ref_input"] is None
         assert result["timing_reference"] == "None"
         assert result["timing_offset"] == 0.0
@@ -614,3 +615,16 @@ def test_get_frequency_response_lehnt_geglaettete_antwort_ab(monkeypatch, over):
     monkeypatch.setattr(client, "_request", lambda path, raw=False: {k: v for k, v in p.items() if v is not None})
     with pytest.raises(RewApiError, match="Glaettung|Raster"):
         client.get_frequency_response("12345678-1234-1234-1234-123456789abc")
+
+def test_chain_profile_denial_is_visible_without_raw_error(monkeypatch):
+    client = ReadOnlyRewClient()
+
+    def blocked(path):
+        raise RewApiError(f"REW: {path} ohne Profilfreigabe")
+
+    monkeypatch.setattr(client, "_request", blocked)
+    result = client.get_chain_settings()
+    assert result["driver"] is None
+    assert "driver" in result["nicht_abrufbar"]
+    assert result["nicht_abrufbar_gruende"]["driver"] == "Profilfreigabe fehlt"
+    assert set(result["nicht_abrufbar_gruende"]) == set(result["nicht_abrufbar"])

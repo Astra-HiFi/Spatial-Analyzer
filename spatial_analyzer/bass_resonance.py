@@ -391,6 +391,10 @@ def validated_decay_time(
 ) -> float:
     """Terz-Abklingzeit mit Gueltigkeitspruefung (fail-closed), sonst NaN.
 
+    Nur fuer modales Abklingen. Bei diffusem Rauschen lagen die Werte im
+    synthetischen Vergleich um den Faktor 1,4 bis 1,7 zu hoch (siehe
+    docs/REW_RT60_VALIDIERUNG.md, Befund 5). Keine Referenz fuer Raum-RT60.
+
     `narrowband_decay_time` liefert auch dann einen Wert, wenn das Bandfilter
     das Ergebnis dominiert (kurze Abklingzeit im tiefen Bass), wenn reines
     Rauschen eine Scheinabklingzeit erzeugt, oder wenn im Druckknoten bzw.
