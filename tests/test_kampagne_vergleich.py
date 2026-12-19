@@ -251,3 +251,19 @@ def test_beidseitig_ungueltige_fenster_gesperrt(wa, wb):
 def test_gueltiges_paar_bleibt_vergleichbar():
     assert kv.vergleiche(_pos(["Pos1", "Pos2", "Pos3"]), _pos(["Pos1", "Pos2", "Pos3"])).vergleichbar
 
+
+@pytest.mark.parametrize("feld, wert", [
+    ("leftWindowType", False), ("rightWindowType", "  "),
+    ("leftWindowWidthms", []), ("rightWindowWidthms", True),
+    ("leftWindowWidthms", "125"), ("rightWindowWidthms", float("inf")),
+    ("leftWindowWidthms", float("nan")), ("rightWindowWidthms", 10**400),
+    ("addFDW", "false"), ("addMTW", 0),
+])
+def test_identisch_falsche_fenstertypen_sperren(feld, wert):
+    a, b = _pos(["Pos1", "Pos2", "Pos3"]), _pos(["Pos1", "Pos2", "Pos3"])
+    for bericht in (a, b):
+        _fenster_setzen(bericht, dict(FENSTER, **{feld: wert}))
+    v = kv.vergleiche(a, b)
+    assert not v.vergleichbar and not v.bereiche
+    assert any(feld in grund for grund in v.gruende)
+

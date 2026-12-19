@@ -71,8 +71,19 @@ def _strukturfehler(aw: dict[str, Any]) -> str | None:
         fenster = d.get("ir_fenster")
         if not isinstance(fenster, dict):
             return "IR-Fenster fehlt oder ist nicht lesbar"
-        if any(fenster.get(k) is None for k in _FENSTER_FELDER):
-            return "IR-Fenster unvollstaendig"
+        for feld in _FENSTER_FELDER:
+            wert = fenster.get(feld)
+            if feld.endswith("Type"):
+                ok = isinstance(wert, str) and bool(wert.strip())
+            elif feld.endswith("Widthms"):
+                try:
+                    ok = isinstance(wert, (int, float)) and not isinstance(wert, bool) and math.isfinite(wert)
+                except OverflowError:
+                    ok = False
+            else:  # addFDW, addMTW
+                ok = isinstance(wert, bool)
+            if not ok:
+                return f"IR-Fenster: {feld} fehlt oder ist ungueltig"
     return None
 
 
