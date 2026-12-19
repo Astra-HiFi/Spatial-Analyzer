@@ -53,6 +53,15 @@ class TestReadOnlyRewClientGetOnly:
         with pytest.raises(ValueError):
             ReadOnlyRewClient()._require_uuid("")
 
+    @pytest.mark.parametrize("kennung", ["1", "0", "42", "-1", " 1", "1\n", "../x", "a/b", "a?b", None, 1, True])
+    def test_require_uuid_rejects_index_and_path_characters(self, kennung):
+        # Befund 19.12.: "1" wurde als Messungskennung akzeptiert.
+        with pytest.raises(ValueError, match="UUID"):
+            ReadOnlyRewClient()._require_uuid(kennung)
+
+    def test_require_uuid_accepts_rew_uuid(self):
+        ReadOnlyRewClient()._require_uuid("3f2504e0-4f89-11d3-9a0c-0305e82c3301")
+
     def test_require_uuid_accepts_nonempty_string(self):
         # sollte nicht werfen
         ReadOnlyRewClient()._require_uuid("abc-123")

@@ -14,6 +14,7 @@ ueber einen veraenderlichen numerischen Index.
 from __future__ import annotations
 
 import base64
+import re
 import binascii
 import math
 from dataclasses import dataclass
@@ -357,7 +358,11 @@ class ReadOnlyRewClient:
 
     @staticmethod
     def _require_uuid(uuid: str) -> None:
-        if not uuid or not isinstance(uuid, str):
+        # Befund 19.12. (externe Pruefung): Nur "nichtleerer String" liess "1" als Index durch.
+        # Gleiche Zeichenregel wie RewWorkspace._pruefe_uuid, dazu auch "-1" als Index gesperrt;
+        # "/" oder "?" koennten sonst den Pfad /measurements/{uuid}/... veraendern.
+        if (not isinstance(uuid, str) or not re.fullmatch(r"[A-Za-z0-9-]+", uuid)
+                or re.fullmatch(r"-?\d+", uuid)):
             raise ValueError(
                 "Messungen muessen ueber eine nichtleere UUID adressiert werden, "
                 "niemals ueber einen numerischen Index."
