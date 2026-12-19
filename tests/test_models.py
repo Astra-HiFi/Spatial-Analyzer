@@ -70,6 +70,25 @@ class TestFrequencyGrid:
 
 
 class TestImpulseResponseData:
+    @pytest.mark.parametrize("samples", [
+        [True], ["1"], [10**400], [0.5, False], (1, np.bool_(True)),
+        np.array([True]), np.array(["1"]), np.array([1 + 2j]),
+        np.array([1, False], dtype=object), np.array([10**400], dtype=object),
+    ])
+    def test_rejects_invalid_samples_before_conversion(self, samples):
+        with pytest.raises(ValueError, match="samples"):
+            ImpulseResponseData(samples=samples, sample_interval_s=1 / 48000)
+
+    @pytest.mark.parametrize("samples", [
+        [0, -2, np.float32(0.5)], np.array([0, -2, 0.5], dtype=object),
+        np.array([0, -2, 0.5], dtype=np.float32),
+    ])
+    def test_numeric_samples_preserve_values_and_peak(self, samples):
+        ir = ImpulseResponseData(samples=samples, sample_interval_s=1 / 48000)
+        assert ir.samples.dtype == np.float64
+        np.testing.assert_array_equal(ir.samples, [0, -2, 0.5])
+        assert ir.peak_index == 1
+
     def test_peak_index_autodetected(self):
         samples = np.array([0.0, 0.1, 0.9, -0.2, 0.05])
         ir = ImpulseResponseData(samples=samples, sample_interval_s=1 / 48000)

@@ -189,9 +189,19 @@ class ImpulseResponseData:
     meaning: FieldMeaning = FieldMeaning.CONFIRMED
 
     def __post_init__(self) -> None:
-        self.samples = np.asarray(self.samples, dtype=np.float64)
-        if self.samples.ndim != 1 or self.samples.size == 0:
+        # Bei gemischten Listen wuerde NumPy schon bei der Typableitung
+        # True zu 1 machen. Numerische Arrays bleiben auf dem schnellen Pfad.
+        raw = np.asarray(self.samples, dtype=None if isinstance(self.samples, np.ndarray) else object)
+        if raw.ndim != 1 or raw.size == 0:
             raise ValueError("samples muss ein nichtleeres 1D-Array sein")
+        if raw.dtype.kind in "iuf":
+            self.samples = np.asarray(raw, dtype=np.float64)
+        elif raw.dtype.kind == "O":
+            self.samples = np.fromiter(
+                (require_finite_number(x, "samples") for x in raw), dtype=np.float64, count=raw.size
+            )
+        else:
+            raise ValueError("samples muss reelle Zahlen enthalten")
         if not np.all(np.isfinite(self.samples)):
             raise ValueError("samples darf kein NaN/Inf enthalten")
         # Haertung (Prioritaet 5): `nan <= 0` ist `False`, ein NaN/Inf
