@@ -541,3 +541,45 @@ def test_import_ohne_identitaet_keine_folgeschritte(fehler):
             ws.import_ir("Sonde", H, 48000)
         assert not ws.eigene
     assert [(m, p) for m, p in rew.aufrufe if m != "GET"] == [("POST", "/import/impulse-response-data")]
+
+
+# Befund 19.12. (extern): import_ir pruefte Eingaben nicht; bei fs=0 lag die IR schon in REW,
+# bevor pk / fs abbrach. Ungueltige Eingaben duerfen REW gar nicht erst erreichen.
+@pytest.mark.parametrize("h, fs", [
+    (np.array([]), 48000),
+    (np.zeros((2, 4)), 48000),
+    (np.array([0.0, np.nan, 1.0]), 48000),
+    (np.array([0.0, np.inf]), 48000),
+    (np.array([0.0, 1e39]), 48000),
+    (np.array(["1", "2"]), 48000),
+    (np.array([True, False]), 48000),
+    (np.array([0.0, 1.0]), 0),
+    (np.array([0.0, 1.0]), -48000),
+    (np.array([0.0, 1.0]), 48000.5),
+    (np.array([0.0, 1.0]), True),
+    (np.array([0.0, 1.0]), "48000"),
+    # Befund Astra 19.12. (2): nicht darstellbare Abtastrate und bool in gemischten Listen
+    ([0.0, 1.0], 10**400),
+    ([0.0, 1.0], 2**31),
+    ([True, 0.0], 48000),
+    ([0.0, np.bool_(False)], 48000),
+    (["1", 0.0], 48000),
+    ([0.0, 10**400], 48000),
+    ([[0.0, 1.0]], 48000),
+    ([], 48000),
+])
+def test_import_ir_ungueltige_eingabe_erreicht_rew_nicht(h, fs):
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
+        vorher = len(rew.aufrufe)
+        with pytest.raises(ValueError):
+            ws.import_ir("Sonde", h, fs)
+        assert rew.aufrufe[vorher:] == []
+    assert set(rew.messungen) == {"1"}
+
+
+@pytest.mark.parametrize("h", [[0.0, 1.0, 0.5], (0, 1, 0), np.array([0.0, 1.0], dtype=np.float32)])
+def test_import_ir_gueltige_liste_und_array(h):
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
+        assert ws.import_ir("Sonde", h, 48000) in ws.eigene

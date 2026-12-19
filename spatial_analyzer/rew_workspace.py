@@ -45,6 +45,10 @@ class RewStepError(RuntimeError):
     """Ein Schritt ist ungueltig (REW-Fehler, Ruecklesen weicht ab, Ergebnis nicht eindeutig)."""
 
 
+#: REW fuehrt sampleRate als Java-int (Darstellbarkeitsgrenze fuer import_ir, kein Fachgrenzwert).
+_JAVA_INT_MAX = 2**31 - 1
+
+
 def http_transport(base_url: str, timeout_s: float = 60.0) -> Transport:
     base = require_local_base_url(base_url)
     session = local_http_session()
@@ -394,14 +398,51 @@ class RewWorkspace:
             raise RewStepError(f"setze {pfad}: Ruecklesen weicht ab {abw}")
         return zurueck
 
+    @staticmethod
+    def _pruefe_ir_eingabe(h: Any, fs: Any) -> tuple[np.ndarray, int]:
+        """Befund 19.12. (extern): Ungepruefte Eingaben erreichten REW. Bei fs=0 landete die IR
+        erst in REW, danach brach pk / fs ab und liess eine halb angelegte Messung zurueck.
+        Deshalb alles vor dem ersten REW-Zugriff pruefen."""
+        # Befund Astra 19.12. (2): fs=10**400 ist eine positive ganze Zahl, REW rechnet daraus aber
+        # kein gueltiges sampleInterval (Abbruch nach dem Import, ohne Bereinigung). REW fuehrt
+        # sampleRate als Java-int -> obere Grenze 2**31 - 1 (Darstellbarkeit, kein Fachgrenzwert).
+        if (isinstance(fs, (bool, np.bool_)) or not isinstance(fs, (int, np.integer))
+                or not 0 < fs <= _JAVA_INT_MAX):
+            raise ValueError(f"Abtastrate muss eine positive ganze Zahl bis {_JAVA_INT_MAX} sein, war {fs!r}")
+        if isinstance(h, np.ndarray):
+            arr = h
+        else:
+            # Befund Astra 19.12. (2): np.asarray([True, 0.]) ergibt [1., 0.]; bool und str daher
+            # vor der Typableitung pro Wert pruefen (wie ImpulseResponseData, #253).
+            roh = np.asarray(h, dtype=object)
+            if roh.ndim != 1:
+                raise ValueError("IR muss ein nichtleeres 1D-Signal sein")
+            for x in roh:
+                if isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, float, np.integer, np.floating)):
+                    raise ValueError(f"IR muss reelle Zahlen enthalten (war {x!r})")
+            try:
+                arr = np.array([float(x) for x in roh], dtype=np.float64)
+            except OverflowError:
+                raise ValueError("IR liegt ausserhalb des float32-Bereichs (Ueberlauf beim Import)") from None
+        if arr.dtype.kind not in "iuf":
+            raise ValueError(f"IR muss reelle Zahlen enthalten (dtype {arr.dtype})")
+        arr = arr.astype(np.float64)
+        if arr.ndim != 1 or arr.size == 0:
+            raise ValueError("IR muss ein nichtleeres 1D-Signal sein")
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("IR enthaelt NaN oder Inf")
+        if np.max(np.abs(arr)) > np.finfo(np.float32).max:
+            raise ValueError("IR liegt ausserhalb des float32-Bereichs (Ueberlauf beim Import)")
+        return arr, int(fs)
+
     def import_ir(self, name: str, h: np.ndarray, fs: int) -> str:
         """IR importieren (float32 big-endian, ohne Kalibrierung), Fenster rechteckig ueber die
         ganze IR mit refTime an der Spitze setzen und zuruecklesen. Gibt die UUID zurueck."""
+        h, fs = self._pruefe_ir_eingabe(h, fs)
         self._erlaube("ir_import")
         self._uuid_einstellung("ir_fenster_setzen", "POST", "/measurements/{id}/ir-windows")
         self._erlaube_kennung(self.IR_ABRUF)
         self._pruefe_meldungen(f"vor import {name}")
-        h = np.asarray(h, dtype=np.float64)
         vorher = self._bestand()
         roh = h.astype(">f4").tobytes()
         self._t("POST", "/import/impulse-response-data", {
