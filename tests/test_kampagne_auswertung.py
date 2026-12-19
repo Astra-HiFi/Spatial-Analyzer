@@ -1,6 +1,7 @@
 import base64
 
 import numpy as np
+import pytest
 
 from spatial_analyzer.kampagne_auswertung import auswerten, bandpegel, seite
 
@@ -55,4 +56,11 @@ def test_lies_kurven_ueber_workspace():
         return {}
     with RewWorkspace(t, warte_s=0) as ws:
         k = lies_kurven(ws, ["x"])
+        kp = lies_kurven(ws, ["x", "y"], ["Pos1", "Pos3"])
+        with pytest.raises(ValueError, match="gleich lang"):
+            lies_kurven(ws, ["x", "y"], ["Pos1"])
     assert k[0]["freqStep"] == 0.5 and k[0]["spl"].shape == (10,)
+    assert "position" not in k[0]
+    # #251: Messplan-Position wandert in die Datengrundlage
+    from spatial_analyzer.kampagne_auswertung import auswerten
+    assert [d["position"] for d in auswerten(kp, gleiche_stelle=False).datengrundlage] == ["Pos1", "Pos3"]

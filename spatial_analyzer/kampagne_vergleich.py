@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -54,14 +55,62 @@ def letzte_berichte(ordner: Path = STANDARD_ORDNER, anzahl: int = 2) -> list[Pat
     return sorted(ordner.glob("kampagne_*.json"))[-anzahl:]
 
 
+def _strukturfehler(aw: dict[str, Any]) -> str | None:
+    """Befund Astra 19.12.: Eine nicht auswertbare Datengrundlage (keine Liste, leer, Eintraege ohne
+    dict, ir_fenster kein dict) liess _grundlage mit AttributeError/TypeError abbrechen, bevor
+    _positionen sperren konnte. Deshalb vor allen Auswertungen pruefen; None = Struktur in Ordnung."""
+    dg = aw.get("datengrundlage")
+    if not isinstance(dg, list) or not dg:
+        return "keine Datengrundlage"
+    if not all(isinstance(d, dict) for d in dg):
+        return "Eintraege der Datengrundlage sind keine Messungsangaben"
+    # Befund Astra 19.12. (2): "or {}" machte aus False/[]/None/0/"" ein leeres Fenster; zwei
+    # ungueltige Berichte galten dann als gleich gefenstert. Rohwert muss ein dict mit allen
+    # Vergleichsfeldern sein (alle echten Berichte seit #206 fuehren sie).
+    for d in dg:
+        fenster = d.get("ir_fenster")
+        if not isinstance(fenster, dict):
+            return "IR-Fenster fehlt oder ist nicht lesbar"
+        if any(fenster.get(k) is None for k in _FENSTER_FELDER):
+            return "IR-Fenster unvollstaendig"
+    return None
+
+
 def _grundlage(bericht: dict[str, Any]) -> set[str]:
     aus = bericht.get("auswertung") or {}
     werte = set()
     for d in aus.get("datengrundlage", []):
-        fenster = d.get("ir_fenster") or {}
+        fenster = d["ir_fenster"]  # von _strukturfehler als vollstaendiges dict geprueft
         werte.add(json.dumps({**{k: d.get(k) for k in _GRUNDLAGE_FELDER},
                               **{k: fenster.get(k) for k in _FENSTER_FELDER}}, sort_keys=True))
     return werte
+
+
+_POS_IM_TITEL = re.compile(r"\]\s*(Pos\d+)\b")
+
+
+def _positionen(aw: dict[str, Any]) -> tuple[list[str] | None, str]:
+    """Messplan-Positionen der guten Messungen (#251). Gleiche Anzahl reicht nicht: Faellt in einer
+    Kampagne Pos2, in der anderen Pos3 aus, waeren sonst verschiedene Orte verglichen worden.
+    Berichte vor 18.12.2026 fuehren kein Feld "position"; dann aus dem REW-Titel
+    "[SPATIAL ...] PosN ..." (von messkampagne vergeben). Doppelte oder fehlende -> None.
+    Befund Astra 19.12.: Leere oder gemischte Grundlage (einige Eintraege mit "position", andere
+    ohne) wird gesperrt; der Titel gilt nur fuer vollstaendig alte Berichte ganz ohne Feld."""
+    dg = aw.get("datengrundlage", [])
+    if not isinstance(dg, list) or not dg or not all(isinstance(d, dict) for d in dg):
+        return None, "Keine auswertbare Datengrundlage."
+    mit_feld = sum("position" in d for d in dg)
+    if mit_feld == len(dg):
+        pos, hinweis = [d.get("position") for d in dg], ""
+    elif mit_feld == 0:
+        pos = [(m.group(1) if (m := _POS_IM_TITEL.search(str(d.get("titel", "")))) else None) for d in dg]
+        hinweis = "Position bei aelteren Berichten aus dem REW-Titel gelesen."
+    else:
+        return None, "Datengrundlage gemischt: Position nur bei einem Teil der Messungen angegeben."
+    gueltig = [p for p in pos if isinstance(p, str) and p]
+    if len(gueltig) != len(pos) or len(set(gueltig)) != len(gueltig):
+        return None, hinweis
+    return gueltig, hinweis
 
 
 def _bereichsraster(aw: dict[str, Any]) -> tuple[Any, ...]:
@@ -87,6 +136,11 @@ def pruefe_vergleichbarkeit(a: dict[str, Any], b: dict[str, Any]) -> tuple[list[
                            + (f": {aw.get('grund')}" if aw.get("grund") else "."))
     if gruende:
         return gruende, hinweise
+    for name, aw in (("vorher", aa), ("nachher", ab)):
+        if (fehler := _strukturfehler(aw)) is not None:
+            gruende.append(f"Kampagne {name}: Datengrundlage nicht auswertbar ({fehler}).")
+    if gruende:
+        return gruende, hinweise
     if aa.get("art") != ab.get("art"):
         gruende.append(f"Verschiedene Art: {aa.get('art')} gegen {ab.get('art')}.")
     if _bereichsraster(aa) != _bereichsraster(ab):
@@ -98,10 +152,16 @@ def pruefe_vergleichbarkeit(a: dict[str, Any], b: dict[str, Any]) -> tuple[list[
         gruende.append("Innerhalb einer Kampagne unterscheiden sich Raster, Glättung oder IR-Fenster.")
     elif ga != gb:
         gruende.append("Raster, Glättung oder IR-Fenster unterscheiden sich zwischen den Kampagnen.")
-    na = len(aa.get("datengrundlage", []))
-    nb = len(ab.get("datengrundlage", []))
-    if aa.get("art") == "positionen" and na != nb:
-        gruende.append(f"Verschieden viele gute Positionen ({na} gegen {nb}).")
+    if aa.get("art") == "positionen":
+        pa, ha = _positionen(aa)
+        pb, hb = _positionen(ab)
+        hinweise += sorted({h for h in (ha, hb) if h})
+        if pa is None or pb is None:
+            gruende.append("Messplan-Position nicht fuer jede gute Messung belegt - Zuordnung ungeprueft.")
+        elif len(pa) != len(pb):
+            gruende.append(f"Verschieden viele gute Positionen ({len(pa)} gegen {len(pb)}).")
+        elif sorted(pa) != sorted(pb):
+            gruende.append(f"Verschiedene Positionen: {', '.join(sorted(pa))} gegen {', '.join(sorted(pb))}.")
     gera, gerb = a.get("geraete"), b.get("geraete")
     if gera is None or gerb is None:
         hinweise.append("Geräte stehen nicht in beiden Berichten - Gleichheit nicht geprüft.")

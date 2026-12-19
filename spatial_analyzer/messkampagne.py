@@ -809,8 +809,9 @@ def _kampagne(a: argparse.Namespace, punkte: list[Pruefpunkt], befunde: list[Mes
                                                       "werte": b.werte} for b in befunde]}
             try:
                 from . import kampagne_auswertung as ka
-                gute = [b.uuid for b in befunde if b.urteil == "gut" and b.uuid]
-                aw = ka.auswerten(ka.lies_kurven(ws, gute), gleiche_stelle=not a.kalibrierdatei)
+                gute = [(b.uuid, f"Pos{i}") for i, b in enumerate(befunde, 1) if b.urteil == "gut" and b.uuid]
+                aw = ka.auswerten(ka.lies_kurven(ws, [u for u, _ in gute], [p for _, p in gute]),
+                                  gleiche_stelle=not a.kalibrierdatei)
                 anzeige.letzte += [""] + ka.seite(aw)
                 bericht["auswertung"] = ka.als_json(aw)
             except Exception as x:  # noqa: BLE001 - Auswertung darf das Ergebnis der Messungen nicht verdecken

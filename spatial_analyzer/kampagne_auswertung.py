@@ -47,13 +47,20 @@ def bandpegel(f: np.ndarray, spl: np.ndarray, lo: float, hi: float) -> float:
     return float(10.0 * np.log10(np.mean(10.0 ** (spl[m] / 10.0))))
 
 
-def lies_kurven(ws: RewWorkspace, uuids: list[str]) -> list[dict[str, Any]]:
+def lies_kurven(ws: RewWorkspace, uuids: list[str], positionen: list[str] | None = None) -> list[dict[str, Any]]:
+    """`positionen`: Messplan-Position je UUID (z. B. "Pos2"), wie sie dem Menschen angesagt wurde.
+    Sie ist die Positionsidentitaet fuer den Vorher/Nachher-Vergleich (#251); ob das Mikrofon
+    physisch dort stand, kann die Software nicht pruefen."""
+    if positionen is not None and len(positionen) != len(uuids):
+        raise ValueError("positionen und uuids muessen gleich lang sein")
     ws._erlaube("fr_abruf_ohne_parameter")
     kurven = []
-    for u in uuids:
+    for i, u in enumerate(uuids):
         roh = ws._t("GET", f"/measurements/{u}/frequency-response", None)
         fr = decode_frequency_response(roh)
-        kurven.append({"uuid": u, "titel": ws.kampagne.get(u, u), "f": fr["freq_hz"], "spl": fr["spl_db"],
+        kurven.append({"uuid": u, "titel": ws.kampagne.get(u, u),
+                       **({"position": positionen[i]} if positionen is not None else {}),
+                       "f": fr["freq_hz"], "spl": fr["spl_db"],
                        "glaettung": fr["smoothing"], "freqStep": (roh or {}).get("freqStep"),
                        "ppo": (roh or {}).get("ppo"), "startFreq": (roh or {}).get("startFreq"),
                        "ir_fenster": ws._lies(f"/measurements/{u}/ir-windows")})
