@@ -60,6 +60,7 @@ if not %errorlevel%==0 (
     echo Paket "spatial_analyzer" ist bereits installiert.
     echo.
 )
+%PYCMD% -c "import spatial_analyzer.rew_client as rew; print('REW-Modul', rew.__file__)"
 
 rem --- Bedienhilfe / interaktive Eingabe ---
 :menu

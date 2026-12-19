@@ -1,0 +1,59 @@
+{
+ "zweck": "Beleg GET /measurements/{id}/frequency-response?smoothing=None an REW b154 (Profilabgleich G1, #233)",
+ "rew_version": "5.40 Beta 154 API 0.9.9",
+ "datum": "2026-12-19",
+ "methode": "direkte HTTP-Anfragen ausserhalb Spatial: synthetische IR (8192 Samples, 48 kHz) importiert, FR mit/ohne smoothing=None, dann REW-Befehl Smooth 1/6, erneut; Testmessung geloescht; REW vorher und nachher ohne Messungen",
+ "ergebnis": [
+  {
+   "zustand": "vor Smooth",
+   "q": "?smoothing=None",
+   "smoothing": "None",
+   "startFreq": 5.859375,
+   "freqStep": 0.3662109076976776,
+   "ppo": null,
+   "n": 65520
+  },
+  {
+   "zustand": "vor Smooth",
+   "q": "(ohne)",
+   "smoothing": "None",
+   "startFreq": 5.859375,
+   "freqStep": 0.3662109076976776,
+   "ppo": null,
+   "n": 65520
+  },
+  {
+   "zustand": "nach Smooth 1/6",
+   "q": "?smoothing=None",
+   "smoothing": "None",
+   "startFreq": 5.859375,
+   "freqStep": 0.3662109076976776,
+   "ppo": null,
+   "n": 65520
+  },
+  {
+   "zustand": "nach Smooth 1/6",
+   "q": "(ohne)",
+   "smoothing": "1/6",
+   "startFreq": 5.859375,
+   "freqStep": null,
+   "ppo": 96,
+   "n": 1153
+  },
+  {
+   "zustand": "nach Smooth 1/6",
+   "q": "?smoothing=1/6",
+   "smoothing": "1/6",
+   "startFreq": 5.859375,
+   "freqStep": null,
+   "ppo": 96,
+   "n": 1153
+  }
+ ],
+ "werte_vor_nach_smooth_mit_None": {
+  "betrag_identisch": true,
+  "betrag_max_abw_db": 0.0,
+  "phase_identisch": true
+ },
+ "deutung": "smoothing=None liefert unabhaengig von der in REW gesetzten Glaettung das ungeglaettete lineare Raster (Feld smoothing='None'); ohne Parameter liefert REW die eingestellte Glaettung (hier 1/6, ppo 96)."
+}

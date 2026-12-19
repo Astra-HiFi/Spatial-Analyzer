@@ -62,3 +62,31 @@ def test_ungueltiger_status():
         "f": {"status": "vielleicht", "zugriff": "-", "datengrundlage": "-", "pflichtzustand": "-",
               "fallen": [], "beleg": "x"}}}
     assert any("ungueltig" in f for f in validate_profile(data))
+
+
+# --- Profil nach laufender Version (19.12.2026, REW-Update b154 -> b156) ---
+
+def test_profil_fuer_version_waehlt_passende_datei():
+    from spatial_analyzer.tool_profile import profil_fuer_version
+
+    assert profil_fuer_version("5.40 Beta 156 API 0.9.9").version == "5.40 Beta 156 API 0.9.9"
+    assert profil_fuer_version(" 5.40 Beta 154 API 0.9.9 ").version == "5.40 Beta 154 API 0.9.9"
+
+
+def test_unbekannte_version_bleibt_gesperrt():
+    from spatial_analyzer.tool_profile import profil_fuer_version
+
+    profil = profil_fuer_version("5.41 Beta 1 API 1.0.0")
+    with pytest.raises(ToolProfileError, match="ungleich Profil"):
+        profil.require("lesen_messung", "5.41 Beta 1 API 1.0.0")
+
+
+def test_b156_uebernimmt_keine_ungeprueften_b154_belege():
+    # Gleiche Schnittstelle ist kein Verhaltensbeleg: nur neu Gepruefte sind an b156 belegt.
+    alt, neu = load_profile("rew_5_40_b154.json"), load_profile("rew_5_40_b156.json")
+    for name, e in neu.funktionen.items():
+        if e["status"] == "belegt":
+            assert "Beta 156" in e["beleg"], name
+    assert neu.funktionen["messung_umbenennen"]["status"] != "belegt" or "Beta 156" in neu.funktionen["messung_umbenennen"]["beleg"]
+    assert {n for n, e in alt.funktionen.items() if e["status"] == "gesperrt"} <= {
+        n for n, e in neu.funktionen.items() if e["status"] == "gesperrt"}

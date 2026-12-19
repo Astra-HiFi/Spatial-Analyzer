@@ -1,9 +1,6 @@
 """Architekturtest (#233, Gateway-Bauvoraussetzung 3): keine neue REW-Sendestelle ohne Pruefung.
 
-Zugriffsinventur 17.12.2026 (Astra), auf main bestaetigt 18.12.2026 (Opus): genau fuenf Stellen
-senden HTTP an REW. Jede neue Stelle muss bewusst hier eingetragen werden, damit eine spaetere
-zentrale Entscheidung (Gateway) nicht umgangen werden kann. Netzwerkbibliotheken duerfen nur in
-den gelisteten Modulen importiert werden.
+G1: Alle Zugriffe einschliesslich Portsuche laufen ueber den zentralen Transport in rew_client.
 
 Erkannt werden (statische AST-Pruefung):
 - Importe von Netzwerkbibliotheken, auch als ``from urllib import request`` oder ``import urllib``.
@@ -33,13 +30,9 @@ NETZ_WURZELN = {"requests", "httpx", "urllib3", "aiohttp"}
 
 # (Datei relativ zum Paket, umschliessende Funktion) -> erlaubte Anzahl Sendeaufrufe
 ERLAUBTE_SENDESTELLEN = {
-    ("rew_client.py", "find_rew_base_url"): 1,
-    ("rew_client.py", "_request"): 1,
-    ("rew_notes_writer.py", "_put"): 1,
-    ("rew_workspace.py", "call"): 1,  # innere Funktion von http_transport
-    ("messkampagne.py", "rew_erreichbar"): 1,
+    ("rew_client.py", "_send"): 1,
 }
-ERLAUBTE_NETZ_IMPORTE = {"rew_client.py", "rew_notes_writer.py"}
+ERLAUBTE_NETZ_IMPORTE = {"rew_client.py"}
 
 
 def _letztes(node: ast.AST) -> str:

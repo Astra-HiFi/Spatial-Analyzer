@@ -32,8 +32,12 @@ REW_LISTEN = {
 HTTP_METHODEN = ("get", "post", "put", "delete", "patch")
 
 
-def discover_rew(get: Callable[[str], Any]) -> dict[str, Any]:
+def discover_rew(get: Callable[[str], Any] | None = None) -> dict[str, Any]:
     """Inventar aus der laufenden REW-Instanz. `get(path)` liefert dekodiertes JSON (nur GET)."""
+    if get is None:
+        from .rew_client import ReadOnlyRewClient
+
+        get = ReadOnlyRewClient()._request
     version = get("/version")
     version = version.get("message", "") if isinstance(version, dict) else str(version)
     kennungen: set[str] = set()
@@ -62,16 +66,30 @@ def discover_rew(get: Callable[[str], Any]) -> dict[str, Any]:
             "nicht_erkundet": listen_fehler}
 
 
+def endpunkt(kennung: str) -> str:
+    """Kennung auf den Endpunkt aus /doc.json zurueckfuehren.
+
+    Profilkennungen duerfen enger sein als der Endpunkt (Abfrageparameter wie
+    `?smoothing=None`, Platzhalter `{uuid}` statt `{id}`, siehe
+    rew_client._permission). Fuer den Abgleich zaehlt, ob REW den Endpunkt noch
+    anbietet - sonst meldet jede engere Kennung faelschlich 'verschwunden'.
+    """
+    if not kennung.startswith("path:"):
+        return kennung
+    return kennung.split("?", 1)[0].replace("{uuid}", "{id}")
+
+
 def abgleich(inventar: dict[str, Any], profil: ToolProfile) -> dict[str, Any]:
     """Inventar gegen Profil: Kandidaten (unbelegt), verschwundene Kennungen, Versionsgleichheit."""
-    abgedeckt = {k for e in profil.funktionen.values() for k in e.get("kennungen", [])}
+    profil_kennungen = {k for e in profil.funktionen.values() for k in e.get("kennungen", [])}
+    abgedeckt = {endpunkt(k) for k in profil_kennungen}
     gefunden = set(inventar["kennungen"])
     kandidaten = sorted(gefunden - abgedeckt)
     nicht_erkundet = inventar.get("nicht_erkundet", {})
     offen_praefixe = {REW_LISTEN[p] for p in nicht_erkundet if p in REW_LISTEN}
     if "/measurements/{id}/commands" in nicht_erkundet:
         offen_praefixe.add("mcmd")
-    fehlend = abgedeckt - gefunden
+    fehlend = {k for k in profil_kennungen if endpunkt(k) not in gefunden}
     nicht_pruefbar = sorted(k for k in fehlend if k.split(":", 1)[0] in offen_praefixe)
     return {
         "version_gleich": inventar["version"] == profil.version,

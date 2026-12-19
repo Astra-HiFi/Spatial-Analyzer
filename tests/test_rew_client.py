@@ -248,8 +248,8 @@ class TestReadOnlyRewClientWithMockedTransport:
                 return _BadJsonResponse()
 
         monkeypatch.setattr(client, "_session", _Session())
-        with pytest.raises(RewApiError):
-            client.get_impulse_response("some-uuid")
+        with pytest.raises(RewApiError, match="kein gueltiges JSON"):
+            client.get_version()
 
     @pytest.mark.parametrize("rate", [True, float("nan"), float("inf"), 0.0, "44100"])
     def test_decode_impulse_response_rejects_invalid_sample_rate(self, rate):
@@ -269,8 +269,8 @@ class TestReadOnlyRewClientWithMockedTransport:
                 return _FakeResponse(status_code=404)
 
         monkeypatch.setattr(client, "_session", _Session())
-        with pytest.raises(RewApiError):
-            client.get_measurement_meta("some-uuid")
+        with pytest.raises(RewApiError, match="HTTP 404"):
+            client.get_version()
 
     def test_network_exception_is_wrapped_as_rew_api_error(self, monkeypatch):
         import requests
@@ -283,8 +283,8 @@ class TestReadOnlyRewClientWithMockedTransport:
                 raise requests.ConnectionError("boom")
 
         monkeypatch.setattr(client, "_session", _Session())
-        with pytest.raises(RewApiError):
-            client.get_measurement_meta("some-uuid")
+        with pytest.raises(RewApiError, match="boom"):
+            client.get_version()
 
 
 class TestDecodeIrWindows:
@@ -378,7 +378,8 @@ def _patch_port_finder_session(monkeypatch, fake_get):
     from spatial_analyzer import rew_client
 
     class _Session:
-        def get(self, url, timeout, allow_redirects):
+        def request(self, method, url, timeout, allow_redirects):
+            assert method == "GET"
             assert allow_redirects is False
             return fake_get(url, timeout)
 
@@ -498,7 +499,8 @@ class TestLocalOnlyTransport:
         class _Session:
             trust_env = True
 
-            def get(self, url, **kwargs):
+            def request(self, method, url, **kwargs):
+                assert method == "GET"
                 seen.append((url, kwargs))
                 return _Resp()
 
@@ -559,3 +561,56 @@ class TestGetChainSettings:
         assert result["timing_reference"] == "None"
         assert result["timing_offset"] == 0.0
         assert result["driver"] == {"ok": 1}
+
+
+# --- Glaettung immer pruefen (Nutzervorgabe 19.12.2026) ---------------------
+
+def _gd_payload(**over):
+    p = {"unit": "s", "smoothing": "None", "startFreq": 5.859375,
+         "freqStep": 0.3662109, "magnitude": _b64(0.01, 0.01, 0.0101)}
+    p.update(over)
+    return p
+
+
+def test_get_group_delay_fordert_ungeglaettet_an_und_dekodiert(monkeypatch):
+    client = ReadOnlyRewClient()
+    seen = []
+
+    def fake(path, raw=False):
+        seen.append(path)
+        return _gd_payload()
+
+    monkeypatch.setattr(client, "_request", fake)
+    u = "12345678-1234-1234-1234-123456789abc"
+    r = client.get_group_delay(u)
+    assert seen == [f"/measurements/{u}/group-delay?smoothing=None"]
+    np.testing.assert_allclose(r["group_delay_s"], [0.01, 0.01, 0.0101], rtol=1e-6)
+    np.testing.assert_allclose(r["freq_hz"][1] - r["freq_hz"][0], 0.3662109, rtol=1e-6)
+
+
+@pytest.mark.parametrize("over", [
+    {"smoothing": "1/6"},                                   # REW hat geglaettet
+    {"smoothing": None},                                    # Feld fehlt
+    {"freqStep": None, "ppo": 96},                          # log. Raster = geglaettet
+    {"ppo": 96},                                            # beides gemeldet
+    {"unit": "ms"},                                         # falsche Einheit
+    {"phase": _b64(1.0, 2.0, 3.0)},                         # unerwartetes Feld
+])
+def test_get_group_delay_lehnt_geglaettet_oder_fremd_ab(monkeypatch, over):
+    client = ReadOnlyRewClient()
+    monkeypatch.setattr(client, "_request", lambda path, raw=False: _gd_payload(**over))
+    with pytest.raises(RewApiError):
+        client.get_group_delay("12345678-1234-1234-1234-123456789abc")
+
+
+@pytest.mark.parametrize("over", [
+    {"smoothing": "Psy"}, {"smoothing": None}, {"freqStep": None, "ppo": 48},
+])
+def test_get_frequency_response_lehnt_geglaettete_antwort_ab(monkeypatch, over):
+    client = ReadOnlyRewClient()
+    p = {"unit": "SPL", "smoothing": "None", "startFreq": 20.0, "freqStep": 0.5,
+         "magnitude": _b64(1.0, 2.0)}
+    p.update(over)
+    monkeypatch.setattr(client, "_request", lambda path, raw=False: {k: v for k, v in p.items() if v is not None})
+    with pytest.raises(RewApiError, match="Glaettung|Raster"):
+        client.get_frequency_response("12345678-1234-1234-1234-123456789abc")

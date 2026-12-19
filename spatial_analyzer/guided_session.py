@@ -2811,6 +2811,11 @@ def run_guided_session(
                 if sweep_test:
                     print_fn(hint or name)
                     input_fn("REW einstellen, Ausgang L pruefen. Noch NICHT messen. Enter zur Kontrolle, q Pause > ")
+                if isinstance(rew_writer, RewNotesWriter) and not dry_run:
+                    try:
+                        rew_writer.begin_step()
+                    except (RewApiError, ValueError) as exc:
+                        print_fn(f"REW-Notes fuer diesen Schritt gesperrt: {exc}")
                 chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None)
                 if sweep_test:
                     first = next((e for e in manifest.entries if e.status == "completed"), None)
@@ -3208,6 +3213,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    from . import rew_client
+    print(f"REW-Modul: {rew_client.__file__}")
     if args.base_url is None:
         found_url = None if args.dry_run else find_rew_base_url()
         args.base_url = found_url or DEFAULT_BASE_URL

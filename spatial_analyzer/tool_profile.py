@@ -79,3 +79,26 @@ def load_profile(dateiname: str) -> ToolProfile:
 
 
 REW_PROFIL = "rew_5_40_b154.json"
+
+
+def alle_profile(praefix: str = "rew_", lader: Any = None) -> list[ToolProfile]:
+    """Alle Profile eines Werkzeugs (ohne Schnittstellenstaende), nach Dateiname sortiert."""
+    lader = lader or load_profile
+    ordner = resources.files("spatial_analyzer.tool_profiles")
+    return [lader(e.name) for e in sorted(ordner.iterdir(), key=lambda e: e.name)
+            if e.name.startswith(praefix) and e.name.endswith(".json")
+            and not e.name.endswith("_schnittstelle.json")]
+
+
+def profil_fuer_version(version: str, praefix: str = "rew_", lader: Any = None) -> ToolProfile:
+    """Profil, dessen Version der laufenden Werkzeugversion entspricht.
+
+    Gibt es keines, wird das Standardprofil geliefert; dessen `require` scheitert dann an
+    der Versionspruefung (fail-closed: unbekannte Version = alles unbelegt). Dateien
+    `*_schnittstelle.json` sind Schnittstellenstaende, keine Profile.
+    """
+    lader = lader or load_profile
+    for profil in alle_profile(praefix, lader):
+        if profil.version == version.strip():
+            return profil
+    return lader(REW_PROFIL)

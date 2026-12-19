@@ -1,14 +1,8 @@
-"""Schreibgeschuetzter REW-API-Client (GET only).
+"""Zentraler REW-Transport. ReadOnlyRewClient bleibt strikt GET-only.
 
-Spricht die lokale REW-API (Standard: http://localhost:4735) an. Verwendet
-ausschliesslich HTTP GET. Es gibt in diesem Modul bewusst KEINE Methode fuer
-POST/PUT/DELETE oder fuer REW-Prozesskommandos (z. B. Sweep-Start, Cross-Corr-
-Align-Trigger) - siehe docs/SPECIFICATION.md Abschnitt 2 ("REW-API-Sicherheit")
-und die Zwischenstand-Doku Abschnitt 6a/10.6 zur bewussten Abgrenzung von
-Automatisierungsskripten, die REW-Prozesskommandos auslösen.
-
-Messungen werden ausschliesslich ueber ihre stabile UUID angesprochen, nie
-ueber einen veraenderlichen numerischen Index.
+Schreibende Fachoperationen nur in RewWorkspace und RewNotesWriter.
+UUIDs sind Sitzungsschluessel. Der Versionsabruf ist der einzige Bootstrap.
+Siehe docs/SPECIFICATION.md Abschnitte 2 und 3.H sowie docs/REW_G1.md.
 """
 
 from __future__ import annotations
@@ -18,11 +12,20 @@ import re
 import binascii
 import math
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 from urllib.parse import urlsplit
 
 import numpy as np
 import requests
+
+from spatial_analyzer.tool_profile import (
+    ToolProfile,
+    ToolProfileError,
+    alle_profile,
+    load_profile,
+    profil_fuer_version,
+)
 
 DEFAULT_BASE_URL = "http://localhost:4735"
 _ALLOWED_METHOD = "GET"
@@ -101,6 +104,231 @@ def local_http_session() -> requests.Session:
     return session
 
 
+class _Level(Enum):
+    L = "lesen"
+    S1 = "anlegen"
+    S2 = "aendern"
+    S3 = "Schall erzeugen"  # in G1 ausnahmslos gesperrt
+
+
+@dataclass(frozen=True)
+class _Release:
+    level: _Level
+    target: str | None = None
+    notes: bool = False
+    issuer: Any = None
+
+    def consume(self, session: Any, base: str, path: str, body: Any) -> None:
+        """Nur der ausstellende Fachweg kann eine einmalige Sendung freigeben."""
+        from .rew_notes_writer import RewNotesWriter
+        from .rew_workspace import RewWorkspace
+
+        expected = RewNotesWriter if self.notes else RewWorkspace
+        if not isinstance(self.issuer, expected) or self.issuer._active_release is not self:
+            raise RewApiError("Keine aktive Freigabe des Fachwegs")
+        self.issuer._active_release = None
+        if isinstance(self.issuer, RewNotesWriter):
+            if (self.issuer._session is not session or self.issuer._reader._session is not session
+                    or self.issuer._base_url != base):
+                raise RewApiError("Notes-Freigabe fuer andere REW-Instanz")
+            return
+        ws = self.issuer
+        if not isinstance(ws._t, _WorkspaceHttp) or ws._t.session is not session or ws._t.base != base:
+            raise RewApiError("Workspace-Freigabe fuer andere REW-Instanz")
+        if self.target is not None:
+            if (self.target in ws.anwender or self.target in ws.reste
+                    or self.target not in ws.eigene and self.target not in ws.kampagne
+                    and self.target != ws._new_target):
+                raise RewApiError("Keine eigene Messungs-UUID fuer diesen Schreibzugriff")
+            ws._pruefe_uuid(self.target, ws._bestand())
+        elif path == "/measurements/process-measurements":
+            bestand = ws._bestand()
+            for uuid in body["measurementUUIDs"]:
+                ws._pruefe_uuid(uuid, bestand)
+        elif self.level is _Level.S2 and path not in ws._gesichert:
+            raise RewApiError("Einstellung nicht gesichert")
+
+
+def _check_uuid(value: Any) -> None:
+    ReadOnlyRewClient._require_uuid(value)
+    if f"/measurements/{value}" in _COLLECTION_GET or value == "process-measurements":
+        raise ValueError("Messungen brauchen eine eindeutige UUID, keinen Index oder Pfad")
+
+
+
+def _profil_treffer(profile: ToolProfile, method: str, key: str) -> tuple[str, list[str]]:
+    """Profilfunktionen zu einer Kennung (UUID-Kennungen vor generischen Pfaden)."""
+    if method == "GET" and "/measurements/{id}" in key:
+        # Explizite UUID-Kennungen (Workspace) haben Vorrang vor generischen Pfaden.
+        specific = key.replace("{id}", "{uuid}")
+        if any(specific in e.get("kennungen", []) for e in profile.funktionen.values()):
+            key = specific
+    matches = [name for name, e in profile.funktionen.items() if key in e.get("kennungen", [])]
+    # Derselbe Profilpfad mit ppo ist eine andere, gesperrte Funktion.
+    if key == "path:GET /measurements/{id}/frequency-response":
+        matches = [name for name in matches if name == "fr_abruf_ohne_parameter"]
+    return key, matches
+
+def _http_uuid(value: str) -> None:
+    # REW verwendet UUIDs in Standardform. Insbesondere sind reservierte
+    # Routen wie /measurements/selected-uuid keine Messungsziele.
+    if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value):
+        raise RewApiError("REW-HTTP erfordert eine vollstaendige UUID")
+
+
+# Feste Sammlungspfade sind keine Messungs-UUIDs. Auch sie brauchen eine
+# eigene positive GET-Kennung im Werkzeugprofil.
+_COLLECTION_GET = frozenset({
+    "/measurements/selected-uuid", "/measurements/process-result", "/measurements/commands",
+    "/measurements/process-commands", "/measurements/arithmetic-functions", "/measurements/eq/commands",
+})
+
+
+#: Abnahme k (externer Befund 19.12.): Der Wert von "smoothing" ging ungeprueft an REW.
+#: REW /doc.json (b154) nennt nur das Beispiel "1/12"; zugelassen sind die Glaettungsstufen
+#: der REW-Oberflaeche. Andere Werte bleiben gesperrt, bis sie belegt sind.
+_SMOOTHING_WERTE = frozenset({"None", "1/1", "1/2", "1/3", "1/6", "1/12", "1/24", "1/48", "Var", "Psy", "ERB"})
+
+
+def _permission(method: str, path: str, body: Any, release: _Release | None) -> str:
+    """Exakte Profilkennung; keine Ableitung einer Schreibfreigabe aus dem HTTP-Verb."""
+    if method == "GET" and body is None and release is None:
+        if path == "/version":
+            return "version"
+        if path in _COLLECTION_GET:
+            return "path:GET " + path
+        if path.startswith("/measurements/"):
+            uuid, sep, suffix = path[len("/measurements/"):].partition("/")
+            _check_uuid(uuid)
+            path = "/measurements/{id}" + sep + suffix
+        return "path:GET " + path
+    if release is None or release.level not in (_Level.S1, _Level.S2):
+        raise RewApiError("Keine Schreibfreigabe (S3 gesperrt)")
+    if isinstance(body, dict) and {"measurementIndices", "measurementIndex"} & body.keys():
+        raise RewApiError("Messungsindizes nicht erlaubt")
+    if release.target is not None:
+        _check_uuid(release.target)
+        target = "/measurements/" + release.target
+        if method == "PUT" and path == target and isinstance(body, dict):
+            keys = {"title", "notes"} if release.notes else {"title"}
+            if (set(body) == keys and all(isinstance(v, str) for v in body.values())
+                    and release.level is (_Level.S1 if release.notes else _Level.S2)):
+                return "path:PUT /measurements/{id}"
+        if not release.notes and release.level is _Level.S2:
+            if method == "DELETE" and path == target and body is None:
+                return "path:DELETE /measurements/{id}"
+            if method == "POST" and path in {target + "/" + k for k in (
+                    "ir-windows", "target-settings", "target-level", "filters")}:
+                return "path:POST /measurements/{uuid}" + path[len(target):]
+            if method == "POST" and isinstance(body, dict):
+                if path == target + "/eq/command" and body == {"command": "Match target"}:
+                    return "uuid:eq:Match target"
+                if (path == target + "/command" and body.get("command") == "Smooth"
+                        and set(body) <= {"command", "parameters"}
+                        and isinstance(body.get("parameters", {}), dict)
+                        and set(body.get("parameters", {})) <= {"smoothing"}
+                        and body.get("parameters", {}).get("smoothing", "None") in _SMOOTHING_WERTE):
+                    return "uuid:mcmd:Smooth"
+        if (release.level is _Level.S1 and not release.notes and method == "POST"
+                and path == target + "/command" and isinstance(body, dict)
+                and body.get("command") == "Minimum phase version" and set(body) <= {"command", "parameters"}
+                and isinstance(body.get("parameters", {}), dict)
+                and set(body.get("parameters", {})) <= {"append lf tail", "append hf tail", "include cal", "replicate data"}
+                and all(type(x) is bool for x in body.get("parameters", {}).values())):
+            return "uuid:mcmd:Minimum phase version"
+    elif release.level is _Level.S1 and method == "POST" and isinstance(body, dict):
+        if path == "/import/impulse-response-data" and set(body) == {
+                "identifier", "startTime", "sampleRate", "splOffset", "applyCal", "data"}:
+            return "path:POST " + path
+        if (path == "/measurements/process-measurements" and set(body) == {"processName", "measurementUUIDs"}
+                and body["processName"] == "RMS average" and isinstance(body["measurementUUIDs"], list)
+                and body["measurementUUIDs"]):
+            for uuid in body["measurementUUIDs"]:
+                _check_uuid(uuid)
+            if len(set(body["measurementUUIDs"])) != len(body["measurementUUIDs"]):
+                raise RewApiError("Doppelte Prozess-UUID")
+            return "process:RMS average"
+    elif release.level is _Level.S2 and (method, path) in _SETTINGS:
+        return f"path:{method} {path}"
+    raise RewApiError(f"REW-Zugriff nicht freigegeben: {method} {path}")
+
+
+_SETTINGS = {
+    ("POST", "/audio/java/output-device"), ("POST", "/audio/samplerate"), ("PUT", "/audio/input-cal"),
+    ("POST", "/eq/match-target-settings"), ("POST", "/eq/configurable-equaliser"),
+    ("POST", "/eq/default-equaliser"), ("POST", "/eq/default-target-settings"),
+    ("POST", "/eq/default-target-level"),
+}
+
+
+def _send(session: Any, base: str, timeout: float, method: str, path: str,
+          body: Any = None, release: _Release | None = None) -> Any:
+    """Nur lokale Anfragen. Auch der Rueckweg beim Aufraeumen wird geprueft."""
+    base = require_local_base_url(base)
+    key = _permission(method, path, body, release)
+    if release is not None:
+        release.consume(session, base, path, body)
+    if key != "version":
+        if (path.startswith("/measurements/") and path not in _COLLECTION_GET
+                and path != "/measurements/process-measurements"):
+            _http_uuid(path.split("/")[2])
+        if path == "/measurements/process-measurements" and method == "POST":
+            for uuid in body["measurementUUIDs"]:
+                _http_uuid(uuid)
+        # Vorpruefung ohne Netz: ist die Kennung in irgendeinem Profil freigegeben?
+        if not any(_profil_treffer(pr, method, key)[1] for pr in alle_profile(lader=load_profile)):
+            raise RewApiError(f"REW: {key} ohne Profilfreigabe")
+        version = _send(session, base, timeout, "GET", "/version")
+        try:
+            msg = version.json() if version.status_code == 200 else None
+        except ValueError as exc:
+            raise RewApiError("REW-Version nicht belegbar") from exc
+        if not isinstance(msg, dict) or not isinstance(msg.get("message"), str):
+            raise RewApiError("REW-Version nicht belegbar")
+        # Profil der laufenden Version; unbekannte Version -> require scheitert (fail-closed).
+        profile = profil_fuer_version(msg["message"], lader=load_profile)
+        key, matches = _profil_treffer(profile, method, key)
+        if not matches:
+            raise RewApiError(f"REW: {key} ohne Profilfreigabe")
+        try:
+            for name in matches:
+                profile.require(name, msg["message"])
+        except ToolProfileError as exc:
+            raise RewApiError(str(exc)) from exc
+    try:
+        return session.request(method=method, url=base + path, timeout=timeout, allow_redirects=False,
+                               **({"json": body} if body is not None else {}))
+    except requests.RequestException as exc:
+        raise RewApiError(f"{method} {path} fehlgeschlagen: {exc}") from exc
+
+
+class _WorkspaceHttp:
+    """Der frei aufrufbare Transport akzeptiert ausschliesslich L."""
+
+    def __init__(self, base_url: str, timeout_s: float = 60.0) -> None:
+        self.base = require_local_base_url(base_url)
+        self.session = local_http_session()
+        self.timeout = timeout_s
+
+    def __call__(self, method: str, path: str, body: Any = None) -> Any:
+        return self._call(method, path, body, None)
+
+    def _call(self, method: str, path: str, body: Any, release: _Release | None) -> Any:
+        r = _send(self.session, self.base, self.timeout, method, path, body, release)
+        if r.status_code not in (200, 201, 202):
+            raise RewApiError(f"{method} {path} -> HTTP {r.status_code}: {r.text[:200]}")
+        return r.json() if r.content else None
+
+
+def version_reachable(base_url: str, timeout_s: float) -> bool:
+    base = require_local_base_url(base_url)
+    with local_http_session() as session:
+        try:
+            return _send(session, base, timeout_s, "GET", "/version").status_code == 200
+        except RewApiError:
+            return False
+
+
 def find_rew_base_url(host: str = "localhost", ports: tuple[int, ...] = CANDIDATE_PORTS,
                       timeout_s: float = 1.0) -> str | None:
     """Sucht die laufende REW-API (nur GET /version). None, wenn keine antwortet.
@@ -112,8 +340,8 @@ def find_rew_base_url(host: str = "localhost", ports: tuple[int, ...] = CANDIDAT
         for port in ports:
             base = require_local_base_url(f"http://{host}:{port}")
             try:
-                response = session.get(f"{base}/version", timeout=timeout_s, allow_redirects=False)
-            except requests.RequestException:
+                response = _send(session, base, timeout_s, "GET", "/version")
+            except RewApiError:
                 continue
             if response.status_code == 200 and "API" in response.text:
                 return base
@@ -134,8 +362,7 @@ class ReadOnlyRewClient:
     """GET-only-Client fuer die REW-API.
 
     Absichtlich keine Methoden fuer schreibende/prozessauslösende Aufrufe.
-    `_request` ist die einzige Stelle, die tatsaechlich Netzwerk-IO macht,
-    und ist hart auf HTTP GET beschraenkt.
+    Die interne Anfrage ruft ausschliesslich GET im zentralen Transport auf.
     """
 
     def __init__(self, base_url: str = DEFAULT_BASE_URL, timeout_s: float = 5.0) -> None:
@@ -145,12 +372,7 @@ class ReadOnlyRewClient:
 
     def _request(self, path: str, *, raw: bool = False) -> Any:
         url = f"{self._base_url}{path}"
-        try:
-            response = self._session.request(
-                method=_ALLOWED_METHOD, url=url, timeout=self._timeout_s, allow_redirects=False
-            )
-        except requests.RequestException as exc:  # pragma: no cover - Netzwerkfehler
-            raise RewApiError(f"GET {url} fehlgeschlagen: {exc}") from exc
+        response = _send(self._session, self._base_url, self._timeout_s, _ALLOWED_METHOD, path)
         if response.status_code != 200:
             raise RewApiError(f"GET {url} -> HTTP {response.status_code}")
         if raw:
@@ -159,6 +381,24 @@ class ReadOnlyRewClient:
             return response.json()
         except ValueError as exc:
             raise RewApiError(f"GET {url} lieferte kein gueltiges JSON") from exc
+
+    def measurement_ids(self) -> set[str]:
+        """Strikter Bestand fuer die Notes-Ausnahme. Keine still uebersprungenen Eintraege."""
+        data = self._request("/measurements")
+        if isinstance(data, dict) and "measurements" in data:
+            data = data["measurements"]
+        if isinstance(data, dict):
+            data = list(data.values())
+        if not isinstance(data, list):
+            raise RewApiError("Messungsliste nicht lesbar")
+        ids: set[str] = set()
+        for item in data:
+            uuid = item.get("uuid") if isinstance(item, dict) else None
+            if not isinstance(uuid, str) or uuid in ids:
+                raise RewApiError("Messungs-UUID fehlt oder ist doppelt")
+            _http_uuid(uuid)
+            ids.add(uuid)
+        return ids
 
     def list_measurements(self) -> list[RewMeasurementMeta]:
         data = self._request("/measurements")
@@ -286,7 +526,7 @@ class ReadOnlyRewClient:
         `/filters` eine Liste mit `type` "None" fuer leere Plaetze; nur belegte
         Filter werden uebernommen. Belegt am echten REW 5.40 Beta 154, 09.12.2026.
         """
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         equaliser = self._request(f"/measurements/{uuid}/equaliser")
         filters = self._request(f"/measurements/{uuid}/filters")
         if not isinstance(filters, list):
@@ -295,7 +535,7 @@ class ReadOnlyRewClient:
         return {"equaliser": equaliser if isinstance(equaliser, dict) else None, "filters": active}
 
     def get_measurement_meta(self, uuid: str) -> dict[str, Any]:
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         return self._request(f"/measurements/{uuid}")
 
     def get_frequency_response(self, uuid: str) -> dict[str, Any]:
@@ -310,9 +550,32 @@ class ReadOnlyRewClient:
         Rueckgabe: `freq_hz`, `spl_db`, `phase_deg` (oder None), `smoothing`,
         `unit`.
         """
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         data = self._request(f"/measurements/{uuid}/frequency-response?smoothing=None")
+        _require_unsmoothed(data, "Frequenzgang")
         return decode_frequency_response(data)
+
+    def get_group_delay(self, uuid: str) -> dict[str, Any]:
+        """Ungeglaettete Gruppenlaufzeit einer Messung per UUID, dekodiert.
+
+        Format live an REW 5.40 b154 belegt (19.12.2026,
+        docs/belege/rew_group_delay_20261219.json): wie der Frequenzgang, aber
+        nur `magnitude` (Laufzeit in `unit` "s"), kein `phase`. Ohne Parameter
+        liefert REW die in der Messung eingestellte Glaettung (nach Smooth 1/6:
+        ppo 96) - daher immer `smoothing=None`, und die Antwort wird geprueft.
+
+        Rueckgabe: `freq_hz`, `group_delay_s`, `smoothing`, `unit`.
+        """
+        _check_uuid(uuid)
+        data = self._request(f"/measurements/{uuid}/group-delay?smoothing=None")
+        _require_unsmoothed(data, "Gruppenlaufzeit")
+        if not isinstance(data, dict) or data.get("unit") != "s":
+            raise RewApiError(f"Gruppenlaufzeit: Einheit {data.get('unit') if isinstance(data, dict) else None!r} statt 's'")
+        if data.get("phase") is not None:
+            raise RewApiError("Gruppenlaufzeit-Antwort enthaelt unerwartet 'phase'")
+        fr = decode_frequency_response(data)
+        return {"freq_hz": fr["freq_hz"], "group_delay_s": fr["spl_db"],
+                "smoothing": fr["smoothing"], "unit": fr["unit"]}
 
     def get_ir_windows(self, uuid: str) -> dict[str, Any]:
         """IR-Fenstereinstellungen einer Messung per UUID, dekodiert.
@@ -325,7 +588,7 @@ class ReadOnlyRewClient:
         Rueckgabe: `add_fdw`, `add_mtw` (je bool oder None, wenn nicht als
         bool geliefert) und `raw` (unveraenderte Antwort).
         """
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         return decode_ir_windows(self._request(f"/measurements/{uuid}/ir-windows"))
 
     def get_impulse_response(self, uuid: str, normalised: bool = True) -> dict[str, Any]:
@@ -345,7 +608,7 @@ class ReadOnlyRewClient:
         Rueckgabe: `samples`, `sample_interval_s`, `start_time_s`,
         `sample_rate_hz`, `timing_reference`, `unit`, `normalised`.
         """
-        self._require_uuid(uuid)
+        _check_uuid(uuid)
         flag = "true" if normalised else "false"
         data = self._request(f"/measurements/{uuid}/impulse-response?normalised={flag}")
         result = decode_impulse_response(data)
@@ -385,6 +648,21 @@ def _require_number(data: dict[str, Any], key: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise RewApiError(f"REW-Feld {key!r} fehlt oder ist keine endliche Zahl")
     return float(value)
+
+
+def _require_unsmoothed(data: Any, was: str) -> None:
+    """Glaettung immer pruefen: angefordert ist smoothing=None.
+
+    REW muss `smoothing` == "None" melden und ein lineares Raster (`freqStep`)
+    liefern. Ein `ppo`-Raster ist an b154 das Zeichen einer Glaettung (belegt
+    19.12.2026); geglaettete Daten werden nie still weitergereicht.
+    """
+    if not isinstance(data, dict):
+        raise RewApiError(f"{was}-Antwort ist kein JSON-Objekt")
+    if data.get("smoothing") != "None":
+        raise RewApiError(f"{was}: REW meldet Glaettung {data.get('smoothing')!r} statt 'None'")
+    if data.get("ppo") is not None or data.get("freqStep") is None:
+        raise RewApiError(f"{was}: kein lineares Raster (ppo={data.get('ppo')!r}) - ungeglaettet erwartet")
 
 
 def decode_frequency_response(data: Any) -> dict[str, Any]:

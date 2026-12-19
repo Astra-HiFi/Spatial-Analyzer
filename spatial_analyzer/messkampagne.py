@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .rew_client import local_http_session, require_local_base_url
+from .rew_client import RewApiError, version_reachable
 from .rew_workspace import RewStepError, RewWorkspace
 from .sweep_plan import SWEEP_TEST
 from .tool_profile import ToolProfileError
@@ -266,6 +266,7 @@ def windows_checkliste(ws: RewWorkspace, eingabe: Callable[[str], str] = input,
                 "Enter wartete. Diese Messungen zählen nicht und bleiben unverändert in REW. "
                 "Ab jetzt erst nach der Ansage hier messen.")
         ws._log("messungen_vor_start", anzahl=len(zu_frueh))
+        ws.registriere_nutzermessungen(zu_frueh, "vor Start (Checkliste)")
 
 
 def _messungs_ids(ws: RewWorkspace) -> set[str] | None:
@@ -558,7 +559,7 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
         schutz_vorher = ws._lies(SCHUTZ_PFAD)
         if len(schutz) != 1 or not schutz[0].pruefe(schutz_vorher):
             raise SchutzFehler("Schutz vor Messung nicht bestaetigt. Nicht starten, Einstellungen pruefen.")
-        bekannt = {str(m.get("uuid")) for m in (ws._liste() or {}).values()}
+        bekannt = ws.kampagnenbestand()
         anzeige.zeige([
             f"JETZT  Messung {nummer} von {von}" + (f"  (Versuch {versuch} von {max_versuche})" if versuch > 1 else ""),
             f"   {ansage}",
@@ -572,6 +573,8 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
             eingabe("")
         neu = warten(bekannt)
         fenster_nach_vorne()
+        if neu:  # vom Menschen ausgeloest: dem Anwender zuordnen (Abschluss-Abgleich, nie loeschen)
+            ws.registriere_nutzermessungen(list(neu), f"Messung {nummer} Versuch {versuch}")
         if len(neu) != 1:
             befund = Messbefund(None, gruende=["Keine neue Messung gefunden." if not neu else
                                                 f"{len(neu)} neue Messungen gleichzeitig - bitte nur eine Messung starten."])
@@ -636,14 +639,7 @@ def _bericht_speichern(bericht: dict[str, Any], ordner: str | None) -> str | Non
 
 def rew_erreichbar(url: str, timeout_s: float = 2.0) -> bool:
     """True, wenn die REW-API unter `url` auf GET /version antwortet."""
-    try:
-        # Wie alle anderen REW-Sendestellen: keinen Weiterleitungen folgen (Zugriffsinventur 17.12.).
-        r = local_http_session().get(
-            f"{require_local_base_url(url)}/version", timeout=timeout_s, allow_redirects=False
-        )
-    except OSError:  # requests.ConnectionError/Timeout erben von OSError
-        return False
-    return r.status_code == 200
+    return version_reachable(url, timeout_s)
 
 
 def warte_auf_rew(url: str, max_warten_s: float, *, pruefe: Callable[[str], bool] = rew_erreichbar,
@@ -730,6 +726,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--messgrenze-db", type=int, help="Belegte obere Messgrenze vor Clipping in ganzen dB SPL")
     ap.add_argument("--jbl-vorabtest", action="store_true", help="Sieben JBL-Sweeps am festen Ort")
     a = ap.parse_args(argv)
+    from . import rew_client
+    print(f"REW-Modul: {rew_client.__file__}")
     if a.jbl_vorabtest and a.kalibrierdatei:
         ap.error("JBL-Vorabtest nur mit Laptopmikrofon.")
     befunde: list[Messbefund] = []
@@ -749,7 +747,7 @@ def main(argv: list[str] | None = None) -> int:
         fenster_anordnen()  # Nutzertest 14.12.2026: schon bei Vorbereitung und Checkliste nebeneinander
         fenster_nach_vorne()
         return _kampagne(a, punkte, befunde)
-    except SchutzFehler as exc:
+    except (SchutzFehler, RewApiError) as exc:
         print(f"STOPP: {exc}")
         return 2
     except KeyboardInterrupt:

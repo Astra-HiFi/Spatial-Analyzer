@@ -22,13 +22,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import requests
-
 from spatial_analyzer.rew_client import (
     DEFAULT_BASE_URL,
     ReadOnlyRewClient,
     RewApiError,
-    local_http_session,
+    _Level,
+    _Release,
+    _send,
     require_local_base_url,
 )
 
@@ -57,22 +57,41 @@ class RewNotesWriter:
     ) -> None:
         self._base_url = require_local_base_url(base_url)
         self._timeout_s = timeout_s
-        self._reader = reader or ReadOnlyRewClient(base_url, timeout_s)
-        self._session = session or local_http_session()
+        self._reader = reader if reader is not None else ReadOnlyRewClient(base_url, timeout_s)
+        # Kein zweiter Transport: Bestand, PUT und Ruecklesen muessen dieselbe Instanz sehen.
+        if reader is None and session is not None:
+            self._reader._session = session
+        self._session = self._reader._session
+        if session is not None and session is not self._session:
+            raise RewApiError("Getrennte Sessions fuer Bestand und Notes sind gesperrt")
+        self._before: set[str] | None = None
+        self._active_release: _Release | None = None
+        if isinstance(self._reader, ReadOnlyRewClient) and self._reader._base_url != self._base_url:
+            raise RewApiError("Notes und Bestandspruefung erfordern dieselbe REW-Instanz")
+
+    def begin_step(self) -> None:
+        """Einmalige Notes-Ausnahme nur fuer genau eine neue Messung."""
+        self._before = None
+        if self._reader._session is not self._session:
+            raise RewApiError("Session vor Bestandspruefung gewechselt")
+        self._before = self._reader.measurement_ids()
 
     def _put(self, uuid: str, payload: dict[str, str]) -> None:
         ReadOnlyRewClient._require_uuid(uuid)
         if set(payload) - _ALLOWED_KEYS or not payload:
             raise ValueError(f"nur {sorted(_ALLOWED_KEYS)} erlaubt, erhalten: {sorted(payload)}")
-        url = f"{self._base_url}/measurements/{uuid}"
+        before, self._before = self._before, None
+        if (before is None or self._reader._session is not self._session or uuid in before
+                or self._reader.measurement_ids() != before | {uuid}):
+            raise RewApiError("Keine eindeutige neue Messung fuer Notes")
+        self._active_release = _Release(_Level.S1, uuid, notes=True, issuer=self)
         try:
-            response = self._session.request(
-                method=_WRITE_METHOD, url=url, json=payload, timeout=self._timeout_s, allow_redirects=False
-            )
-        except requests.RequestException as exc:
-            raise RewApiError(f"PUT {url} fehlgeschlagen: {exc}") from exc
-        if response.status_code >= 400:
-            raise RewApiError(f"PUT {url} -> HTTP {response.status_code}: {response.text[:200]}")
+            response = _send(self._session, self._base_url, self._timeout_s, _WRITE_METHOD,
+                             f"/measurements/{uuid}", payload, self._active_release)
+        finally:
+            self._active_release = None
+        if not 200 <= response.status_code < 300:
+            raise RewApiError(f"PUT {uuid} -> HTTP {response.status_code}: {response.text[:200]}")
 
     def write_title_and_notes(self, uuid: str, title: str, notes: str) -> RewWriteResult:
         try:

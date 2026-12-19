@@ -1,7 +1,7 @@
 {
  "werkzeug": "REW",
  "version": "5.40 Beta 154 API 0.9.9",
- "stand": "2026-12-13",
+ "stand": "2026-12-19",
  "hinweis": "Status 'belegt' setzt nur eine unabhaengige Validierung ausserhalb von Spatial. Spatial schreibt sich nie selbst 'belegt'. Bei anderer REW-Version gilt jede Funktion als 'unbelegt'.",
  "funktionen": {
   "fr_abruf_ohne_parameter": {
@@ -374,6 +374,109 @@
     "path:POST /measure/sweep/configuration",
     "path:POST /measure/protection-options",
     "path:POST /measure/timing/reference"
+   ]
+  },
+  "lesen_einstellungen_und_listen": {
+   "status": "belegt",
+   "zugriff": "GET auf Einstellungs-, Listen- und Befehlslistenpfade ohne UUID (Messkette, Messeinstellungen, EQ-Voreinstellungen, Messungsliste, selected-uuid, process-result, Befehlslisten)",
+   "datengrundlage": "Wert unveraendert wie von REW gemeldet; nur Provenienz und Bestand, keine Messdaten",
+   "pflichtzustand": "nur lesen; Werte nicht umdeuten",
+   "fallen": [
+    "ASIO-Pfade liefern HTTP 400, wenn REW nicht mit ASIO-Treiber laeuft (nicht aufgenommen)"
+   ],
+   "beleg": "Opus 19.12.2026, direkte GET-Anfragen ausserhalb Spatial an REW 5.40 Beta 154, alle HTTP 200: docs/belege/rew_get_live_20261219.json sha256 6ed55d86098ced7ef28e0aaa905eafd900f333e48012deec2412820009b49922",
+   "kennungen": [
+    "path:GET /alignment-tool/commands",
+    "path:GET /application/commands",
+    "path:GET /audio/configuration",
+    "path:GET /audio/driver",
+    "path:GET /audio/input-cal",
+    "path:GET /audio/input-distortion-compensation-polynomial",
+    "path:GET /audio/java/format",
+    "path:GET /audio/java/input-channel",
+    "path:GET /audio/java/input-device",
+    "path:GET /audio/java/output-channel",
+    "path:GET /audio/java/output-device",
+    "path:GET /audio/java/ref-output-channel",
+    "path:GET /audio/output-cal",
+    "path:GET /audio/output-distortion-compensation-polynomial",
+    "path:GET /audio/samplerate",
+    "path:GET /eq/commands",
+    "path:GET /eq/configurable-equaliser",
+    "path:GET /eq/default-equaliser",
+    "path:GET /eq/default-room-curve-settings",
+    "path:GET /eq/default-target-level",
+    "path:GET /eq/default-target-settings",
+    "path:GET /eq/match-target-settings",
+    "path:GET /generator/protection",
+    "path:GET /measure/align-individual-measurements",
+    "path:GET /measure/average-umikx-modules",
+    "path:GET /measure/between-measurements-delay",
+    "path:GET /measure/capture-noise-floor",
+    "path:GET /measure/commands",
+    "path:GET /measure/invert-second-output",
+    "path:GET /measure/level",
+    "path:GET /measure/lfe-minus-10-db",
+    "path:GET /measure/measurement-mode",
+    "path:GET /measure/no-overall-average",
+    "path:GET /measure/number-of-repetitions",
+    "path:GET /measure/play-dither-before-sweep",
+    "path:GET /measure/playback-mode",
+    "path:GET /measure/preserve-relative-timing",
+    "path:GET /measure/protection-options",
+    "path:GET /measure/sequential-channels",
+    "path:GET /measure/start-delay",
+    "path:GET /measure/sweep/configuration",
+    "path:GET /measure/sweep/repetitions",
+    "path:GET /measure/timing/offset",
+    "path:GET /measure/timing/reference",
+    "path:GET /measure/timing/reference/acoustic/trim",
+    "path:GET /measure/timing/reference/looback-cal/merge",
+    "path:GET /measure/timing/reference/none/tzero",
+    "path:GET /measure/timing/reference/wired/trim",
+    "path:GET /measure/use-group-averages",
+    "path:GET /measure/use-lfe-end-frequency",
+    "path:GET /measure/vector-average-individual-measurements",
+    "path:GET /measurements",
+    "path:GET /measurements/arithmetic-functions",
+    "path:GET /measurements/commands",
+    "path:GET /measurements/eq/commands",
+    "path:GET /measurements/process-commands",
+    "path:GET /measurements/process-result",
+    "path:GET /measurements/selected-uuid",
+    "path:GET /rta/distortion-configuration",
+    "path:GET /stepped-measurement/types"
+   ]
+  },
+  "lesen_messung": {
+   "status": "belegt",
+   "zugriff": "GET /measurements/{id}, /ir-windows, /impulse-response?normalised=true|false, /frequency-response?smoothing=None, /filters, /equaliser, /group-delay?smoothing=None",
+   "datengrundlage": "Metadaten, IR-Fenster, IR (normalised=true Peak 1,0; false unnormiert), FR ungeglaettet linear (smoothing=None, unabhaengig von der in REW gesetzten Glaettung), EQ/Filter als Provenienz",
+   "pflichtzustand": "normalised immer ausdruecklich senden; FR und GD immer mit smoothing=None, Antwort muss smoothing 'None' und freqStep melden (Client prueft)",
+   "fallen": [
+    "Ohne Parameter liefert REW die in der Messung eingestellte Glaettung (belegt 19.12.: nach Smooth 1/6 ppo 96 statt linear)"
+   ],
+   "beleg": "Live an REW 5.40 Beta 154: Metadaten/IR-Fenster PR #38/#129; IR normalised=true/false 09.12.2026 (PR #118, rew_client.get_impulse_response); filters/equaliser 09.12.2026 (PR #124, rew_client.get_measurement_eq); smoothing=None Opus 19.12.2026 docs/belege/rew_smoothing_none_20261219.json sha256 69a5281f446b1273581217883f89ff2e271b6a0aa0e3a59960830bcdd268fe89; group-delay smoothing=None Opus 19.12.2026 docs/belege/rew_group_delay_20261219.json sha256 cfd2960030228f9f763f7df415678c849ec9bf8febc9b7adfc003cb699967f83",
+   "kennungen": [
+    "path:GET /measurements/{id}",
+    "path:GET /measurements/{id}/ir-windows",
+    "path:GET /measurements/{id}/impulse-response?normalised=false",
+    "path:GET /measurements/{id}/impulse-response?normalised=true",
+    "path:GET /measurements/{id}/frequency-response?smoothing=None",
+    "path:GET /measurements/{id}/filters",
+    "path:GET /measurements/{id}/equaliser",
+    "path:GET /measurements/{id}/group-delay?smoothing=None"
+   ]
+  },
+  "lesen_messung_befehlsliste": {
+   "status": "unbelegt",
+   "zugriff": "GET /measurements/{id}/commands (Werkzeugerkennung)",
+   "datengrundlage": "Befehlsliste einer Messung",
+   "pflichtzustand": "-",
+   "fallen": [],
+   "beleg": "-",
+   "kennungen": [
+    "path:GET /measurements/{id}/commands"
    ]
   }
  }

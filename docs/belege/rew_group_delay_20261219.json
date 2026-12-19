@@ -1,0 +1,34 @@
+{
+ "zweck": "G6 (#233): GET /measurements/{id}/group-delay?smoothing=None an REW b154",
+ "rew_version": "5.40 Beta 154 API 0.9.9",
+ "datum": "2026-12-19",
+ "methode": "synthetische IR (8192 Samples, 48 kHz, Impuls bei 10 ms plus kurzer Nachlauf) per API importiert; GD gelesen und mit -dphi/domega aus FR smoothing=None verglichen; danach Smooth 1/6 und erneut gelesen; Messung geloescht, REW vorher/nachher leer",
+ "ergebnis": {
+  "gd_felder": [
+   "freqStep",
+   "magnitude",
+   "smoothing",
+   "startFreq",
+   "unit"
+  ],
+  "gd_meta": {
+   "unit": "s",
+   "smoothing": "None",
+   "startFreq": 5.859375,
+   "freqStep": 0.3662109076976776
+  },
+  "vergleich_50Hz_10kHz": {
+   "gd_rew_median_s": 0.009999060072004795,
+   "gd_phase_median_s": 0.00999901701742445,
+   "max_abw_ms": 0.030657108055720528
+  },
+  "nach_smooth_None_identisch": true,
+  "nach_smooth_ohne_parameter": {
+   "unit": "s",
+   "smoothing": "1/6",
+   "startFreq": 5.859375,
+   "ppo": 96
+  }
+ },
+ "deutung": "Format wie FR ohne phase, unit s. smoothing=None nach REW-Smooth bitgenau unveraendert; ohne Parameter geglaettet (1/6, ppo 96). GD stimmt mit Phasenableitung ueberein (Median 10,0 ms, max. Abw. 0,03 ms 50 Hz-10 kHz)."
+}

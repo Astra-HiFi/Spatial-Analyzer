@@ -373,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="REW-API-Basis-URL")
     parser.add_argument("--pilot", action="store_true", help="Alle acht Paare in Stufe 2 verlangen")
     args = parser.parse_args(argv)
+    from . import rew_client
+    print(f"REW-Modul: {rew_client.__file__}")
     try:
         data = _fetch(ReadOnlyRewClient(base_url=args.base_url), print)
         if not data:

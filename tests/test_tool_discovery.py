@@ -53,3 +53,25 @@ def test_nicht_erkundete_befehle_gelten_nicht_als_verschwunden():
     erg = abgleich(discover_rew(fake_get(a)), load_profile(REW_PROFIL))
     assert "mcmd:Smooth" in erg["nicht_pruefbar"]
     assert "mcmd:Smooth" not in erg["verschwunden"]
+
+
+def test_engere_profilkennung_gilt_nicht_als_verschwunden():
+    # Befund Opus 19.12.: Kennungen mit Abfrageparameter/{uuid} wurden als
+    # 'verschwunden' gemeldet, obwohl REW den Endpunkt anbietet (Fehlalarm fuer
+    # das Versionswechselsignal).
+    from spatial_analyzer.tool_discovery import endpunkt
+    from spatial_analyzer.tool_profile import ToolProfile
+
+    e = {"status": "belegt", "zugriff": "-", "datengrundlage": "-", "pflichtzustand": "-",
+         "fallen": [], "beleg": "x",
+         "kennungen": ["path:GET /measurements/{id}/frequency-response?smoothing=None",
+                       "path:GET /measurements/{uuid}/ir-windows",
+                       "path:GET /measurements/{id}/weg"]}
+    profil = ToolProfile("REW", "v", "s", {"f": e})
+    inv = {"version": "v", "kennungen": ["path:GET /measurements/{id}/frequency-response",
+                                         "path:GET /measurements/{id}/ir-windows"],
+           "nicht_erkundet": {}}
+    r = abgleich(inv, profil)
+    assert r["verschwunden"] == ["path:GET /measurements/{id}/weg"]
+    assert r["kandidaten_unbelegt"] == []
+    assert endpunkt("eq:Match target?x") == "eq:Match target?x"

@@ -35,11 +35,17 @@ from typing import Any
 
 import numpy as np
 
-from spatial_analyzer.rew_client import RewApiError, decode_impulse_response, local_http_session, require_local_base_url
-from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfile, ToolProfileError, load_profile
+from spatial_analyzer.rew_client import (
+    _Level, _Release, _WorkspaceHttp, _check_uuid, _permission, decode_impulse_response,
+)
+from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfile, ToolProfileError, load_profile, profil_fuer_version
 
 Transport = Callable[[str, str, Any], Any]
 
+
+
+#: REW-Einheit 'percent' der unnormierten IR (GET ...?normalised=false), Faktor exakt in float32.
+_IR_PROZENT = np.float32(100)
 
 class RewStepError(RuntimeError):
     """Ein Schritt ist ungueltig (REW-Fehler, Ruecklesen weicht ab, Ergebnis nicht eindeutig)."""
@@ -50,16 +56,7 @@ _JAVA_INT_MAX = 2**31 - 1
 
 
 def http_transport(base_url: str, timeout_s: float = 60.0) -> Transport:
-    base = require_local_base_url(base_url)
-    session = local_http_session()
-
-    def call(method: str, path: str, body: Any = None) -> Any:
-        r = session.request(method, f"{base}{path}", json=body, timeout=timeout_s, allow_redirects=False)
-        if r.status_code not in (200, 201, 202):
-            raise RewApiError(f"{method} {path} -> HTTP {r.status_code}: {r.text[:200]}")
-        return r.json() if r.content else None
-
-    return call
+    return _WorkspaceHttp(base_url, timeout_s)
 
 
 #: Globale REW-Voreinstellungen, die am Ende auf unerklaerte Aenderungen geprueft werden.
@@ -105,10 +102,16 @@ class RewWorkspace:
     def __init__(self, transport: Transport, profil: ToolProfile | None = None,
                  warte_s: float = 0.1, max_warten_s: float = 60.0, lauf: str | None = None) -> None:
         self._t = transport
+        self._active_release: _Release | None = None
+        self._new_target: str | None = None
+        self._vor_sweep: set[str] | None = None
         self.lauf = lauf or time.strftime("%Y%m%d-%H%M%S")
         self.praefix = f"{self.KENNUNG}{self.lauf}] "
         self.anwender: dict[str, str] = {}  # uuid -> Titel (nur gelesen)
+        self.nutzer_neu: dict[str, str] = {}  # uuid -> Schritt; vom Menschen im Messfenster ausgeloest (nie geloescht)
+        self.unklar: dict[str, str] = {}  # uuid -> Schritt; neu, aber Zuordnung unbelegt (nie geloescht)
         self.reste: dict[str, str] = {}  # uuid -> Titel (Spatial-Reste frueherer Laeufe, unberuehrt)
+        self._profil_fest = profil is not None
         self.profil = profil or load_profile(REW_PROFIL)
         self._warte_s, self._max_warten_s = warte_s, max_warten_s
         self._setz_warten_s = min(5.0, max_warten_s)
@@ -121,14 +124,47 @@ class RewWorkspace:
         self._meldungen: dict[str, set[str]] = {}
         self.protokoll: list[dict[str, Any]] = []
 
+    def _schreibe(self, stufe: _Level, methode: str, pfad: str, wert: Any,
+                  *, ziel: str | None = None, neu: bool = False) -> Any:
+        if ziel is not None:
+            if ziel in self.anwender or ziel in self.reste:
+                raise RewStepError("Anwendermessungen und Reste sind schreibgeschuetzt")
+            if neu:
+                if (methode != "PUT" or ziel != self._new_target
+                        or ziel in self.eigene or ziel in self.kampagne):
+                    raise RewStepError("Keine neue Messung")
+            elif ziel not in self.kampagne or methode != "DELETE":
+                self._nur_eigene(ziel)
+        elif stufe is _Level.S2 and pfad not in self._gesichert:
+            raise RewStepError("Keine gesicherte Einstellung")
+        freigabe = _Release(stufe, ziel, issuer=self)
+        kennung = _permission(methode, pfad, wert, freigabe)
+        self._log("schreibfreigabe", stufe=stufe.name, kennung=kennung, uuid=ziel)
+        if isinstance(self._t, _WorkspaceHttp):
+            self._active_release = freigabe
+            try:
+                return self._t._call(methode, pfad, wert, freigabe)
+            finally:
+                self._active_release = None
+        return self._t(methode, pfad, wert)
+
     # ---------------------------------------------------------------- Rahmen
     def __enter__(self) -> RewWorkspace:
         msg = self._t("GET", "/version", None)
         self.version = (msg.get("message", "") if isinstance(msg, dict) else str(msg)).strip()
+        if not self._profil_fest and self.profil.version != self.version:
+            self.profil = profil_fuer_version(self.version)  # unbekannte Version -> require scheitert
         self._meldungen = {p: {_key(e) for e in self._meldeliste(p)}
                            for p in ("/application/warnings", "/application/errors")}
         self._voreinst = {p: self._lies(p) for p in VOREINSTELLUNGEN}
-        for m in self._liste().values():
+        liste = self._liste()
+        uuids = [str(m.get("uuid")) for m in liste.values()]
+        if len(set(uuids)) != len(uuids):
+            # Live b156 (19.12.2026): dieselbe .mdat zweimal geladen ergibt Messungen mit gleicher UUID.
+            doppelt = sorted({u for u in uuids if uuids.count(u) > 1})
+            raise RewStepError(f"REW enthaelt Messungen mit gleicher UUID {doppelt} (Datei doppelt geladen?). "
+                               "Doppelte Messungen in REW selbst entfernen, dann neu starten.")
+        for m in liste.values():
             uuid, titel = str(m.get("uuid")), str(m.get("title", ""))
             (self.reste if titel.startswith(self.KENNUNG) else self.anwender)[uuid] = titel
         self._log("start", version=self.version, lauf=self.lauf, anwender=dict(self.anwender),
@@ -159,7 +195,7 @@ class RewWorkspace:
         for pfad, wert in reversed(list(self._gesichert.items())):
             meldungen(f"vor wiederherstellen {pfad}")
             try:
-                self._t(self._methode.get(pfad, "POST"), pfad, wert)
+                self._schreibe(_Level.S2, self._methode.get(pfad, "POST"), pfad, wert)
                 ok = False
                 t0 = time.monotonic()
                 while not ok:
@@ -191,6 +227,21 @@ class RewWorkspace:
             if veraendert:
                 fehler.append(f"Anwendermessungen veraendert oder fehlend: {veraendert}")
             anwender_ok = not veraendert
+            # Abnahme m (externer Befund 19.12.): Kampagnenmessungen am Ende auf Existenz und Titel pruefen.
+            kampagne_falsch = [u for u, t in self.kampagne.items() if jetzt.get(u) != t]
+            if kampagne_falsch:
+                fehler.append(f"Kampagnenmessungen veraendert oder fehlend: {kampagne_falsch}")
+            # Abnahme j: nicht zugeordnete neue Messungen bleiben in REW (nicht geloescht) und werden gemeldet.
+            # Befund Astra 19.12.: auch Messungen, deren Anlage nie zugeordnet wurde (z. B. Timeout nach
+            # erfolgreichem Import-POST, spaete Prozessantwort), gegen den Startbestand abgleichen.
+            bekannt = (set(self.anwender) | set(self.reste) | set(self.kampagne) | set(self.eigene)
+                       | set(self.nutzer_neu))
+            for u in jetzt:
+                if u not in bekannt and u not in self.unklar:
+                    self.unklar[u] = "Abschluss: neu seit Start, keinem Schritt zugeordnet"
+            verwaist = sorted(u for u in self.unklar if u in jetzt)
+            if verwaist:
+                fehler.append(f"Neue Messungen ohne eindeutige Zuordnung in REW belassen (nicht geloescht): {verwaist}")
         except Exception as x:
             fehler.append(f"Messungsliste am Ende: {x}")
         version = self._lies("/version")
@@ -260,10 +311,12 @@ class RewWorkspace:
             bestand = self._bestand()
             if any(bestand.get(i) != u for i, u in vorher.items()):
                 raise RewStepError(f"{schritt}: Messungsbestand hat sich geaendert")
-            neu = set(bestand) - set(vorher)
+            # Der Ergebnisindex ist nur eine zusaetzliche Konsistenzkontrolle
+            # der Prozessantwort. Das Ziel stammt aus der UUID-Differenz.
+            neu = set(bestand.values()) - set(vorher.values())
             if len(neu) == 1:
-                index = neu.pop()
-                uuid = bestand[index]
+                uuid = neu.pop()
+                index = next(i for i, u in bestand.items() if u == uuid)
                 self._pruefe_uuid(uuid, bestand)
                 messung = self._t("GET", f"/measurements/{uuid}", None)
                 titel = messung.get("title") if isinstance(messung, dict) else None
@@ -275,20 +328,44 @@ class RewWorkspace:
                     self._pruefe_ir(uuid, quelle)
                     self._quellen[uuid] = quelle
                 if not titel.startswith(self.praefix):
-                    titel = self._umbenennen(uuid, self.praefix + titel)
+                    titel = self._umbenennen(uuid, self.praefix + titel, set(vorher.values()))
                 self.eigene[uuid] = titel
                 self._log("neue_messung", bei=schritt, index=index, uuid=uuid, titel=titel)
                 return uuid
             if neu:
+                self._merke_unklar(neu, schritt)
                 raise RewStepError(f"{schritt}: {len(neu)} neue Messungen statt genau einer")
             time.sleep(self._warte_s)
         raise RewStepError(f"{schritt}: keine neue Messung")
 
-    def _umbenennen(self, uuid: str, titel: str) -> str:
+    def _merke_unklar(self, uuids: set[str], schritt: str) -> None:
+        """Abnahme j (externer Befund 19.12.): Neue Messungen ohne eindeutige Zuordnung festhalten.
+        Sie werden nie geloescht (Eigentum unbelegt), aber am Sitzungsende gemeldet."""
+        for u in uuids:
+            if u not in self.eigene and u not in self.kampagne:
+                self.unklar[u] = schritt
+                self._log("unklare_neue_messung", uuid=u, bei=schritt)
+
+    def _merke_unklar_seit(self, vorher: dict[str, str], schritt: str) -> None:
+        try:
+            neu = set(self._bestand().values()) - set(vorher.values())
+        except Exception:  # noqa: BLE001 - Bestand nicht lesbar: am Ende erneut gemeldet
+            self._log("unklare_neue_messung", uuid=None, bei=schritt, grund="Bestand nicht lesbar")
+            return
+        self._merke_unklar(neu, schritt)
+
+    def _umbenennen(self, uuid: str, titel: str, vorher: set[str]) -> str:
         self._erlaube("messung_umbenennen")
         self._pruefe_meldungen("vor umbenennen")
-        self._pruefe_uuid(uuid, self._bestand())
-        self._t("PUT", f"/measurements/{uuid}", {"title": titel})
+        bestand = self._bestand()
+        self._pruefe_uuid(uuid, bestand)
+        if uuid in vorher or set(bestand.values()) != vorher | {uuid}:
+            raise RewStepError("Keine eindeutige neue Messung")
+        self._new_target = uuid
+        try:
+            self._schreibe(_Level.S2, "PUT", f"/measurements/{uuid}", {"title": titel}, ziel=uuid, neu=True)
+        finally:
+            self._new_target = None
         zurueck = str((self._t("GET", f"/measurements/{uuid}", None) or {}).get("title", ""))
         if zurueck != titel:
             raise RewStepError(f"umbenennen {uuid}: Ruecklesen '{zurueck}' statt '{titel}'")
@@ -297,8 +374,11 @@ class RewWorkspace:
 
     @staticmethod
     def _pruefe_uuid(uuid: str, bestand: dict[str, str]) -> None:
-        if (not re.fullmatch(r"[a-zA-Z0-9-]+", uuid) or uuid.isdigit()
-                or uuid in bestand or uuid not in bestand.values()):
+        try:
+            _check_uuid(uuid)
+        except ValueError as exc:
+            raise RewStepError(f"UUID {uuid} als Pfad nicht eindeutig") from exc
+        if uuid in bestand or uuid not in bestand.values():
             raise RewStepError(f"UUID {uuid} fehlt oder ist als Pfad nicht eindeutig")
 
     def _pruefe_ir(self, uuid: str, quelle: tuple[bytes, int]) -> None:
@@ -325,12 +405,30 @@ class RewWorkspace:
             if f"path:{verb} {pfad}" not in eintrag.get("kennungen", []):
                 raise ToolProfileError(f"UUID-Zugriff unbelegt: {verb} {pfad}")
 
+    def kampagnenbestand(self) -> set[str]:
+        """Unmittelbar vor der manuellen Messung, einmalig fuer das Benennen."""
+        self._vor_sweep = None
+        self._vor_sweep = set(self._bestand().values())
+        return self._vor_sweep.copy()
+
+    def registriere_nutzermessungen(self, uuids: list[str], schritt: str) -> None:
+        """Im Messfenster (nach `kampagnenbestand`) neu aufgetauchte, vom Menschen ausgeloeste
+        Messungen festhalten. Sie gehoeren dem Anwender: nie loeschen, am Ende nicht 'unklar'."""
+        for uuid in uuids:
+            if uuid in self.anwender or uuid in self.reste or uuid in self.eigene:
+                raise RewStepError(f"Messung {uuid} ist keine neue Nutzermessung")
+            self.nutzer_neu.setdefault(uuid, schritt)
+        self._log("nutzermessungen", uuids=list(uuids), messschritt=schritt)
+
     def benenne_kampagnenmessung(self, uuid: str, kurzname: str) -> str:
         """Eine waehrend dieser Sitzung vom Menschen ausgeloeste Messung eindeutig benennen
         (Praefix des Laufs). Nie fuer Messungen, die vor Sitzungsbeginn existierten; nie geloescht."""
         if uuid in self.anwender or uuid in self.reste or uuid in self.eigene:
             raise RewStepError(f"Messung {uuid} bestand vor der Kampagne oder ist Spatial-Rechengut - nicht umbenennen")
-        titel = self._umbenennen(uuid, f"{self.praefix}{kurzname}")
+        vorher, self._vor_sweep = self._vor_sweep, None
+        if vorher is None:
+            raise RewStepError("Keine eindeutige neue Kampagnenmessung")
+        titel = self._umbenennen(uuid, f"{self.praefix}{kurzname}", vorher)
         self.kampagne[uuid] = titel
         self._log("kampagnenmessung_benannt", uuid=uuid, titel=titel)
         return titel
@@ -344,7 +442,7 @@ class RewWorkspace:
         self._erlaube("messung_loeschen")
         self._pruefe_meldungen("vor verwerfen")
         self._pruefe_uuid(uuid, self._bestand())
-        self._t("DELETE", f"/measurements/{uuid}", None)
+        self._schreibe(_Level.S2, "DELETE", f"/measurements/{uuid}", None, ziel=uuid)
         if any(str(m.get("uuid")) == uuid for m in self._liste().values()):
             raise RewStepError(f"verwerfen {uuid}: Messung noch vorhanden")
         self._log("fehlversuch_verworfen", uuid=uuid, titel=self.kampagne.pop(uuid), grund=grund)
@@ -365,6 +463,7 @@ class RewWorkspace:
                 or funktion in ("ir_import", "messung_loeschen", "messung_umbenennen")):
             raise ToolProfileError(f"{methode} {pfad} nicht als Einstellung fuer {funktion} erlaubt")
         self._pruefe_meldungen(f"vor setze {pfad}")
+        uuid = None
         if pfad.startswith("/measurements/"):
             uuid = pfad.split("/")[2]
             self._nur_eigene(uuid)
@@ -381,7 +480,7 @@ class RewWorkspace:
         elif pfad not in self._gesichert:
             self._gesichert[pfad] = self._t("GET", pfad, None)
             self._methode[pfad] = methode
-        self._t(methode, pfad, wert)
+        self._schreibe(_Level.S2, methode, pfad, wert, ziel=uuid)
         t0 = time.monotonic()
         while True:
             zurueck = self._t("GET", pfad, None)
@@ -445,16 +544,22 @@ class RewWorkspace:
         self._pruefe_meldungen(f"vor import {name}")
         vorher = self._bestand()
         roh = h.astype(">f4").tobytes()
-        self._t("POST", "/import/impulse-response-data", {
+        self._schreibe(_Level.S1, "POST", "/import/impulse-response-data", {
             "identifier": self.praefix + name, "startTime": 0.0, "sampleRate": int(fs), "splOffset": 0, "applyCal": False,
             "data": base64.b64encode(roh).decode()})
+        # REW liefert die IR bei normalised=false in "percent": bitgenau float32(h) * 100
+        # (live belegt an b156, 48/44,1 kHz, docs/belege/rew_rohdaten_b156_20261219.json).
+        # Der Identitaetsvergleich erwartet deshalb diese Werte, weiter exakt per SHA-256.
+        erwartet = (h.astype(np.float32) * _IR_PROZENT).astype(">f4").tobytes()
         uuid = self._neue_messung(vorher, f"import {name}", erwarteter_titel=self.praefix + name,
-                                  quelle=(hashlib.sha256(roh).digest(), int(fs)))
+                                  quelle=(hashlib.sha256(erwartet).digest(), int(fs)))
         self._pruefe_meldungen(f"import {name}")
         pk = int(np.argmax(np.abs(h)))
         self.setze(f"/measurements/{uuid}/ir-windows", {
             "leftWindowType": "Rectangular", "rightWindowType": "Rectangular",
-            "leftWindowWidthms": pk / fs * 1000, "rightWindowWidthms": (h.size - pk) / fs * 1000,
+            # Rechts bis zum letzten Sample: REW kuerzt laenger angeforderte Breiten auf (n - 1 - pk) / fs
+            # (live b156, docs/belege/rew_rohdaten_b156_20261219.json), das Ruecklesen wuerde sonst abweichen.
+            "leftWindowWidthms": pk / fs * 1000, "rightWindowWidthms": (h.size - 1 - pk) / fs * 1000,
             "refTimems": pk / fs * 1000, "addFDW": False, "addMTW": False}, "ir_fenster_setzen")
         return uuid
 
@@ -471,7 +576,8 @@ class RewWorkspace:
         body: dict[str, Any] = {"command": befehl}
         if parameter:
             body["parameters"] = parameter
-        self._t("POST", f"/measurements/{uuid}/command", body)
+        self._schreibe(_Level.S1 if erzeugt_messung else _Level.S2, "POST",
+                       f"/measurements/{uuid}/command", body, ziel=uuid)
         neu = None
         if erzeugt_messung:
             neu = self._neue_messung(vorher, befehl, erwarteter_titel=self.eigene[uuid] + "-MP")
@@ -487,7 +593,7 @@ class RewWorkspace:
             raise RewStepError(f"{befehl}: Zuordnung der EQ-Ableitung nicht belegt")
         self._pruefe_meldungen(f"vor {befehl}")
         self._pruefe_ziel(uuid, self._bestand())
-        self._t("POST", f"/measurements/{uuid}/eq/command", {"command": befehl})
+        self._schreibe(_Level.S2, "POST", f"/measurements/{uuid}/eq/command", {"command": befehl}, ziel=uuid)
         self._pruefe_meldungen(befehl)
         self._log("eq_befehl", uuid=uuid, befehl=befehl, neu=None)
         return None
@@ -500,6 +606,10 @@ class RewWorkspace:
         Verarbeitung erzeugt eine neue Messung und laesst die Eingaenge unveraendert).
         """
         self._erlaube_kennung(f"process:{name}")
+        if (not isinstance(uuids, list) or not uuids or not all(isinstance(u, str) for u in uuids)
+                or len(set(uuids)) != len(uuids)):
+            raise RewStepError("Prozess braucht eine nichtleere Liste eindeutiger UUIDs")
+        uuids = uuids.copy()
         eintraege = [e for e in self.profil.funktionen.values() if f"process:{name}" in e.get("kennungen", [])]
         lesend = all(e.get("eingang_unveraendert") is True for e in eintraege)
         for u in uuids:
@@ -508,8 +618,10 @@ class RewWorkspace:
             if u not in self.eigene:
                 self._log("fremde_eingabe", uuid=u, prozess=name)
         vorher = self._bestand()
+        for uuid in uuids:
+            self._pruefe_uuid(uuid, vorher)
         self._pruefe_meldungen(f"vor {name}")
-        antwort = self._t("POST", "/measurements/process-measurements",
+        antwort = self._schreibe(_Level.S1, "POST", "/measurements/process-measurements",
                           {"processName": name, "measurementUUIDs": uuids})
         # Z7: Nur das Ergebnis genau dieses Prozesses darf umbenannt und geloescht werden.
         pid = re.search(r"\bID \d+\b", str((antwort or {}).get("message", "")))
@@ -525,9 +637,11 @@ class RewWorkspace:
             self._pruefe_meldungen(name)
             time.sleep(self._warte_s)
         else:
+            self._merke_unklar_seit(vorher, name)
             raise RewStepError(f"{name}: kein passendes Prozessergebnis")
         ergebnisse = res.get("results")
         if not isinstance(ergebnisse, dict) or len(ergebnisse) != 1:
+            self._merke_unklar_seit(vorher, name)
             raise RewStepError(f"{name}: Prozessergebnis nicht eindeutig")
         neu = self._neue_messung(vorher, name, ergebnisindex=next(iter(ergebnisse)))
         self._pruefe_meldungen(name)
@@ -548,11 +662,13 @@ class RewWorkspace:
         self._pruefe_uuid(uuid, self._bestand())
         if uuid in self._quellen:
             self._pruefe_ir(uuid, self._quellen[uuid])
-        self._t("DELETE", f"/measurements/{uuid}", None)
-        self.eigene.pop(uuid, None)
-        self._quellen.pop(uuid, None)
+        self._schreibe(_Level.S2, "DELETE", f"/measurements/{uuid}", None, ziel=uuid)
+        # Abnahme l (externer Befund 19.12.): Eigentum erst nach bestaetigter Loeschung aufgeben;
+        # sonst geht der Nachweis verloren, wenn REW die Messung behaelt oder die Liste nicht lesbar ist.
         if any(str(m.get("uuid")) == uuid for m in self._liste().values()):
             raise RewStepError(f"loeschen {uuid}: Messung noch vorhanden")
+        self.eigene.pop(uuid, None)
+        self._quellen.pop(uuid, None)
         self._log("geloescht", uuid=uuid)
         self._pruefe_meldungen("loeschen")
 

@@ -1,0 +1,412 @@
+{
+ "zweck": "Rohdaten- und Verhaltensprüfung REW 5.40 Beta 156 nach Update von b154 (#233 G4), bekannte Wahrheit",
+ "datum": "2026-12-19",
+ "rew_version": "5.40 Beta 156 API 0.9.9",
+ "methode": "direkte HTTP-Anfragen außerhalb Spatial; synthetische IRs per API importiert (applyCal false, splOffset 0, startTime 0), zurückgelesen, verglichen, gelöscht; REW vorher/nachher leer",
+ "schnittstelle": "doc.json und alle Befehlslisten bitgenau gleich zu b154 (384 Pfade, 608 Operationen, Definitionen); pruefe_stand: ok=False nur wegen Versionswechsel",
+ "ir_rueckweg": {
+  "befund": "normalised=false liefert unit 'percent' mit Werten bitgenau float32(h)*float32(100), bei 48000 und 44100 Hz; Länge und t=0 unverändert; normalised=true Peak 1,0",
+  "folge": "RewWorkspace._pruefe_ir verglich SHA-256 mit float32(h) -> jeder Live-Import wäre gescheitert; Fix erwartet float32(h)*100"
+ },
+ "fr_gegen_fft": {
+  "N_fft": 131072,
+  "punkte": 65520,
+  "offset_db": -3.0103000599065677,
+  "p95_abw_db": 2.926757705079546e-06,
+  "max_abw_db": 7.177893033194493e-05,
+  "phase_rms_grad": 1.1903004965887996e-05,
+  "phase_max_grad": 0.00046855898559524045,
+  "frequenzraster_exakt": true,
+  "befund": "FR (smoothing=None) = FFT der IR auf N=131072 (Fenster schneiden nicht), Betrag p95 3e-6 dB, Phase RMS 1e-5 Grad, konstanter Pegelversatz -3,0103 dB (Faktor 1/2 Leistung)"
+ },
+ "fenster": {
+  "leftWindowType": "Tukey 0.25",
+  "rightWindowType": "Tukey 0.25",
+  "leftWindowWidthms": 10.0,
+  "rightWindowWidthms": 160.64583333333331,
+  "refTimems": 10.0,
+  "addFDW": false,
+  "addMTW": false
+ },
+ "ir_detail": {
+  "meta": {
+   "unit": "percent",
+   "startTime": 0.0,
+   "sampleInterval": 2.0833333333333333e-05,
+   "sampleRate": 48000.0,
+   "timingReference": "Keine Timing-Referenz"
+  },
+  "laenge": [
+   8192,
+   8192
+  ],
+  "t0_index": 0,
+  "skalierung": 99.99998922699301,
+  "max_abw_rel": 1.0773008152220598e-07,
+  "bitgenau": false,
+  "rest_ausserhalb_max": 0.0
+ },
+ "verhalten_wie_b154": {
+  "get_liste": {
+   "pfade": 60,
+   "alle_200": true,
+   "abweichend": {}
+  },
+  "fr": {
+   "meta_none": {
+    "unit": "SPL",
+    "smoothing": "None",
+    "startFreq": 5.859375,
+    "freqStep": 0.3662109076976776
+   },
+   "nach_smooth_identisch": true,
+   "ohne_param_nach_smooth": {
+    "unit": "SPL",
+    "smoothing": "1/6",
+    "startFreq": 5.859375,
+    "ppo": 96
+   }
+  },
+  "gd": {
+   "meta_none": {
+    "unit": "s",
+    "smoothing": "None",
+    "startFreq": 5.859375,
+    "freqStep": 0.3662109076976776
+   },
+   "ohne_param_neu_importiert": {
+    "unit": "s",
+    "smoothing": "None",
+    "startFreq": 5.859375,
+    "freqStep": 0.3662109076976776
+   },
+   "nach_smooth_identisch": true,
+   "ohne_param_nach_smooth": {
+    "unit": "s",
+    "smoothing": "1/6",
+    "startFreq": 5.859375,
+    "ppo": 96
+   },
+   "vergleich_phase_ms": {
+    "median_rew": 9.999060072004795,
+    "median_phase": 9.99901701742445,
+    "max_abw": 0.030657108055720528
+   }
+  },
+  "rt60_abweichungen_zu_b154": 0,
+  "rt60_63Hz_terz_DR25": {
+   "EDT": 14.677288485628864,
+   "T20": 10.185456827176598,
+   "T30": 9.515378341012699,
+   "Topt": 15.507825447412307
+  }
+ },
+ "glaettung": "REW-Glättungswerte = Positivliste (11); FR und GD ohne Parameter melden in jedem Zustand dieselbe Glättung; smoothing=None immer linear/None. Standardglättung neuer Messungen nur in GUI, nicht prüfbar (steht auf None)",
+ "process_smooth": {
+  "post": [
+   200,
+   "{\n  \"message\": \"Smooth ID 13 completed\"\n}"
+  ],
+  "process_result": {
+   "processName": "Smooth ID 13",
+   "message": "Completed"
+  },
+  "anzahl_messungen": 1,
+  "ohne_param": {
+   "unit": "SPL",
+   "smoothing": "1/6",
+   "startFreq": 5.859375,
+   "ppo": 96
+  },
+  "none_unveraendert": true,
+  "befund": "process-measurements Smooth: HTTP 200 synchron, Messung erhält 1/6, keine neue Messung, smoothing=None unverändert"
+ },
+ "ir_fenster": {
+  "auto": {
+   "leftWindowType": "Tukey 0.25",
+   "rightWindowType": "Tukey 0.25",
+   "leftWindowWidthms": 6.249999999999999,
+   "rightWindowWidthms": 164.39583333333331,
+   "refTimems": 6.249999999999999,
+   "addFDW": false,
+   "addMTW": false
+  },
+  "post": [
+   200,
+   "{\n  \"message\": \"Update processed\"\n}"
+  ],
+  "zurueck": {
+   "leftWindowType": "Rectangular",
+   "rightWindowType": "Rectangular",
+   "leftWindowWidthms": 6.249999999999999,
+   "rightWindowWidthms": 164.39583333333331,
+   "refTimems": 6.25,
+   "addFDW": false,
+   "addMTW": false
+  },
+  "zurueck_gleich": false,
+  "rechteck_p95_db": 3.910120612182766e-06,
+  "rechteck_offset_db": -3.0103000648622604,
+  "kurz_zurueck": {
+   "leftWindowType": "Rectangular",
+   "rightWindowType": "Rectangular",
+   "leftWindowWidthms": 6.249999999999999,
+   "rightWindowWidthms": 10.0,
+   "refTimems": 6.25,
+   "addFDW": false,
+   "addMTW": false
+  },
+  "kurz_p95_db_gegen_abgeschnitten": 3.804079592173437e-06,
+  "kurz_p95_db_gegen_voll": 11.670370325289385,
+  "kurz_freqStep": 0.3662109076976776,
+  "rew_danach": {},
+  "befund": "POST ir-windows 200; Rechteck über ganze IR -> FR = FFT der IR (p95 4e-6 dB); rechts 10 ms -> FR = FFT der bei 10 ms abgeschnittenen IR (p95 4e-6 dB, gegen volle IR 11,7 dB). REW kürzt rechte Breite auf verfügbare Länge (-1 Sample) und rundet refTime auf das Sample; Import setzt Automatik-Fenster Tukey 0.25"
+ },
+ "spatial_live_E2": {
+  "profil": "5.40 Beta 156 API 0.9.9",
+  "import_identitaet_fenster_ok": true,
+  "fenster": {
+   "leftWindowType": "Rectangular",
+   "rightWindowType": "Rectangular",
+   "leftWindowWidthms": 2.0833333333333335,
+   "rightWindowWidthms": 83.22916666666666,
+   "refTimems": 2.0833333333333335,
+   "addFDW": false,
+   "addMTW": false
+  },
+  "fr_glaettung": "None",
+  "titel": [
+   "[SPATIAL LIVE-E2] Sonde"
+  ],
+  "rest_nach_ende": [],
+  "rew_danach": {},
+  "befund": "RewWorkspace.import_ir live an b156 (Profil rew_5_40_b156.json per Version gewählt): Import, IR-Identität (percent), Rechteckfenster bis letztes Sample, Rücklesen, FR None; Aufräumen beim Ende. Vorher zwei Live-Blocker gefunden: rechte Fensterbreite +1 Sample, UUID-Kennungen fehlten im Profil"
+ },
+ "instanzen": {
+  "version": {
+   "http://127.0.0.1:4735": {
+    "message": "5.40 Beta 156 API 0.9.9"
+   },
+   "http://127.0.0.1:4736": {
+    "message": "5.40 Beta 156 API 0.9.9"
+   }
+  },
+  "vorher": {
+   "http://127.0.0.1:4735": {},
+   "http://127.0.0.1:4736": {}
+  },
+  "nach_import_in_4736": {
+   "http://127.0.0.1:4735": [],
+   "http://127.0.0.1:4736": [
+    "OPUS-INSTANZ2"
+   ]
+  },
+  "eingang": {
+   "http://127.0.0.1:4735": {
+    "device": "Standardgerät"
+   },
+   "http://127.0.0.1:4736": {
+    "device": "Standardgerät"
+   }
+  },
+  "danach": {
+   "http://127.0.0.1:4735": {},
+   "http://127.0.0.1:4736": {}
+  },
+  "spec_gleich": true,
+  "befund": "zweite Instanz (per Explorer gestartet) erhält Port 4736, erste behält 4735; Messungslisten getrennt, Version und doc.json gleich. Spatial spricht fest 4735 an = zuerst gestartete Instanz"
+ },
+ "sicherung_mdat": {
+  "befund": "POST /measurements/command 'Save all' [Pfad] synchron 200, Datei geschrieben; 'Load' [Pfad] asynchron 202. Rundweg bitgenau: UUID, IR (normalised=false), startTime, Fenster, FR, Notizen. Load fügt hinzu (ersetzt nicht): zweimal geladen = Messungen mit gleicher UUID (GET je UUID liefert eine davon). Nur in leere REW-Sitzung laden. Test an Instanz 4736 mit eigenen Testdaten.",
+  "save": [
+   200,
+   "{\n  \"message\": \"Saved all measurements\"\n}"
+  ],
+  "load": [
+   202,
+   "{\n  \"message\": \"Load ID 4 in progress\"\n}"
+  ],
+  "vergleich": {
+   "OPUS-S1": {
+    "uuid": true,
+    "ir_sha": true,
+    "startTime": true,
+    "fenster": true,
+    "fr_sha": true,
+    "notes": true
+   },
+   "OPUS-S2": {
+    "uuid": true,
+    "ir_sha": true,
+    "startTime": true,
+    "fenster": true,
+    "fr_sha": true,
+    "notes": true
+   }
+  },
+  "doppelladen": {
+   "nach_load_1": {
+    "1": [
+     "OPUS-S1",
+     "b504770c-a21e-40f0-be33-54d4a8e6364c"
+    ],
+    "2": [
+     "OPUS-S2",
+     "6e7a4fc4-3a17-4814-9b1c-bfcc3a6ba44e"
+    ]
+   },
+   "nach_load_2": {
+    "1": [
+     "OPUS-S1",
+     "b504770c-a21e-40f0-be33-54d4a8e6364c"
+    ],
+    "2": [
+     "OPUS-S2",
+     "6e7a4fc4-3a17-4814-9b1c-bfcc3a6ba44e"
+    ],
+    "3": [
+     "OPUS-S1",
+     "b504770c-a21e-40f0-be33-54d4a8e6364c"
+    ],
+    "4": [
+     "OPUS-S2",
+     "6e7a4fc4-3a17-4814-9b1c-bfcc3a6ba44e"
+    ]
+   },
+   "uuid_doppelt": true,
+   "get_doppelte_uuid": [
+    200,
+    "{\n  \"title\": \"OPUS-S1\",\n  \"notes\": \"Opus Notiz 19.12.\",\n  \"date\": \"2026-Dez.-19 13:57:37\",\n  \"uuid\": \"b504770c-a21e-40f0-be33-54d4a8e6364c\",\n  \"contai"
+   ],
+   "rest_nach_loeschen_je_uuid": {},
+   "danach": {}
+  },
+  "datei_bytes": 2246412
+ },
+ "rms_average": {
+  "befund": "process-measurements 'RMS average' 202 asynchron, Ergebnis in process-result results (neue UUID). Mittel = energetisch 10*log10(mean(10^(L/10))) der ungeglätteten FR der Eingänge (3 importierte IRs, Rechteckfenster): p95 1,0e-4 dB, max 5,7e-4 dB; gegen Betragsmittel p95 1,9 dB (trennscharf). Raster des Mittels beginnt 16 Bins später (11,72 Hz), FR ohne Parameter = None. Eingänge unverändert (IR, FR, Fenster). Mittelwert hat KEINE IR (GET impulse-response und ir-windows -> HTTP 400 'does not have an impulse response'); ebenso importierte Frequenzgänge.",
+  "post": [
+   202,
+   "{\n  \"message\": \"RMS average ID 10 in progress\"\n}"
+  ],
+  "process_result": {
+   "processName": "RMS average ID 10",
+   "message": "Completed"
+  },
+  "results": {
+   "4": {
+    "New measurement": "RMS-Mittelwert 1",
+    "UUID": "c6963708-0ace-4547-bc10-fc5e94b31ee5"
+   }
+  },
+  "eingaenge_unveraendert": true,
+  "avg_ir_status": 400,
+  "vergleich": {
+   "eingang_raster": [
+    [
+     5.859375,
+     0.3662109076976776,
+     65520
+    ],
+    [
+     5.859375,
+     0.3662109076976776,
+     65520
+    ],
+    [
+     5.859375,
+     0.3662109076976776,
+     65520
+    ]
+   ],
+   "mittel_raster": [
+    11.71875,
+    0.3662109076976776,
+    65503
+   ],
+   "energetisch_p95_db": 0.000101482581042589,
+   "energetisch_max_db": 0.0005739579002881356,
+   "gegen_betragsmittel_p95_db": 1.9235276849341643,
+   "danach": {}
+  },
+  "ohne_ir": {
+   "avg_post": [
+    202,
+    "{\n  \"message\": \"RMS average ID 3 in progress\"\n}"
+   ],
+   "fr_import": [
+    202,
+    "{\n  \"message\": \"Import frequency response ID 4 in progress\"\n}"
+   ],
+   "T1": {
+    "ir_status": 200,
+    "ir_kurz": {
+     "unit": "percent",
+     "startTime": 0.0,
+     "sampleInterval": 2.0833333333333333e-05,
+     "sampleRate": 48000.0,
+     "timingReference": "Keine Timing-Referenz"
+    },
+    "fenster_status": 200,
+    "fenster": "{\n  \"leftWindowType\": \"Tukey 0.25\",\n  \"rightWindowType\": \"Tukey 0.25\",\n  \"leftWindowWidthms\": 2.0833333333333335,\n  \"rig"
+   },
+   "T2": {
+    "ir_status": 200,
+    "ir_kurz": {
+     "unit": "percent",
+     "startTime": 0.0,
+     "sampleInterval": 2.0833333333333333e-05,
+     "sampleRate": 48000.0,
+     "timingReference": "Keine Timing-Referenz"
+    },
+    "fenster_status": 200,
+    "fenster": "{\n  \"leftWindowType\": \"Tukey 0.25\",\n  \"rightWindowType\": \"Tukey 0.25\",\n  \"leftWindowWidthms\": 2.0833333333333335,\n  \"rig"
+   },
+   "RMS-Mittelwert 1": {
+    "ir_status": 400,
+    "ir_kurz": "{\n  \"message\": \"RMS-Mittelwert 1 at index 3 uuid cee59344-e7cd-4d86-b4cf-7e04d64794d1 does not have an impulse response\"\n}",
+    "fenster_status": 400,
+    "fenster": "{\n  \"message\": \"RMS-Mittelwert 1 at index 3 uuid cee59344-e7cd-4d86-b4cf-7e04d64794d1 does not have an impulse response\""
+   },
+   "fr": {
+    "ir_status": 400,
+    "ir_kurz": "{\n  \"message\": \"fr at index 4 uuid 81c3b275-f813-4659-8a8d-5778659e9d2d does not have an impulse response\"\n}",
+    "fenster_status": 400,
+    "fenster": "{\n  \"message\": \"fr at index 4 uuid 81c3b275-f813-4659-8a8d-5778659e9d2d does not have an impulse response\"\n}"
+   }
+  }
+ },
+ "umbenennen": {
+  "[SPATIAL T] Neu": {
+   "status": 200,
+   "zurueck": "[SPATIAL T] Neu",
+   "gleich": true,
+   "laenge": [
+    15,
+    15
+   ]
+  },
+  "xxxxxxxxxxxxxxxxxxxx": {
+   "status": 200,
+   "zurueck": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "gleich": true,
+   "laenge": [
+    60,
+    60
+   ]
+  },
+  "Ä Ö ü ß – 1/6": {
+   "status": 200,
+   "zurueck": "Ä Ö ü ß – 1/6",
+   "gleich": true,
+   "laenge": [
+    13,
+    13
+   ]
+  },
+  "ir_unveraendert": true,
+  "uuid_gleich": true,
+  "danach": {},
+  "befund": "PUT /measurements/{uuid} {title} 200; Titel exakt zurück (auch 60 Zeichen, Umlaute, Gedankenstrich, Schrägstrich), IR und UUID unverändert; keine Kürzung über die API"
+ }
+}

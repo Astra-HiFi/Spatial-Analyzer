@@ -1,0 +1,525 @@
+{
+ "werkzeug": "REW",
+ "version": "5.40 Beta 156 API 0.9.9",
+ "stand": "2026-12-19",
+ "hinweis": "Status 'belegt' setzt nur eine unabhaengige Validierung ausserhalb von Spatial. Spatial schreibt sich nie selbst 'belegt'. Bei anderer REW-Version gilt jede Funktion als 'unbelegt'. b156 (19.12.2026, Opus): nur Funktionen mit neuem b156-Beleg sind belegt; an b154 belegte, nicht neu gepr\u00fcfte Funktionen sind unbelegt (Schnittstelle bitgenau gleich ist kein Verhaltensbeleg).",
+ "funktionen": {
+  "fr_abruf_ohne_parameter": {
+   "status": "belegt",
+   "zugriff": "GET /measurements/{id}/frequency-response ohne ppo/smoothing",
+   "datengrundlage": "Kurve im aktuellen Zustand der Messung; bei Import mit Rechteckfenster linear 0,3662 Hz ungeglaettet",
+   "pflichtzustand": "keine Abrufparameter; Glaettungszustand der Messung protokollieren",
+   "fallen": [],
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; ohne Parameter: frisch None/linear, nach Smooth Gl\u00e4ttung der Messung mit ppo 96",
+   "kennungen": [
+    "path:GET /measurements/{id}/frequency-response"
+   ]
+  },
+  "fr_abruf_mit_ppo": {
+   "status": "gesperrt",
+   "zugriff": "GET /measurements/{id}/frequency-response?ppo=N",
+   "datengrundlage": "ppo-Raster mit erzwungener Glaettung; bei bereits geglaetteten abgeleiteten Messungen zusaetzliche 1/48-Glaettung",
+   "pflichtzustand": "-",
+   "fallen": [
+    "doppelte 1/48-Glaettung beim Abruf eines RMS-Mittels (bis 1,17 dB)",
+    "ppo=48 liefert still 1/24-Glaettung"
+   ],
+   "beleg": "externe Validierung 13.12.2026",
+   "kennungen": [
+    "path:GET /measurements/{id}/frequency-response"
+   ]
+  },
+  "ir_import": {
+   "status": "belegt",
+   "zugriff": "POST /import/impulse-response-data",
+   "datengrundlage": "IR float32 big-endian, Fenster explizit rechteckig ueber die ganze IR, refTime an der Spitze",
+   "pflichtzustand": "Einheit vorab festlegen und am Betrag gegen eigene DTFT pruefen; Fenster nach dem Import explizit setzen",
+   "fallen": [
+    "Einheit 'percent' wirkt als Faktor 100 (+40 dB)",
+    "Standardfenster nach Import Tukey 0,25 / 500 ms"
+   ],
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; Import bei 48 und 44,1 kHz, R\u00fcckweg bitgenau float32(h)*100, t=0 und L\u00e4nge unver\u00e4ndert",
+   "kennungen": [
+    "path:POST /import/impulse-response-data"
+   ]
+  },
+  "rms_average": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/process-measurements processName 'RMS average'",
+   "datengrundlage": "geladene mdat: energetisches Mittel der 1/48-geglaetteten ppo96-Kurven, gespeichert ppo96; importierte IRs: linear, ungeglaettet",
+   "pflichtzustand": "Abruf ohne ppo; nach Fenster-/Kalibrieraenderung der Eingaenge neu bilden",
+   "fallen": [
+    "statische Momentaufnahme: folgt spaeteren Fensteraenderungen nicht",
+    "Ergebnis hat keine IR (impulse-response/ir-windows -> HTTP 400); Raster beginnt 16 Bins spaeter als die Eingaenge"
+   ],
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736, 3 synthetische IRs mit Rechteckfenster): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; energetisches Mittel p95 1e-4 dB, Eingaenge unveraendert",
+   "kennungen": [
+    "process:RMS average"
+   ],
+   "eingang_unveraendert": true
+  },
+  "vector_average_gefenstert": {
+   "status": "gesperrt",
+   "zugriff": "POST /measurements/process-measurements processName 'Vector average'",
+   "datengrundlage": "-",
+   "pflichtzustand": "-",
+   "fallen": [
+    "bekannter Fehler bei gefensterten Eingaengen (Issue #119)"
+   ],
+   "beleg": "Issue #119",
+   "kennungen": [
+    "process:Vector average"
+   ]
+  },
+  "smooth_befehl": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Smooth','parameters':{'smoothing':...}}",
+   "datengrundlage": "aendert die Messung selbst; danach ppo96-Raster mit der gewaehlten Glaettung; 'None' stellt das lineare Raster wieder her",
+   "pflichtzustand": "nur an eigenen Messungen; Zustand am Inhalt pruefen, nicht am Feld 'smoothing'",
+   "fallen": [
+    "Feld 'smoothing' der Antwort spiegelt bei Abruf mit Parameter nur die Anfrage"
+   ],
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; mcmd:Smooth (202 asynchron) und process:Smooth (200 synchron) setzen die Messungsgl\u00e4ttung, keine neue Messung, smoothing=None unver\u00e4ndert",
+   "kennungen": [
+    "mcmd:Smooth",
+    "process:Smooth"
+   ]
+  },
+  "match_target": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/eq/command {'command':'Match target'}",
+   "datengrundlage": "Frequenzantwort im aktuellen Glaettungszustand der Messung; Ziel = target-level fest und ungerundet im Match-Bereich",
+   "pflichtzustand": "Glaettung zum Befehlszeitpunkt protokollieren; target-settings und target-level je Messung setzen und zuruecklesen; Filterliste vorher leer; REW-Warnungen protokollieren",
+   "fallen": [
+    "Warnungen zu Zielpegel/Lautsprechertyp sind Plausibilitaetshinweise, keine Fehler",
+    "an b154 belegt (externe Validierung 13.12.2026 (Reproduktion 18/18, deterministisch)); an b156 nicht neu gepr\u00fcft"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "eq:Match target"
+   ]
+  },
+  "generate_predicted_measurement": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/eq/command {'command':'Generate predicted measurement'}",
+   "datengrundlage": "Uebereinstimmung mit eigener Rechnung 0,008 dB beobachtet (nur Bericht)",
+   "pflichtzustand": "nur mit eigener Nachrechnung verwenden",
+   "fallen": [],
+   "beleg": "-",
+   "kennungen": [
+    "eq:Generate predicted measurement"
+   ]
+  },
+  "align_spl": {
+   "status": "gesperrt",
+   "zugriff": "POST /measurements/process-measurements processName 'Align SPL'",
+   "datengrundlage": "-",
+   "pflichtzustand": "-",
+   "fallen": [
+    "Abgleich gegen eigene Rechnung nur 1 von 4 bestanden"
+   ],
+   "beleg": "externe Validierung 12.12.2026",
+   "kennungen": [
+    "process:Align SPL"
+   ]
+  },
+  "rt60": {
+   "status": "gesperrt",
+   "zugriff": "GET /measurements/{id}/rt60",
+   "datengrundlage": "-",
+   "pflichtzustand": "-",
+   "fallen": [
+    "HTTP 500 bei Teilband-IRs",
+    "Terzbaender im Bass nicht reproduzierbar"
+   ],
+   "beleg": "externe Pruefung 07.12.2026",
+   "kennungen": [
+    "path:GET /measurements/{id}/rt60",
+    "mcmd:Generate RT60"
+   ]
+  },
+  "minimum_phase_version": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Minimum phase version','parameters':{'append lf tail':b,'append hf tail':b,'include cal':b,'replicate data':b}}",
+   "datengrundlage": "lineares Raster (0,3662 Hz, ohne Glaettung) der Messung im Fensterzustand zum Bildungszeitpunkt; Ergebnis exakt minimalphasig (Phase <= 0,001 Grad gegen analytische Wahrheit), Betrag gleich Original; neue Messung '<Titel>-MP', refTime 0",
+   "pflichtzustand": "parameters: append lf tail, append hf tail, include cal, replicate data = false; Fenster vorher setzen und zuruecklesen; Abruf linear ohne ppo; Original bleibt unveraendert (IR-SHA geprueft)",
+   "fallen": [
+    "alle vier Parameter Pflicht, sonst HTTP 400 ohne Wirkung",
+    "'Generate minimum phase' erzeugt keine neue Messung (wirkt vermutlich an der Messung selbst) - nie an Anwenderdaten",
+    "Gruppenlaufzeit (/group-delay) ist die zentrale Differenz der Phase: an schmalen Resonanzen bis 0,13 ms von der exakten GD entfernt; Rasterweite angeben",
+    "an b154 belegt (externe Kontrollinstanz, Pruefung MP-DG v2 vom 13.12.2026 (synthetische Vollband-Sonden, 48 kHz): K1 erfuellt, determini); an b156 nicht neu gepr\u00fcft"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "mcmd:Minimum phase version"
+   ],
+   "eingang_unveraendert": true
+  },
+  "rew_meldungen": {
+   "status": "belegt",
+   "zugriff": "GET /application/warnings, GET /application/errors",
+   "datengrundlage": "Listen je REW-Sitzung; API-Fehlerantworten erscheinen dort nicht",
+   "pflichtzustand": "vor und nach jedem Schritt lesen, neue Eintraege protokollieren; neuer Fehler macht den Schritt ungueltig",
+   "fallen": [],
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; /application/warnings und /errors HTTP 200",
+   "kennungen": [
+    "path:GET /application/warnings",
+    "path:GET /application/errors"
+   ]
+  },
+  "uuid": {
+   "status": "belegt",
+   "zugriff": "Feld uuid der Messung",
+   "datengrundlage": "nur Sitzungsschluessel; mdat 5.20 ohne UUID erhaelt je Laden neue",
+   "pflichtzustand": "dauerhafte Identitaet nur ueber Quelldaten-Hash plus Merkmale, je Sitzung neu validieren",
+   "fallen": [
+    "UUID als Daueridentitaet verwenden"
+   ],
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; alle Zugriffe je UUID",
+   "kennungen": []
+  },
+  "eq_einstellungen": {
+   "status": "unbelegt",
+   "zugriff": "POST /eq/match-target-settings, /eq/configurable-equaliser, /eq/default-equaliser, /eq/default-target-settings, /eq/default-target-level",
+   "datengrundlage": "globale EQ-Einstellungen; POST(GET) mit Ruecklesen fuer alle 5 Pfade identisch",
+   "pflichtzustand": "vorher sichern, nachher wiederherstellen und zuruecklesen",
+   "fallen": [
+    "an b154 belegt (externe Validierung 13.12.2026 (Probelauf und Wiederherstellung)); an b156 nicht neu gepr\u00fcft"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /eq/match-target-settings",
+    "path:POST /eq/configurable-equaliser",
+    "path:POST /eq/default-equaliser",
+    "path:POST /eq/default-target-settings",
+    "path:POST /eq/default-target-level"
+   ]
+  },
+  "messung_zielwerte": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/target-settings, /measurements/{id}/target-level",
+   "datengrundlage": "Zielform und Zielpegel je Messung, ungerundet uebernommen",
+   "pflichtzustand": "nach dem Setzen zuruecklesen",
+   "fallen": [
+    "nicht gesetzte Felder kommen aus default-target-settings (Roll-off, Cutoff)",
+    "an b154 belegt (externe Validierung 13.12.2026); an b156 nicht neu gepr\u00fcft"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /measurements/{id}/target-settings",
+    "path:POST /measurements/{id}/target-level"
+   ]
+  },
+  "ir_fenster_setzen": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/{id}/ir-windows",
+   "datengrundlage": "Fenster wirkt auf lineare und ppo-Kurven; RMS-Mittel folgen nicht (Momentaufnahme)",
+   "pflichtzustand": "nach dem Setzen zuruecklesen",
+   "fallen": [
+    "REW kuerzt die rechte Breite auf die verfuegbare IR-Laenge (-1 Sample) und rundet refTime auf das Sample: Rueckleseabgleich mit Toleranz 1 Sample"
+   ],
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 mit synthetischer IR: docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; Rechteck ganz = FFT der IR, rechts 10 ms = FFT der abgeschnittenen IR (p95 4e-6 dB); UUID-Pfade POST/GET ir-windows und GET impulse-response?normalised=false live per UUID aufgerufen",
+   "kennungen": [
+    "path:POST /measurements/{id}/ir-windows",
+    "path:POST /measurements/{uuid}/ir-windows",
+    "path:GET /measurements/{uuid}/ir-windows",
+    "path:GET /measurements/{uuid}/impulse-response?normalised=false"
+   ]
+  },
+  "filter_schreiben": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/filters",
+   "datengrundlage": "Filterliste der Messung; massgeblich sind die zurueckgelesenen Werte",
+   "pflichtzustand": "nach dem Schreiben zuruecklesen",
+   "fallen": [
+    "an b154 belegt (externe Validierung 13.12.2026); an b156 nicht neu gepr\u00fcft"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /measurements/{id}/filters"
+   ]
+  },
+  "messung_loeschen": {
+   "status": "belegt",
+   "zugriff": "DELETE /measurements/{uuid}",
+   "datengrundlage": "entfernt genau die adressierte Messung",
+   "pflichtzustand": "nur eigene Messungen, Adressierung per UUID",
+   "fallen": [
+    "Index verschiebt sich nach dem Loeschen"
+   ],
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; DELETE je UUID, REW danach leer",
+   "kennungen": [
+    "path:DELETE /measurements/{id}"
+   ]
+  },
+  "roomsim_einstellen": {
+   "status": "unbelegt",
+   "zugriff": "POST /roomsim/*",
+   "datengrundlage": "offen",
+   "pflichtzustand": "-",
+   "fallen": [],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /roomsim/room-size",
+    "path:POST /roomsim/absorptions",
+    "path:POST /roomsim/head-position",
+    "path:POST /roomsim/{src}/position",
+    "path:POST /roomsim/{src}/configuration",
+    "path:POST /roomsim/options"
+   ]
+  },
+  "messung_umbenennen": {
+   "status": "belegt",
+   "zugriff": "PUT /measurements/{uuid} {'title': ...}",
+   "datengrundlage": "aendert nur Name (und Notes); Ruecklesen per GET",
+   "pflichtzustand": "nur eigene Messungen; danach zuruecklesen",
+   "fallen": [],
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; Titel exakt zurueck, IR/UUID unveraendert",
+   "kennungen": [
+    "path:PUT /measurements/{id}"
+   ]
+  },
+  "messung_kopieren": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Response copy'}",
+   "datengrundlage": "offen: ob die Kopie IR, Fenster und Kalibrierung vollstaendig uebernimmt",
+   "pflichtzustand": "-",
+   "fallen": [],
+   "beleg": "-",
+   "kennungen": [
+    "mcmd:Response copy"
+   ],
+   "eingang_unveraendert": true
+  },
+  "messung_starten_api": {
+   "status": "gesperrt",
+   "zugriff": "POST /measure/command, POST /measure/level u. a. /measure/*",
+   "datengrundlage": "-",
+   "pflichtzustand": "Messung startet der Nutzer per Klick in REW; Spatial erkennt, liest und prueft die neue Messung",
+   "fallen": [
+    "HTTP 401 in REW ohne Pro-Lizenz: automatisierte Sweep-Messungen per API sind laut REW-API-Dokumentation eine Pro-Funktion",
+    "Ab Pro-Lizenz neu zu belegen (Pegel <= 85 dB SPL, Schutzoptionen)"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /measure/command",
+    "path:POST /measure/level"
+   ]
+  },
+  "excess_phase_version": {
+   "status": "unbelegt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Excess phase version','parameters':{...4 Pflichtparameter...}}",
+   "datengrundlage": "offen",
+   "pflichtzustand": "-",
+   "beleg": "-",
+   "fallen": [
+    "eigenes Fenster (Tukey 0,01) und eigenes Raster; Rasterversatz zum Original haengt von der IR-Laenge ab (4 bzw. 1 Bin)",
+    "Exzessphase stattdessen selbst rechnen: Gesamtphase minus REW-Minimalphase auf demselben linearen Raster"
+   ],
+   "kennungen": [
+    "mcmd:Excess phase version"
+   ],
+   "eingang_unveraendert": true
+  },
+  "generate_minimum_phase": {
+   "status": "gesperrt",
+   "zugriff": "POST /measurements/{id}/command {'command':'Generate minimum phase',...}",
+   "datengrundlage": "-",
+   "pflichtzustand": "-",
+   "beleg": "-",
+   "fallen": [
+    "erzeugt keine neue Messung, wirkt vermutlich an der Messung selbst - nie an Anwenderdaten"
+   ],
+   "kennungen": [
+    "mcmd:Generate minimum phase"
+   ]
+  },
+  "audio_ausgang_samplerate": {
+   "status": "unbelegt",
+   "zugriff": "POST /audio/java/output-device {'device': name}, POST /audio/samplerate {'value': Hz, 'unit': 'Hz'}",
+   "datengrundlage": "globale Audioeinstellungen; REW antwortet 202 und uebernimmt verzoegert (< 1,5 s)",
+   "pflichtzustand": "vorher sichern; nach dem Setzen bis 5 s zuruecklesen; am Ende wiederherstellen",
+   "fallen": [
+    "Bluetooth-Geraete koennen von REW selbst umgeschaltet werden (Neuverbindung): vor jeder Messung erneut pruefen",
+    "an b154 belegt (externe Kontrollinstanz 13.12.2026: Wechsel Ausgang JBL->Realtek->JBL und 48->44,1->48 kHz, zurueckgelesen und wiederher); an b156 nicht neu gepr\u00fcft"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /audio/java/output-device",
+    "path:POST /audio/samplerate"
+   ]
+  },
+  "audio_eingang_treiber": {
+   "status": "unbelegt",
+   "zugriff": "POST /audio/java/input-device, POST /audio/driver",
+   "datengrundlage": "offen: nur Schreiben des gleichen Werts angenommen (13.12.2026), kein Wechsel geprueft",
+   "pflichtzustand": "-",
+   "fallen": [],
+   "beleg": "-",
+   "kennungen": [
+    "path:POST /audio/java/input-device",
+    "path:POST /audio/driver"
+   ]
+  },
+  "eingangskalibrierung": {
+   "status": "unbelegt",
+   "zugriff": "PUT /audio/input-cal {calDataAllInputs: {calFilePath, ...}}",
+   "datengrundlage": "globale Eingangskalibrierung (Datei, dBFS bei 94 dB SPL)",
+   "pflichtzustand": "Methode PUT; vorher sichern, nachher wiederherstellen",
+   "fallen": [
+    "Kalibrierpfade stehen nicht in der .mdat, nur im MeasurementSummary (micCalPath)",
+    "an b154 belegt (externe Kontrollinstanz 13.12.2026 (Z7 T0: Pfad gesetzt, Wirkung belegt, zurueckgesetzt)); an b156 nicht neu gepr\u00fcft"
+   ],
+   "beleg": "-",
+   "kennungen": [
+    "path:PUT /audio/input-cal"
+   ]
+  },
+  "messeinstellungen_api": {
+   "status": "gesperrt",
+   "zugriff": "POST /measure/* (Einstellungen: level, sweep/configuration, protection-options, timing/*, number-of-repetitions, sweep/repetitions, measurement-mode, playback-mode, start-delay, naming, notes)",
+   "datengrundlage": "-",
+   "pflichtzustand": "Handgriff in der REW-Oberflaeche ansagen, danach per GET pruefen",
+   "fallen": [
+    "ohne REW Pro antworten alle /measure-Schreibpfade mit HTTP 401 (13 Pfade belegt 13.12.2026, Schreiben des gleichen Werts); Lesen (GET) funktioniert"
+   ],
+   "beleg": "externe Kontrollinstanz 13.12.2026 (schreibrechte_measure.json)",
+   "kennungen": [
+    "path:POST /measure/level",
+    "path:POST /measure/sweep/configuration",
+    "path:POST /measure/protection-options",
+    "path:POST /measure/timing/reference"
+   ]
+  },
+  "lesen_einstellungen_und_listen": {
+   "status": "belegt",
+   "zugriff": "GET auf Einstellungs-, Listen- und Befehlslistenpfade ohne UUID (Messkette, Messeinstellungen, EQ-Voreinstellungen, Messungsliste, selected-uuid, process-result, Befehlslisten)",
+   "datengrundlage": "Wert unveraendert wie von REW gemeldet; nur Provenienz und Bestand, keine Messdaten",
+   "pflichtzustand": "nur lesen; Werte nicht umdeuten",
+   "fallen": [
+    "ASIO-Pfade liefern HTTP 400, wenn REW nicht mit ASIO-Treiber laeuft (nicht aufgenommen)"
+   ],
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; alle 60 Pfade HTTP 200 wie b154 (Liste docs/belege/rew_get_live_20261219.json sha256 d2748b89bfda932aa4027000ac0ceac8ec75eec70047ce9a166d19d5ae53c929)",
+   "kennungen": [
+    "path:GET /alignment-tool/commands",
+    "path:GET /application/commands",
+    "path:GET /audio/configuration",
+    "path:GET /audio/driver",
+    "path:GET /audio/input-cal",
+    "path:GET /audio/input-distortion-compensation-polynomial",
+    "path:GET /audio/java/format",
+    "path:GET /audio/java/input-channel",
+    "path:GET /audio/java/input-device",
+    "path:GET /audio/java/output-channel",
+    "path:GET /audio/java/output-device",
+    "path:GET /audio/java/ref-output-channel",
+    "path:GET /audio/output-cal",
+    "path:GET /audio/output-distortion-compensation-polynomial",
+    "path:GET /audio/samplerate",
+    "path:GET /eq/commands",
+    "path:GET /eq/configurable-equaliser",
+    "path:GET /eq/default-equaliser",
+    "path:GET /eq/default-room-curve-settings",
+    "path:GET /eq/default-target-level",
+    "path:GET /eq/default-target-settings",
+    "path:GET /eq/match-target-settings",
+    "path:GET /generator/protection",
+    "path:GET /measure/align-individual-measurements",
+    "path:GET /measure/average-umikx-modules",
+    "path:GET /measure/between-measurements-delay",
+    "path:GET /measure/capture-noise-floor",
+    "path:GET /measure/commands",
+    "path:GET /measure/invert-second-output",
+    "path:GET /measure/level",
+    "path:GET /measure/lfe-minus-10-db",
+    "path:GET /measure/measurement-mode",
+    "path:GET /measure/no-overall-average",
+    "path:GET /measure/number-of-repetitions",
+    "path:GET /measure/play-dither-before-sweep",
+    "path:GET /measure/playback-mode",
+    "path:GET /measure/preserve-relative-timing",
+    "path:GET /measure/protection-options",
+    "path:GET /measure/sequential-channels",
+    "path:GET /measure/start-delay",
+    "path:GET /measure/sweep/configuration",
+    "path:GET /measure/sweep/repetitions",
+    "path:GET /measure/timing/offset",
+    "path:GET /measure/timing/reference",
+    "path:GET /measure/timing/reference/acoustic/trim",
+    "path:GET /measure/timing/reference/looback-cal/merge",
+    "path:GET /measure/timing/reference/none/tzero",
+    "path:GET /measure/timing/reference/wired/trim",
+    "path:GET /measure/use-group-averages",
+    "path:GET /measure/use-lfe-end-frequency",
+    "path:GET /measure/vector-average-individual-measurements",
+    "path:GET /measurements",
+    "path:GET /measurements/arithmetic-functions",
+    "path:GET /measurements/commands",
+    "path:GET /measurements/eq/commands",
+    "path:GET /measurements/process-commands",
+    "path:GET /measurements/process-result",
+    "path:GET /measurements/selected-uuid",
+    "path:GET /rta/distortion-configuration",
+    "path:GET /stepped-measurement/types"
+   ]
+  },
+  "lesen_messung": {
+   "status": "belegt",
+   "zugriff": "GET /measurements/{id}, /ir-windows, /impulse-response?normalised=true|false, /frequency-response?smoothing=None, /filters, /equaliser, /group-delay?smoothing=None",
+   "datengrundlage": "Metadaten, IR-Fenster, IR (normalised=true Peak 1,0; false unnormiert), FR ungeglaettet linear (smoothing=None, unabhaengig von der in REW gesetzten Glaettung), EQ/Filter als Provenienz",
+   "pflichtzustand": "normalised immer ausdruecklich senden; FR und GD immer mit smoothing=None, Antwort muss smoothing 'None' und freqStep melden (Client prueft)",
+   "fallen": [
+    "Ohne Parameter liefert REW die in der Messung eingestellte Glaettung (belegt 19.12.: nach Smooth 1/6 ppo 96 statt linear)"
+   ],
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; IR-R\u00fcckweg normalised=false = float32(h)*100 ('percent'), FR smoothing=None = FFT der IR (p95 3e-6 dB), GD wie b154",
+   "kennungen": [
+    "path:GET /measurements/{id}",
+    "path:GET /measurements/{id}/ir-windows",
+    "path:GET /measurements/{id}/impulse-response?normalised=false",
+    "path:GET /measurements/{id}/impulse-response?normalised=true",
+    "path:GET /measurements/{id}/frequency-response?smoothing=None",
+    "path:GET /measurements/{id}/filters",
+    "path:GET /measurements/{id}/equaliser",
+    "path:GET /measurements/{id}/group-delay?smoothing=None"
+   ]
+  },
+  "lesen_messung_befehlsliste": {
+   "status": "unbelegt",
+   "zugriff": "GET /measurements/{id}/commands (Werkzeugerkennung)",
+   "datengrundlage": "Befehlsliste einer Messung",
+   "pflichtzustand": "-",
+   "fallen": [],
+   "beleg": "-",
+   "kennungen": [
+    "path:GET /measurements/{id}/commands"
+   ]
+  },
+  "sicherung_speichern": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/command {command: 'Save all', parameters: [Pfad]}",
+   "datengrundlage": "alle Messungen der Sitzung als .mdat; Rundweg bitgenau (UUID, IR, Fenster, FR, Notizen)",
+   "pflichtzustand": "synchron (200); danach Datei vorhanden pruefen",
+   "fallen": [
+    "Pfad als Windows-Pfad; ueberschreibt vorhandene Datei vermutlich ungefragt (nicht geprueft): nur neue Dateinamen verwenden"
+   ],
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736, eigene Testdaten): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34",
+   "kennungen": [
+    "mscmd:Save all"
+   ]
+  },
+  "sicherung_laden": {
+   "status": "belegt",
+   "zugriff": "POST /measurements/command {command: 'Load', parameters: [Pfad]}",
+   "datengrundlage": "fuegt die Messungen der Datei mit ihren gespeicherten UUIDs hinzu",
+   "pflichtzustand": "asynchron (202); nur in leere REW-Sitzung; danach UUIDs eindeutig pruefen",
+   "fallen": [
+    "ersetzt nicht, fuegt hinzu: dieselbe Datei zweimal = Messungen mit gleicher UUID",
+    "mdat aus REW 5.20 ohne UUID erhaelt je Laden neue UUIDs (b154-Befund)"
+   ],
+   "beleg": "Opus 19.12.2026, extern an REW 5.40 Beta 156 (Instanz 4736, eigene Testdaten): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34",
+   "kennungen": [
+    "mscmd:Load"
+   ]
+  }
+ }
+}
