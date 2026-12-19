@@ -157,3 +157,33 @@ class TestSimulateMultiPositionPreview:
         r_complex = np.ones(2, dtype=np.complex128)
         with pytest.raises(ValueError):
             simulate_multi_position_preview(freq, ["a"], l_complex, r_complex, [], [], fs=48000.0)
+
+
+class TestNichtEndlicheParameter:
+    """Befund Astra 18.12.: NaN/Inf/bool in fc, q, gain_db und fs duerfen keine NaN-Koeffizienten liefern."""
+
+    @pytest.mark.parametrize("feld", ["fc", "q", "gain_db"])
+    @pytest.mark.parametrize("wert", [float("nan"), float("inf"), float("-inf"), True, "100"])
+    def test_filterparameter(self, feld, wert):
+        kwargs = {"type": "peq", "fc": 100.0, "gain_db": -3.0, "q": 2.0, feld: wert}
+        with pytest.raises(ValueError, match=feld):
+            PeakingFilter(**kwargs)
+
+    @pytest.mark.parametrize("fs", [float("nan"), float("inf"), 0.0, -48000.0, True])
+    def test_abtastrate(self, fs):
+        with pytest.raises(ValueError, match="fs"):
+            PeakingFilter("peq", 100.0, -3.0, 2.0).sos(fs)
+
+    def test_extremer_gain_liefert_keine_ungueltigen_koeffizienten(self):
+        with pytest.raises(ValueError, match="gain_db"):
+            PeakingFilter("lowshelf", 100.0, 1e5, 0.7).sos(48000.0)
+
+    @pytest.mark.parametrize("typ", ["peq", "lowshelf", "highshelf"])
+    def test_gain_unterlauf_ist_valueerror(self, typ):
+        # Befund Astra 19.12.: gain_db=-20000 ergab A=0 und ZeroDivisionError statt ValueError.
+        with pytest.raises(ValueError, match="gain_db"):
+            PeakingFilter(typ, 100.0, -20000.0, 1.0).sos(48000.0)
+
+    def test_gueltiger_filter_bleibt(self):
+        sos = PeakingFilter("peq", 100.0, -3.0, 2.0).sos(48000.0)
+        assert np.all(np.isfinite(sos))

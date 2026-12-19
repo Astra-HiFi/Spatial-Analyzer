@@ -29,6 +29,19 @@ SQRT_HALF = math.sqrt(0.5)
 PEAKING_TYPES = ("peq", "lowshelf", "highshelf", "lowpass", "highpass")
 
 
+def _require_finite(value: object, name: str) -> float:
+    """Endliche Zahl (kein bool, kein str), sonst ValueError."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{name} muss eine Zahl sein, war {value!r}")
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} muss endlich sein (ausserhalb des float-Bereichs)") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{name} muss endlich sein, war {value}")
+    return number
+
+
 @dataclass(frozen=True)
 class PeakingFilter:
     """Ein einzelner Biquad-Filterabschnitt (RBJ Audio-EQ-Cookbook)."""
@@ -41,6 +54,10 @@ class PeakingFilter:
     def __post_init__(self) -> None:
         if self.type not in PEAKING_TYPES:
             raise ValueError(f"Unbekannter Filtertyp {self.type!r}. Erlaubt: {PEAKING_TYPES}")
+        # Befund Astra 18.12.: `nan <= 0` ist False; NaN/Inf und bool passierten die
+        # Vorzeichenpruefungen und ergaben NaN-Koeffizienten. gain_db war ungeprueft.
+        for name in ("fc", "gain_db", "q"):
+            _require_finite(getattr(self, name), name)
         if self.fc <= 0:
             raise ValueError("fc muss > 0 sein")
         if self.q <= 0:
@@ -49,12 +66,21 @@ class PeakingFilter:
     def sos(self, fs: float) -> np.ndarray:
         """SOS-Zeile [b0 b1 b2 1 a1 a2], normiert durch a0 - identisch zur
         in KEFplayer verwendeten RBJ-Normierung."""
+        _require_finite(fs, "fs")
+        if fs <= 0:
+            raise ValueError("fs muss > 0 sein")
         if self.fc >= fs / 2:
             raise ValueError(f"fc {self.fc} Hz liegt bei fs={fs} Hz nicht unter Nyquist")
         w0 = 2.0 * math.pi * self.fc / fs
         cosw, sinw = math.cos(w0), math.sin(w0)
         alpha = sinw / (2.0 * self.q)
-        A = 10.0 ** (self.gain_db / 40.0)
+        try:
+            A = 10.0 ** (self.gain_db / 40.0)
+        except OverflowError:
+            raise ValueError(f"gain_db {self.gain_db} ausserhalb des darstellbaren Bereichs") from None
+        if A == 0.0:
+            # Befund Astra 19.12.: gain_db=-20000 unterlaeuft A auf 0 -> ZeroDivisionError in alpha / A.
+            raise ValueError(f"gain_db {self.gain_db} ausserhalb des darstellbaren Bereichs (Unterlauf)")
         t = self.type
         if t == "peq":
             b0, b1, b2 = 1 + alpha * A, -2 * cosw, 1 - alpha * A
@@ -81,7 +107,12 @@ class PeakingFilter:
             a0 = (A + 1) - (A - 1) * cosw + s
             a1 = 2 * ((A - 1) - (A + 1) * cosw)
             a2 = (A + 1) - (A - 1) * cosw - s
-        return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]])
+        if a0 == 0.0:
+            raise ValueError(f"Biquad-Normierung a0 = 0 ({self!r}, fs={fs})")
+        sos = np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]])
+        if not np.all(np.isfinite(sos)):
+            raise ValueError(f"Biquad-Koeffizienten nicht endlich ({self!r}, fs={fs})")
+        return sos
 
 
 def response_complex(filters: list[PeakingFilter], fs: float, freqs_hz: np.ndarray) -> np.ndarray:

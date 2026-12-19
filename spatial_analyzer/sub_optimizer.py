@@ -57,6 +57,39 @@ DEFAULT_TARGET_WEIGHT = 0.7
 DEFAULT_SPATIAL_WEIGHT = 0.3
 
 
+_MAX_GRID_POINTS = 1_000_000
+
+
+def _search_grid(name: str, value_range: tuple[float, float], step: float) -> np.ndarray:
+    """Suchraster [lo, hi] mit Schrittweite step; ungueltige Angaben sind ein Fehler.
+
+    Ohne diese Pruefung ergaeben vertauschte Grenzen oder eine negative Schrittweite ein
+    leeres Raster: Die Suche wuerde keinen Kandidaten pruefen und trotzdem den Default
+    (gain=0, delay=0, score=inf) wie ein Ergebnis liefern (Befund Astra 18.12.).
+    """
+    try:
+        lo, hi = (float(v) for v in value_range)
+        step = float(step)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name}: Grenzen und Schrittweite muessen Zahlen sein") from None
+    if not (np.isfinite(lo) and np.isfinite(hi) and np.isfinite(step)):
+        raise ValueError(f"{name}: Grenzen und Schrittweite muessen endlich sein")
+    if step <= 0:
+        raise ValueError(f"{name}: Schrittweite muss positiv sein, war {step}")
+    if lo > hi:
+        raise ValueError(f"{name}: untere Grenze {lo} groesser als obere {hi}")
+    # Befund Astra 19.12.: np.arange(lo, hi + step / 2, step) lieferte fuer (0, 0.8) mit
+    # step 1 das Raster [0, 1] - ein Punkt ueber der Obergrenze. Deshalb Punktzahl explizit
+    # bestimmen und Rundungsueberschuss am letzten Punkt auf hi begrenzen.
+    n_steps = (hi - lo) / step
+    if not np.isfinite(n_steps) or n_steps > _MAX_GRID_POINTS:
+        raise ValueError(f"{name}: Suchraster zu gross ({n_steps:.3g} Schritte)")
+    n = int(np.floor(n_steps + 1e-9)) + 1
+    grid = np.minimum(lo + step * np.arange(n, dtype=np.float64), hi)
+    return grid
+
+
+
 @dataclass(frozen=True)
 class ObjectiveWeights:
     """Bewusst gewaehlte Modell-Gewichtung (keine gemessene/abgeleitete
@@ -163,6 +196,8 @@ def optimize(
     # _complex_sum kennt nur 0/180 Grad (Vorzeichen); jeder andere Wert wuerde
     # stillschweigend als 180 Grad gerechnet. Phasendrehungen in 45-Grad-
     # Stufen: optimize_phase_only().
+    if not polarities_deg:
+        raise ValueError("polarities_deg darf nicht leer sein")
     bad = [p for p in polarities_deg if not np.isclose(p % 180.0, 0.0)]
     if bad:
         raise ValueError(
@@ -219,8 +254,8 @@ def optimize(
                 "das Band so waehlen, dass es den betroffenen Bereich ausschliesst."
             )
 
-    gains = np.arange(gain_range_db[0], gain_range_db[1] + gain_step_db / 2, gain_step_db)
-    delays = np.arange(delay_range_ms[0], delay_range_ms[1] + delay_step_ms / 2, delay_step_ms)
+    gains = _search_grid("gain_range_db", gain_range_db, gain_step_db)
+    delays = _search_grid("delay_range_ms", delay_range_ms, delay_step_ms)
 
     best_score = np.inf
     best = (0.0, 0.0, polarities_deg[0])
@@ -263,6 +298,8 @@ def optimize(
         best_gain, best_delay, best_polarity,
     )
 
+    if not np.isfinite(best_score):
+        raise ValueError("Sub-Optimierung ohne endlichen Score: kein Kandidat ausgewertet")
     return SubOptimizerResult(
         best_gain_db=best_gain,
         best_delay_ms=best_delay,
@@ -442,7 +479,7 @@ def optimize_phase_only(
         raise ValueError(f"NaN/Inf innerhalb des Uebergangsbands {band_hz} Hz")
     mode = band & (freq_hz >= mode_band_hz[0]) & (freq_hz <= mode_band_hz[1])
 
-    gains = np.arange(gain_range_db[0], gain_range_db[1] + gain_step_db / 2, gain_step_db)
+    gains = _search_grid("gain_range_db", gain_range_db, gain_step_db)
     score_grid = np.empty((len(phases_deg), len(gains), 1), dtype=np.float64)
     best_score, best = np.inf, (0.0, float(phases_deg[0]))
     for pi, phi in enumerate(phases_deg):
@@ -460,6 +497,8 @@ def optimize_phase_only(
         spl = _rotated_spl_db(h_lr[:, mode], h_sub[:, mode], best[0], best[1])
         mode_rmse = float(np.sqrt(np.mean((np.mean(spl, axis=0) - target[mode]) ** 2)))
 
+    if not np.isfinite(best_score):
+        raise ValueError("Sub-Optimierung ohne endlichen Score: kein Kandidat ausgewertet")
     return SubOptimizerResult(
         best_gain_db=best[0],
         best_delay_ms=0.0,
