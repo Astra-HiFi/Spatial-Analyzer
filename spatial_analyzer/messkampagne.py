@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .rew_client import RewApiError, version_reachable
-from .rew_workspace import RewStepError, RewWorkspace
+from .rew_workspace import RewSchreibstopp, RewStepError, RewWorkspace
 from .sweep_plan import SWEEP_TEST
 from .tool_profile import ToolProfileError
 
@@ -314,6 +314,8 @@ def vorbereiten(ws: RewWorkspace, punkte: list[Pruefpunkt], eingabe: Callable[[s
                     erg.ergebnisse.append(Ergebnis(p.name, "gesetzt", ist, "von Spatial eingestellt"))
                     ausgabe(f"OK   {p.name}  (von Spatial eingestellt)")
                     continue
+            except RewSchreibstopp:
+                raise
             except RewStepError as x:
                 ausgabe(f"...  {p.name}: Einstellen per Spatial gescheitert ({x}) - bitte von Hand.")
         for versuch in range(1, max_versuche + 1):
@@ -589,6 +591,8 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
         if kurzname:
             try:
                 befund.titel = ws.benenne_kampagnenmessung(neu[0], f"{kurzname} V{versuch} {befund.urteil}")
+            except RewSchreibstopp:
+                raise
             except (RewStepError, ToolProfileError) as x:
                 ausgabe(f"(Hinweis: Messung konnte in REW nicht benannt werden: {x})")
         if befund.urteil == "gut":
@@ -611,6 +615,8 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
             try:
                 ws.verwerfe_kampagnenmessung(befund.uuid, "; ".join(befund.gruende))
                 anzeige.letzte.append("   (Der Fehlversuch wurde aus REW entfernt.)")
+            except RewSchreibstopp:
+                raise
             except (RewStepError, ToolProfileError) as x:
                 anzeige.letzte.append(f"   (Fehlversuch konnte nicht entfernt werden: {x})")
     if 0 < nummer <= len(anzeige.status):
@@ -744,11 +750,15 @@ def main(argv: list[str] | None = None) -> int:
                              schutz_db=a.schutz_db, messgrenze_db=a.messgrenze_db)
         if not warte_auf_rew(a.url, a.rew_warten):
             return 3
+        rew_client.pruefe_einzelinstanz(a.url)
         fenster_anordnen()  # Nutzertest 14.12.2026: schon bei Vorbereitung und Checkliste nebeneinander
         fenster_nach_vorne()
         return _kampagne(a, punkte, befunde)
-    except (SchutzFehler, RewApiError) as exc:
+    except (SchutzFehler, RewApiError, RewStepError, ToolProfileError) as exc:
         print(f"STOPP: {exc}")
+        for hinweis in getattr(exc, "__notes__", ()):
+            if hinweis.startswith("REW-Abschluss:"):
+                print(hinweis)
         return 2
     except KeyboardInterrupt:
         print("\nAbgebrochen mit Strg+C. REW wurde noch nicht verändert.", flush=True)

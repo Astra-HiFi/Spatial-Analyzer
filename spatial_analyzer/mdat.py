@@ -396,7 +396,7 @@ class MdatParser:
             )
         return result.records[0]
 
-    def parse_bytes_all(self, raw: bytes) -> MdatFileResult:
+    def parse_bytes_all(self, raw: bytes, *, sicherung: bool = False) -> MdatFileResult:
         """Dekodiert eine echte REW-`.mdat`-Datei (Java-Serialisierung,
         Kopfzeile "REW Measurement Data File V2").
 
@@ -428,6 +428,16 @@ class MdatParser:
             title = _str_or_none(meas.fields.get("shortDesc")) or "?"
             try:
                 data = _meas_data_to_dict(meas, header)
+                # Log-Anzeigedaten nur zur Sicherung vergleichen, nie in die Analyse uebernehmen.
+                if sicherung and meas.fields.get("irData") is None and meas.fields.get("isLogSpaced") is True:
+                    spl = meas.fields.get("splValues")
+                    raster = data["frequency_spacing"]
+                    ppo, start = raster["ppo"], raster["valid_start_hz"]
+                    if (isinstance(spl, np.ndarray) and isinstance(ppo, (float, int)) and ppo > 0
+                            and isinstance(start, float)):
+                        data["frequency_response"] = {
+                            "frequency_hz": start * np.exp2(np.arange(spl.size) / ppo), "spl_db": spl,
+                        }
                 arrays = [
                     data.get("impulse_response", {}).get("samples"),
                     data.get("frequency_response", {}).get("spl_db"),

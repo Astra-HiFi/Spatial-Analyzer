@@ -1,0 +1,36 @@
+{
+ "zweck": "G2 Abnahme B1/B2 und Pruefung B3-B5 (#233), Opus 19.12.2026, kein Schall",
+ "rew_version": "5.40 Beta 156 API 0.9.9",
+ "port": 4735,
+ "commit": "6652423 (Basis Astra 3f29fc5)",
+ "skript_sha256": "bc618a48ab8e55d96ea2f14d111c61f98b522982c59d79cca57df15e9ea0013d",
+ "anwenderdaten": "2 IR-Importe, 1 RMS-Mittel daraus, FR-Import log (20 Hz, ppo 48) und linear (10 Hz, 10 Hz Schritt), je mit Phase",
+ "abnahme_b1_b2": {
+  "b1_1_start": true,
+  "b1_2_sicherung": true,
+  "b1_2_aufgeraeumt": true,
+  "b1_3_erkannt": true,
+  "b2_ir_importe_entfernt": true,
+  "b2_rest_benannt": true,
+  "b2_fremde_unveraendert": true,
+  "b1_2_laden_bitgenau": true
+ },
+ "faelle": {
+  "b1_1_start": "Workspace startet, RMS-Mittel und beide FR-Importe (REW: IR -> HTTP 400) mit FR-Fingerabdruck ohne IR geschuetzt",
+  "b1_2": "eigene Importe X,Y, eigenes RMS-Mittel, Import Z, Sicherung 9 Messungen; Abschluss raeumt eigene vollstaendig auf; spaeter Load in geleerte Sitzung bitgenau",
+  "b1_3_b2": "Umbenennen des Anwender-Mittels von aussen -> Schreibstopp 'Anwendermessung seit Start veraendert'; eigene IR-Importe P,Q trotzdem geloescht; eigenes Mittel (ohne IR-Hash) einzeln als Rest benannt; Anwenderdaten (Titel, Notes, FR Betrag/Phase) unveraendert"
+ },
+ "befunde": {
+  "F1": "linear importierter FR kommt mit startFreq 0.0 zurueck; decode_frequency_response lehnte ab -> Workspace startete nicht. Behoben (6652423).",
+  "F2": "B5-Ausduennung loeschte den von ws.sichern() zurueckgegebenen Beleg; Wiederherstellung scheiterte (FileNotFoundError). Behoben: ausdrueckliche Belege bleiben.",
+  "F3": "REW-Verhalten: linearer FR ab 0 Hz wird korrekt gespeichert (mdat: 0,10,20 Hz ...), nach Load meldet REW startFreq 10.0 bei gleichen 200 Werten (Frequenzachse um einen Schritt verschoben). Isoliert nachgeprueft (Save all/Load, probe0). Spatial erkennt es: 'Messdaten nach Load veraendert', Load-Stopp. Nicht behebbar in Spatial, als Grenze dokumentiert."
+ },
+ "groesse": {
+  "29 IR a 264000 Samples": "Save all 93,0 MB in 1,6 s; MdatParser 0,09 s"
+ },
+ "nachpruefung_r1_r2": {
+  "anlass": "Astra-Gegenpruefung 19.12.: R1 (veraenderter Beleg wiederverwendet), R2 (Ausduennen loescht ersetzte Datei)",
+  "aenderung": "Beleg nur wiederverwenden/entfernen, wenn Ordnerinhalt und SHA-256 von JSON und .mdat laufintern bestaetigt",
+  "live_b156": "gleiches Skript erneut, 8/8 Faelle true, REW danach leer"
+ }
+}

@@ -61,6 +61,8 @@ Ein Eintrag gilt nur für die genannte Version. Nach einem REW-Update ist jeder 
 | Nie eine vollständige Summary zurück-PUTten: neue Kalibrierpfade laden die Datei. Feldname `micCalPath` (nicht `micCalFilePath`) | b154 | Memory rew-api-provenance |
 | `Save all` [Pfad] über `/measurements/command` antwortet synchron (200), `Load` [Pfad] asynchron (202). Rundweg bitgenau inklusive UUID, IR, Fenster, FR und Notizen | b156 | `sicherung_mdat` |
 | `Load` fügt hinzu und ersetzt nicht. Dieselbe Datei zweimal geladen ergibt Messungen mit gleicher UUID. Laden deshalb nur in eine leere Sitzung | b156 | `sicherung_mdat.doppelladen` |
+| Linear importierter Frequenzgang ab 0 Hz: API liefert `startFreq` 0.0 mit `freqStep`. `Save all` schreibt ihn korrekt, nach `Load` meldet REW `startFreq` = 1 Schritt bei gleichen Werten (Achse verschoben). Spatial erkennt das beim Load-Vergleich und stoppt | b156 | `rew_g2_b1b5_b156_20261219.json` F1/F3 |
+| `Save all` mit 29 IR à 264 000 Samples: 93 MB in 1,6 s, MDAT-Parser 0,09 s | b156 | `rew_g2_b1b5_b156_20261219.json` |
 | `.mdat` aus REW 5.20 ohne UUID bekommt bei jedem Laden neue UUIDs | b154 | Profil b154 `uuid` |
 
 ## Instanzen und Schnittstelle
@@ -68,6 +70,7 @@ Ein Eintrag gilt nur für die genannte Version. Nach einem REW-Update ist jeder 
 | Verhalten | Version | Beleg |
 |---|---|---|
 | Eine zweite Instanz bekommt Port 4736, die erste behält 4735. Die Messungslisten sind getrennt, Version und `doc.json` gleich | b156 | `instanzen` |
+| Ein zweiter Start über `roomeqwizard.exe -api` bei laufender Instanz erzeugte am 19.12. abends keinen zweiten Prozess. Wie die zweite Instanz entsteht: **offen** | b156 | Opus 19.12. |
 | Ob Instanzen ihre Einstellungen teilen: **offen** | – | – |
 | `doc.json` (Swagger 2, `definitions`) ist an b156 bitgenau gleich b154. Gleiche Schnittstelle ist aber kein Verhaltensbeleg | b156 | `schnittstelle` |
 | Defaults stehen oft nur in der Beschreibung (z. B. „default is the measurement's current smoothing“). Der G4-Fingerabdruck schließt Beschreibungen deshalb ein | b154 | `rew_schnittstelle.py` |

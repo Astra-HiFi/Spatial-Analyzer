@@ -3215,14 +3215,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     from . import rew_client
     print(f"REW-Modul: {rew_client.__file__}")
-    if args.base_url is None:
-        found_url = None if args.dry_run else find_rew_base_url()
-        args.base_url = found_url or DEFAULT_BASE_URL
-        if found_url:
-            print(f"REW-API gefunden: {found_url}")
+    try:
+        if args.base_url is None:
+            args.base_url = DEFAULT_BASE_URL if args.dry_run else find_rew_base_url(host="127.0.0.1")
+            if not args.base_url:
+                raise rew_client.RewApiError("Keine REW-API auf Port 4735-4745 gefunden.")
+            if not args.dry_run:
+                print(f"REW-API gefunden: {args.base_url}")
         elif not args.dry_run:
-            print(f"WARNUNG: keine REW-API auf Port 4735-4745 gefunden (REW offen? Einstellungen -> API -> Start server). "
-                  f"Versuche {DEFAULT_BASE_URL}.")
+            rew_client.pruefe_einzelinstanz(args.base_url)
+    except rew_client.RewApiError as exc:
+        print(f"STOPP: {exc}")
+        return 2
     if args.stabilitaetstest:
         conflicting = [
             flag

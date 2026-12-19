@@ -1,0 +1,15 @@
+{
+  "zeit": "2026-12-19T06:28:29.584865+00:00",
+  "version": "5.40 Beta 156 API 0.9.9",
+  "python": "3.12.10",
+  "plattform": "Windows",
+  "zugriff": "GET, 127.0.0.1:4735, keine Schreibaufrufe",
+  "ablauf": "Workspace betreten, zweiten Workspace blockiert, ersten verlassen, neuen Workspace erfolgreich betreten und verlassen.",
+  "grenze": "Nur Sperrmechanik. Keine Wiederherstellung, keine zweite REW-Instanz, keine Messung.",
+  "sha256_lf": {
+    "rew_client.py": "86b0a12a3df174a740990eb5e11bc77e0a809726c98dc53b446515fb6b356ee6",
+    "rew_workspace.py": "44fcc5c5debfad387d8863de6493262805df9edd4ab83c0124cda945dd7f3382",
+    "rew_sperre.py": "d738b670fbb3461439e6dfd41b4e9d84204bd770e1c04c00e3f832c8317bca01",
+    "tool_profiles/rew_5_40_b156.json": "23056f3da597aa1338b8244de997393439aa5c1c920eb611abf82a24aedf58c3"
+  }
+}

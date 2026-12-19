@@ -390,7 +390,7 @@ def _patch_port_finder_session(monkeypatch, fake_get):
 
 
 class TestFindRewBaseUrl:
-    def test_skips_busy_ports_and_returns_first_rew(self, monkeypatch):
+    def test_skips_busy_ports_and_requires_unique_rew(self, monkeypatch):
         import requests as _requests
 
         from spatial_analyzer import rew_client
@@ -403,11 +403,13 @@ class TestFindRewBaseUrl:
             if ":4735/" in url:
                 raise _requests.ConnectionError("belegt")
             if ":4736/" in url:
-                return _R(404, "fremder Dienst")
+                return _R(200, "API eines fremden Dienstes")
             return _R(200, '{"message": "5.40 Beta 154 API 0.9.9"}')
 
         _patch_port_finder_session(monkeypatch, fake_get)
-        assert rew_client.find_rew_base_url() == "http://localhost:4737"
+        assert rew_client.find_rew_base_url(ports=(4735, 4736, 4737)) == "http://localhost:4737"
+        with pytest.raises(RewApiError, match="Mehrere"):
+            rew_client.find_rew_base_url(ports=(4737, 4738))
 
     def test_none_when_nothing_answers(self, monkeypatch):
         import requests as _requests
@@ -494,7 +496,7 @@ class TestLocalOnlyTransport:
 
         class _Resp:
             status_code = 200
-            text = "REW 5.40 API 0.9.9"
+            text = '{"message": "5.40 Beta 156 API 0.9.9"}'
 
         class _Session:
             trust_env = True

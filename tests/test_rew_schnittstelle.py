@@ -99,6 +99,10 @@ def test_gespeicherter_stand_deckt_alle_profilendpunkte(datei):
                for k in e.get("kennungen", []) if not k.startswith("path:")}
     for art in befehle:
         genutzt.update(BEFEHLS_ENDPUNKTE[art])
+    # /doc.json beschreibt die Operationen, ist selbst keine Swagger-Operation.
+    if "path:GET /doc.json" in genutzt:
+        assert stand["spec_sha256"]
+        genutzt.remove("path:GET /doc.json")
     assert genutzt == set(stand["endpunkte"])
     assert stand["version"] == profil.version
 

@@ -1,0 +1,48 @@
+{
+  "zeit": "2026-12-19T07:33:09.023216+00:00",
+  "version": "5.40 Beta 156 API 0.9.9",
+  "python": "3.12.10",
+  "basis": "http://127.0.0.1:4735",
+  "profil": {
+    "schritt": "schnittstelle",
+    "zeit": 1797665584.366089,
+    "ok": true,
+    "version_gleich": true,
+    "spec_gleich": true,
+    "geaendert": [],
+    "fehlend": []
+  },
+  "zweck": "G2 Rundweg ausschliesslich eigene synthetische IR, keine Schallerzeugung",
+  "eingabe": "4096 float32, h[100]=0.375, h[211]=-0.125, sonst 0, 48000 Hz",
+  "ablauf": "Leer, Import, Fenster, Save all, Load bei belegter Sitzung gesperrt, eigene Test-IR geloescht, falscher SHA gesperrt, Load in leere Sitzung, Fingerabdruecke nochmals gleich, Aufraeumen",
+  "sicherung": {
+    "version": "5.40 Beta 156 API 0.9.9",
+    "lauf": "G2-ASTRA-02",
+    "messungen": {
+      "2edaa724-6f3d-48a3-a4fd-23cd1f3bdb55": {
+        "ir": "1805f9bd89066eb542c46a8c390cec9b20ce33532917a2e8c158a87901bb997a",
+        "start": 0.0,
+        "rate": 48000.0,
+        "fenster": "4c58ad3831a21c3b38af85540dcfb1a946edfd350bd656b24b27a4fdcd46647d",
+        "text": "6ab9783995427ed2998b552a4c67c42df509183f0e9141ab3d2d795deca2f4e8"
+      }
+    },
+    "sha256": "3ae128fb0867810c62453b6dcb8ce8a842579b2bd99b7680713b5571e9143630"
+  },
+  "ende": {
+    "schritt": "ende",
+    "zeit": 1797665588.9760928,
+    "fehler": [],
+    "version": "5.40 Beta 156 API 0.9.9",
+    "anwender_unveraendert": true,
+    "voreinstellungen_unveraendert": true
+  },
+  "bestand_danach": {},
+  "sha256_lf": {
+    "rew_client.py": "4d4c2ac4da7b5fbb1fa9de63a07ba7fba4b9e14e6c5b8818f09027dd92c12fbd",
+    "rew_workspace.py": "5fd391ab09b3fbfc88cbd228e33684d4f4acc7a21bb39faa5575f22002227536",
+    "rew_sicherung.py": "cd80da20762918f07eecee76dc554756a6d1bba9b80cedf07dec37b05dd7715d",
+    "rew_schnittstelle.py": "5f4fc3177cd852e7b3ea98775a456a969e7d34d08e2d2ee160eb7d622b03e304",
+    "tool_profiles/rew_5_40_b156.json": "56958f652da86d254362d568ee3b369f568f290fa0cb0d2b0f3ec06a9ea5b05c"
+  }
+}

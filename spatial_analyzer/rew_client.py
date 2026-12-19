@@ -10,9 +10,11 @@ from __future__ import annotations
 import base64
 import re
 import binascii
+import json
 import math
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -33,6 +35,10 @@ _ALLOWED_METHOD = "GET"
 
 class RewApiError(RuntimeError):
     """Fehler bei der Kommunikation mit der REW-API."""
+
+
+class RewOhneIR(RewApiError):
+    """b156: HTTP 400 fuer Messungen ohne Impulsantwort."""
 
 
 # REW weicht auf einen hoeheren Port aus, wenn 4735 belegt ist (beobachtet
@@ -126,6 +132,7 @@ class _Release:
         expected = RewNotesWriter if self.notes else RewWorkspace
         if not isinstance(self.issuer, expected) or self.issuer._active_release is not self:
             raise RewApiError("Keine aktive Freigabe des Fachwegs")
+        self.issuer._sperre.pruefe()
         self.issuer._active_release = None
         if isinstance(self.issuer, RewNotesWriter):
             if (self.issuer._session is not session or self.issuer._reader._session is not session
@@ -135,6 +142,10 @@ class _Release:
         ws = self.issuer
         if not isinstance(ws._t, _WorkspaceHttp) or ws._t.session is not session or ws._t.base != base:
             raise RewApiError("Workspace-Freigabe fuer andere REW-Instanz")
+        if path == "/measurements/command":
+            if ws._datei_aktiv != (body["command"], body["parameters"][0]):
+                raise RewApiError("Keine aktive Dateifreigabe")
+            return
         if self.target is not None:
             if (self.target in ws.anwender or self.target in ws.reste
                     or self.target not in ws.eigene and self.target not in ws.kampagne
@@ -248,6 +259,14 @@ def _permission(method: str, path: str, body: Any, release: _Release | None) -> 
             if len(set(body["measurementUUIDs"])) != len(body["measurementUUIDs"]):
                 raise RewApiError("Doppelte Prozess-UUID")
             return "process:RMS average"
+    elif (release.level is _Level.S2 and not release.notes and method == "POST"
+          and path == "/measurements/command" and isinstance(body, dict)
+          and set(body) == {"command", "parameters"} and body["command"] in ("Save all", "Load")
+          and isinstance(body["parameters"], list) and len(body["parameters"]) == 1
+          and isinstance(body["parameters"][0], str)):
+        ziel = Path(body["parameters"][0])
+        if ziel.is_absolute() and ziel.name == "sicherung.mdat" and ".." not in ziel.parts:
+            return "mscmd:" + body["command"]
     elif release.level is _Level.S2 and (method, path) in _SETTINGS:
         return f"path:{method} {path}"
     raise RewApiError(f"REW-Zugriff nicht freigegeben: {method} {path}")
@@ -270,7 +289,7 @@ def _send(session: Any, base: str, timeout: float, method: str, path: str,
         release.consume(session, base, path, body)
     if key != "version":
         if (path.startswith("/measurements/") and path not in _COLLECTION_GET
-                and path != "/measurements/process-measurements"):
+                and path not in ("/measurements/process-measurements", "/measurements/command")):
             _http_uuid(path.split("/")[2])
         if path == "/measurements/process-measurements" and method == "POST":
             for uuid in body["measurementUUIDs"]:
@@ -286,6 +305,8 @@ def _send(session: Any, base: str, timeout: float, method: str, path: str,
         if not isinstance(msg, dict) or not isinstance(msg.get("message"), str):
             raise RewApiError("REW-Version nicht belegbar")
         # Profil der laufenden Version; unbekannte Version -> require scheitert (fail-closed).
+        if release is not None and getattr(release.issuer, "version", "") not in ("", msg["message"]):
+            raise RewApiError("REW-Version seit Freigabe geaendert")
         profile = profil_fuer_version(msg["message"], lader=load_profile)
         key, matches = _profil_treffer(profile, method, key)
         if not matches:
@@ -315,6 +336,19 @@ class _WorkspaceHttp:
 
     def _call(self, method: str, path: str, body: Any, release: _Release | None) -> Any:
         r = _send(self.session, self.base, self.timeout, method, path, body, release)
+        if path == "/measurements/command" and r.status_code != {"Save all": 200, "Load": 202}[body["command"]]:
+            raise RewApiError(f"Unerwarteter Status beim Dateibefehl: {r.status_code}")
+        if (method == "GET" and r.status_code == 400
+                and path.endswith(("/impulse-response?normalised=false", "/ir-windows"))):
+            try:
+                error = r.json()
+            except ValueError:
+                error = None
+            message = error.get("message") if isinstance(error, dict) else None
+            uid = path.split("/")[2]
+            if isinstance(message, str) and re.search(
+                    rf" at index [0-9]+ uuid {re.escape(uid)} does not have an impulse response\Z", message):
+                raise RewOhneIR(f"HTTP 400: {message}")
         if r.status_code not in (200, 201, 202):
             raise RewApiError(f"{method} {path} -> HTTP {r.status_code}: {r.text[:200]}")
         return r.json() if r.content else None
@@ -336,18 +370,38 @@ def find_rew_base_url(host: str = "localhost", ports: tuple[int, ...] = CANDIDAT
     Nur lokale Adressen, keine Proxys, keine Weiterleitungen.
     """
     session = local_http_session()
+    gefunden = []
     try:
-        for port in ports:
+        for port in dict.fromkeys(ports):
             base = require_local_base_url(f"http://{host}:{port}")
             try:
                 response = _send(session, base, timeout_s, "GET", "/version")
             except RewApiError:
                 continue
-            if response.status_code == 200 and "API" in response.text:
-                return base
-        return None
+            if response.status_code != 200:
+                continue
+            try:
+                info = json.loads(response.text)
+            except ValueError:
+                continue
+            version = info.get("message") if isinstance(info, dict) else None
+            if isinstance(version, str) and re.fullmatch(r"[0-9].* API [0-9.]+", version):
+                gefunden.append(base)
+        if len(gefunden) > 1:
+            raise RewApiError(f"Mehrere REW-Instanzen gefunden: {gefunden}. Nur eine starten.")
+        return gefunden[0] if gefunden else None
     finally:
         session.close()
+
+
+def pruefe_einzelinstanz(base_url: str) -> None:
+    """Messabend: expliziter Port und bekannte Ausweichports, ausschliesslich GET."""
+    ziel = urlsplit(require_local_base_url(base_url))
+    assert ziel.port is not None
+    host = "[::1]" if ziel.hostname == "::1" else "127.0.0.1"
+    gefunden = find_rew_base_url(host, (ziel.port, *CANDIDATE_PORTS), timeout_s=0.5)
+    if not gefunden or urlsplit(gefunden).port != ziel.port:
+        raise RewApiError("Keine eindeutige REW-Instanz am gewaehlten Port")
 
 
 @dataclass(frozen=True)
@@ -681,8 +735,12 @@ def _require_unsmoothed(data: Any, was: str) -> None:
         raise RewApiError(f"{was}: kein lineares Raster (ppo={data.get('ppo')!r}) - ungeglaettet erwartet")
 
 
-def decode_frequency_response(data: Any) -> dict[str, Any]:
-    """Dekodiert die `/frequency-response`-Antwort (Format siehe Client)."""
+def decode_frequency_response(data: Any, *, null_hz_linear: bool = False) -> dict[str, Any]:
+    """Dekodiert die `/frequency-response`-Antwort (Format siehe Client).
+
+    `null_hz_linear` nur fuer Fingerabdruecke: REW b156 liefert importierte lineare
+    Frequenzgaenge mit startFreq 0 (live 19.12.2026). Analysen bleiben bei start > 0.
+    """
     if not isinstance(data, dict):
         raise RewApiError("Frequenzgang-Antwort ist kein JSON-Objekt")
     spl = decode_base64_float32(data.get("magnitude"), "magnitude")
@@ -698,7 +756,7 @@ def decode_frequency_response(data: Any) -> dict[str, Any]:
                 f"phase ({len(phase)}) und magnitude ({len(spl)}) sind unterschiedlich lang"
             )
     start = _require_number(data, "startFreq")
-    if start <= 0:
+    if start < 0 or (start == 0 and not (null_hz_linear and data.get("ppo") is None)):
         raise RewApiError("startFreq muss positiv sein")
     index = np.arange(len(spl), dtype=np.float64)
     if data.get("ppo") is not None:

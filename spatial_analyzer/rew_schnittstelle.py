@@ -117,6 +117,19 @@ def pruefe_stand(spec: dict[str, Any], version: str, stand: dict[str, Any],
             "geaendert": geaendert, "fehlend": fehlend}
 
 
+def stand_fuer_version(version: str) -> dict[str, Any]:
+    """Genau ein gespeicherter Schnittstellenstand zur Profilversion, sonst Fehler (fail-closed)."""
+    treffer = []
+    for eintrag in resources.files("spatial_analyzer.tool_profiles").iterdir():
+        if eintrag.name.endswith("_schnittstelle.json"):
+            stand = json.loads(eintrag.read_text(encoding="utf-8"))
+            if stand.get("version") == version:
+                treffer.append(stand)
+    if len(treffer) != 1:
+        raise ValueError(f"{len(treffer)} Schnittstellenstaende fuer {version!r}")
+    return treffer[0]
+
+
 def lade_stand(dateiname: str) -> dict[str, Any]:
     """Gespeicherten Referenzstand aus spatial_analyzer/tool_profiles/ laden."""
     text = resources.files("spatial_analyzer.tool_profiles").joinpath(dateiname).read_text(encoding="utf-8")

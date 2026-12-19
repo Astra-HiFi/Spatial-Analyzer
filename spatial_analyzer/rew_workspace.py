@@ -31,13 +31,19 @@ import math
 import re
 import time
 from collections.abc import Callable
-from typing import Any
+from copy import deepcopy
+from pathlib import Path
+from typing import Any, Never
+from uuid import uuid4
 
 import numpy as np
 
+from spatial_analyzer import rew_sicherung as rs
+from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.rew_client import (
-    _Level, _Release, _WorkspaceHttp, _check_uuid, _permission, decode_impulse_response,
+    RewOhneIR, _Level, _Release, _WorkspaceHttp, _check_uuid, _permission, decode_impulse_response,
 )
+from spatial_analyzer.rew_sperre import Schreibsperre
 from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfile, ToolProfileError, load_profile, profil_fuer_version
 
 Transport = Callable[[str, str, Any], Any]
@@ -49,6 +55,10 @@ _IR_PROZENT = np.float32(100)
 
 class RewStepError(RuntimeError):
     """Ein Schritt ist ungueltig (REW-Fehler, Ruecklesen weicht ab, Ergebnis nicht eindeutig)."""
+
+
+class RewSchreibstopp(RewStepError):
+    """Die vorhandenen Einstellungen koennen nicht mehr sicher zugeordnet werden."""
 
 
 #: REW fuehrt sampleRate als Java-int (Darstellbarkeitsgrenze fuer import_ir, kein Fachgrenzwert).
@@ -101,7 +111,20 @@ class RewWorkspace:
 
     def __init__(self, transport: Transport, profil: ToolProfile | None = None,
                  warte_s: float = 0.1, max_warten_s: float = 60.0, lauf: str | None = None) -> None:
+        self._sperre = Schreibsperre()
         self._t = transport
+        self._datei_aktiv: tuple[str, str] | None = None
+        self._bindung: tuple[str, Any, str] | None = None
+        self._originale: dict[str, Any] = {}
+        self._ladeversuch = False
+        self._eigene_belege: dict[Path, tuple[str, dict[str, str], dict[str, tuple[bytes, int]]]] = {}
+        # B5: Start- und letzte Sicherung dieses Laufs; dazwischen nur bei geaendertem Bestand.
+        self._laufbelege: list[Path] = []
+        self._letzte_sicherung: tuple[Path, dict[str, Any]] | None = None
+        self._feste_belege: set[Path] = set()  # explizit angefordert: nie automatisch entfernen
+        # R1/R2 (Astra 19.12.): SHA-256 von JSON und .mdat je selbst geschriebenem Beleg, laufintern.
+        self._beleg_hashes: dict[Path, tuple[str, str | None]] = {}
+        self._ladefreigabe: tuple[Path, str] | None = None
         self._active_release: _Release | None = None
         self._new_target: str | None = None
         self._vor_sweep: set[str] | None = None
@@ -121,11 +144,43 @@ class RewWorkspace:
         self._quellen: dict[str, tuple[bytes, int]] = {}  # SHA-256 der Importbytes und Hz
         self.kampagne: dict[str, str] = {}  # uuid -> Titel (vom Menschen ausgeloest, benannt, nie geloescht)
         self._gesichert: dict[str, Any] = {}
+        self._erwartet: dict[str, str] = {}  # exakter Zustand, unabhaengig von mutablen Antworten
+        self._stopp: str | None = None
+        self._sicherungsstopp = False
         self._meldungen: dict[str, set[str]] = {}
         self.protokoll: list[dict[str, Any]] = []
 
+    def _stoppe(self, pfad: str, grund: str) -> Never:
+        self._sicherungsstopp = pfad == "Sicherung" and self._stopp is None
+        self._stopp = f"REW-Schreibstopp bei {pfad}: {grund}. Einstellungen von Hand pruefen."
+        self._log("schreibstopp", pfad=pfad, grund=grund)
+        raise RewSchreibstopp(self._stopp)
+
+    def _pruefe_einstellungen(self, *, aufraeumen: bool = False) -> None:
+        """Auch zwischen zwei Wiederherstellungen kann ein Mensch REW bedienen."""
+        if self._stopp and not (aufraeumen and self._sicherungsstopp):
+            raise RewSchreibstopp(self._stopp)
+        if not self._erwartet:
+            return
+        version = self._lies("/version")
+        aktuell = version.get("message") if isinstance(version, dict) else version
+        if not isinstance(aktuell, str) or not aktuell.strip() or aktuell.strip() != self.version:
+            self._stoppe("/version", "REW-Version abweichend oder nicht lesbar")
+        # Auch ein Wechsel der Raumkurve kann auf eine fremde Aktion hinweisen.
+        for pfad, alt in self._voreinst.items():
+            if pfad not in self._erwartet and _key(self._lies(pfad)) != _key(alt):
+                self._stoppe(pfad, "globale Voreinstellungen veraendert oder nicht lesbar")
+        for pfad, erwartet in self._erwartet.items():
+            try:
+                ist = _key(self._t("GET", pfad, None))
+            except Exception as exc:
+                self._stoppe(pfad, f"Stand nicht lesbar ({type(exc).__name__})")
+            if ist != erwartet:
+                self._stoppe(pfad, "Einstellung seit dem letzten Schritt veraendert")
+
     def _schreibe(self, stufe: _Level, methode: str, pfad: str, wert: Any,
-                  *, ziel: str | None = None, neu: bool = False) -> Any:
+                  *, ziel: str | None = None, neu: bool = False, abschluss: bool = False) -> Any:
+        self._sperre.pruefe()
         if ziel is not None:
             if ziel in self.anwender or ziel in self.reste:
                 raise RewStepError("Anwendermessungen und Reste sind schreibgeschuetzt")
@@ -137,9 +192,31 @@ class RewWorkspace:
                 self._nur_eigene(ziel)
         elif stufe is _Level.S2 and pfad not in self._gesichert:
             raise RewStepError("Keine gesicherte Einstellung")
+        # Nur eigene, reproduzierbare IR-Importe brauchen beim Loeschen kein Save all.
+        aufraeumen = (abschluss and isinstance(self._t, _WorkspaceHttp) and methode == "DELETE"
+                      and ziel is not None and ziel in self._quellen and ziel in self.eigene
+                      and ziel not in self.kampagne and ziel not in self.nutzer_neu
+                      and pfad == f"/measurements/{ziel}")
+        self._pruefe_einstellungen(aufraeumen=aufraeumen)
         freigabe = _Release(stufe, ziel, issuer=self)
         kennung = _permission(methode, pfad, wert, freigabe)
+        if isinstance(self._t, _WorkspaceHttp):
+            if pfad == "/measurements/command":
+                raise RewStepError("Dateibefehl nur ueber Sicherung")
+            if aufraeumen and ziel is not None:
+                self._pruefe_bindung(aufraeumen=True)
+                meta = self._t("GET", pfad, None)
+                if meta.get("uuid") != ziel or meta.get("title") != self.eigene[ziel]:
+                    raise RewStepError(f"Messung {ziel}: Eigentum nicht mehr nachweisbar")
+                self._pruefe_ziel(ziel, self._bestand())
+            else:
+                self._sichern()
+                self._pruefe_einstellungen()
         self._log("schreibfreigabe", stufe=stufe.name, kennung=kennung, uuid=ziel)
+        if pfad in self._erwartet:
+            # Bei Abbruch zwischen Senden und Ruecklesen darf nur der exakte
+            # Sollzustand die spaetere Gegenpruefung bestehen.
+            self._erwartet[pfad] = _key(wert)
         if isinstance(self._t, _WorkspaceHttp):
             self._active_release = freigabe
             try:
@@ -150,13 +227,23 @@ class RewWorkspace:
 
     # ---------------------------------------------------------------- Rahmen
     def __enter__(self) -> RewWorkspace:
+        self._sperre.__enter__()
+        try:
+            return self._start()
+        except BaseException:
+            self._sperre.__exit__(None, None, None)
+            raise
+
+    def _start(self) -> RewWorkspace:
         msg = self._t("GET", "/version", None)
         self.version = (msg.get("message", "") if isinstance(msg, dict) else str(msg)).strip()
         if not self._profil_fest and self.profil.version != self.version:
             self.profil = profil_fuer_version(self.version)  # unbekannte Version -> require scheitert
+        if isinstance(self._t, _WorkspaceHttp):
+            self._pruefe_stand()
         self._meldungen = {p: {_key(e) for e in self._meldeliste(p)}
                            for p in ("/application/warnings", "/application/errors")}
-        self._voreinst = {p: self._lies(p) for p in VOREINSTELLUNGEN}
+        self._voreinst = {p: deepcopy(self._lies(p)) for p in VOREINSTELLUNGEN}
         liste = self._liste()
         uuids = [str(m.get("uuid")) for m in liste.values()]
         if len(set(uuids)) != len(uuids):
@@ -167,9 +254,246 @@ class RewWorkspace:
         for m in liste.values():
             uuid, titel = str(m.get("uuid")), str(m.get("title", ""))
             (self.reste if titel.startswith(self.KENNUNG) else self.anwender)[uuid] = titel
+        if isinstance(self._t, _WorkspaceHttp):
+            self._originale = self._fingerabdruecke()
+            if set(self._originale) != set(uuids):
+                raise RewStepError("Bestand beim Start veraendert")
         self._log("start", version=self.version, lauf=self.lauf, anwender=dict(self.anwender),
                   reste_frueherer_laeufe=dict(self.reste))
         return self
+
+    def _pruefe_stand(self) -> None:
+        from .rew_schnittstelle import BEFEHLSLISTEN, pruefe_stand, stand_fuer_version
+
+        self._erlaube_kennung("path:GET /doc.json")
+        if self.profil.version != self.version:
+            self._stoppe("/doc.json", f"Profil {self.profil.version} passt nicht zu REW {self.version}")
+        try:
+            stand = stand_fuer_version(self.profil.version)
+        except ValueError as exc:
+            self._stoppe("/doc.json", str(exc))
+        spec = self._t("GET", "/doc.json", None)
+        listen = {p: self._t("GET", p, None) for p in BEFEHLSLISTEN}
+        status = pruefe_stand(spec, self.version, stand, listen)
+        self._log("schnittstelle", **status)
+        if not status["ok"]:
+            self._stoppe("/doc.json", f"Schnittstelle weicht ab: {status}")
+        self._bindung = (self._t.base, self._t.session, self.version) if isinstance(self._t, _WorkspaceHttp) else None
+
+    def _pruefe_bindung(self, *, aufraeumen: bool = False) -> None:
+        self._sperre.pruefe()
+        if not isinstance(self._t, _WorkspaceHttp) or self._bindung != (self._t.base, self._t.session, self.version):
+            self._stoppe("/version", "keine gepruefte REW-Instanz")
+        if self._stopp and not (aufraeumen and self._sicherungsstopp):
+            raise RewSchreibstopp(self._stopp)
+
+    def _dateibefehl(self, name: str, datei: Path) -> Any:
+        self._pruefe_bindung()
+        assert isinstance(self._t, _WorkspaceHttp)
+        self._erlaube_kennung("mscmd:" + name)
+        self._pruefe_meldungen(f"vor {name}")
+        if (datei.resolve() != datei or datei.parent.parent != rs.ordner().resolve()
+                or not re.fullmatch("[0-9a-f]{32}", datei.parent.name)):
+            raise RewStepError("Kein lokaler Sicherungspfad")
+        if name == "Load":
+            freigabe, self._ladefreigabe = self._ladefreigabe, None
+            if freigabe is None or freigabe != (datei, hashlib.sha256(datei.read_bytes()).hexdigest()):
+                raise RewStepError("Keine gepruefte Sicherung zum Laden")
+            self.pruefe_leeren_start()
+        elif datei.exists() or datei.is_symlink():
+            raise RewStepError("Sicherungsdatei existiert bereits")
+        body = {"command": name, "parameters": [str(datei)]}
+        self._datei_aktiv = (name, str(datei))
+        self._active_release = _Release(_Level.S2, issuer=self)
+        try:
+            antwort = self._t._call("POST", "/measurements/command", body, self._active_release)
+        finally:
+            self._active_release = None
+            self._datei_aktiv = None
+        self._pruefe_meldungen(name)
+        return antwort
+
+    def _fingerabdruecke(self) -> dict[str, Any]:
+        bestand = self._bestand()
+        daten = {}
+        for uid in bestand.values():
+            self._pruefe_uuid(uid, bestand)
+            pfad = f"/measurements/{uid}"
+            meta = self._t("GET", pfad, None)
+            if meta.get("uuid") != uid:
+                raise RewStepError(f"Messung {uid} nicht sicher identifizierbar")
+            try:
+                ir = decode_impulse_response(self._t("GET", pfad + "/impulse-response?normalised=false", None))
+            except RewOhneIR:
+                fr = self._t("GET", pfad + "/frequency-response?smoothing=None", None)
+                daten[uid] = rs.fr_fingerabdruck(fr, meta)
+                continue
+            if ir["unit"] != "percent" or not ir["sample_rate_hz"]:
+                raise RewStepError(f"Messung {uid} nicht sicher identifizierbar")
+            daten[uid] = {
+                "ir": rs.ir_digest(ir["samples"]), "start": ir["start_time_s"], "rate": ir["sample_rate_hz"],
+                "fenster": rs.digest(self._t("GET", pfad + "/ir-windows", None)),
+                "text": rs.digest([meta.get("title"), meta.get("notes")]),
+            }
+        if self._bestand() != bestand:
+            raise RewStepError("Bestand beim Lesen veraendert")
+        return daten
+
+    def sichern(self) -> Path:
+        """Stand ausdruecklich sichern. Der Beleg bleibt erhalten (Wiederherstellung mit festgehaltener SHA)."""
+        beleg = self._sichern()
+        self._feste_belege.add(beleg)
+        return beleg
+
+    def _sichern(self) -> Path:
+        """Stand unmittelbar vor einer Mutation sichern. Eine leere Sitzung hat nur einen Beleg."""
+        self._pruefe_bindung()
+        try:
+            self._pruefe_meldungen("vor Sicherung")
+            daten = self._fingerabdruecke()
+            if any(daten.get(uid) != wert for uid, wert in self._originale.items()):
+                raise RewStepError("Anwendermessung seit Start veraendert oder fehlend")
+            unbekannt = set(daten) - self._originale.keys() - self.eigene.keys() - self.nutzer_neu.keys()
+            unbekannt.difference_update(self.kampagne)
+            if self._new_target is not None:
+                unbekannt.discard(self._new_target)
+            if unbekannt:
+                raise RewStepError("Neue Messungen ausserhalb eines bekannten Schritts")
+            for uid, (quelle, rate) in self._quellen.items():
+                ist = daten.get(uid, {})
+                if (ist.get("ir") != quelle.hex() or ist.get("rate") != rate or ist.get("start") != 0
+                        or uid not in self.eigene):
+                    raise RewStepError("Eigene Quelle veraendert oder fehlt")
+            if self._letzte_sicherung is not None and self._letzte_sicherung[1] == daten:
+                letzte = self._letzte_sicherung[0]
+                if self._beleg_intakt(letzte):
+                    # Bestand bitgleich, Beleg auf der Platte unveraendert: kein neues Save all noetig.
+                    self._log("sicherung_unveraendert", beleg=str(letzte))
+                    return letzte
+                # Beleg verschoben/ersetzt: nicht wiederverwenden, sondern neu sichern.
+                self._log("sicherung_beleg_veraendert", beleg=str(letzte))
+            ziel = rs.ordner() / uuid4().hex
+            ziel.mkdir(parents=True, exist_ok=False)
+            datei = ziel / "sicherung.mdat"
+            sha = None
+            if daten:
+                antwort = self._dateibefehl("Save all", datei)
+                if antwort.get("message") != "Saved all measurements":
+                    raise RewStepError("Save all nicht bestaetigt")
+                sha = rs.pruefe_datei(datei, daten)
+            if self._fingerabdruecke() != daten:
+                raise RewStepError("Messungen waehrend der Sicherung veraendert")
+            self._pruefe_meldungen("Sicherung")
+            beleg = ziel / "sicherung.json"
+            inhalt = {"version": self.version, "lauf": self.lauf, "messungen": daten, "sha256": sha}
+            atomic_write_text(beleg, json.dumps(inhalt, indent=2, allow_nan=False) + "\n")
+            if sha and set(daten) == set(self._quellen) == set(self.eigene):
+                self._eigene_belege[beleg] = sha, self.eigene.copy(), self._quellen.copy()
+            self._log("gesichert", beleg=str(beleg), sha256=sha, anzahl=len(daten))
+            self._beleg_hashes[beleg] = (hashlib.sha256(beleg.read_bytes()).hexdigest(), sha)
+            self._letzte_sicherung = (beleg, daten)
+            self._laufbelege.append(beleg)
+            self._raeume_belege()
+            return beleg
+        except Exception as exc:
+            self._stoppe("Sicherung", str(exc))
+
+    def _beleg_intakt(self, beleg: Path) -> bool:
+        """Ordner enthaelt genau die selbst geschriebenen Dateien, beide mit unveraenderter SHA-256."""
+        erwartet = self._beleg_hashes.get(beleg)
+        if erwartet is None:
+            return False
+        json_sha, mdat_sha = erwartet
+        mdat = beleg.with_suffix(".mdat")
+        namen = {beleg.name} | ({mdat.name} if mdat_sha else set())
+        try:
+            if ({e.name for e in beleg.parent.iterdir()} != namen
+                    or hashlib.sha256(beleg.read_bytes()).hexdigest() != json_sha):
+                return False
+            return mdat_sha is None or hashlib.sha256(mdat.read_bytes()).hexdigest() == mdat_sha
+        except OSError:
+            return False
+
+    def _raeume_belege(self) -> None:
+        """Nur selbst geschriebene, nachweislich unveraenderte Belege zwischen Start und letzter Sicherung entfernen."""
+        behalten = [self._laufbelege[0], self._laufbelege[-1]]
+        for beleg in self._laufbelege[1:-1]:
+            if beleg in self._feste_belege:
+                behalten.insert(-1, beleg)
+                continue
+            if not self._beleg_intakt(beleg):
+                behalten.insert(-1, beleg)
+                self._log("sicherung_nicht_entfernt", beleg=str(beleg), grund="Ordner oder Inhalt veraendert")
+                continue
+            try:
+                for datei in (beleg.with_suffix(".mdat"), beleg):
+                    datei.unlink(missing_ok=True)
+                beleg.parent.rmdir()
+                self._eigene_belege.pop(beleg, None)
+                self._beleg_hashes.pop(beleg, None)
+                self._log("sicherung_entfernt", beleg=str(beleg))
+            except OSError as exc:  # bleibt liegen, kein Grund fuer einen Schreibstopp
+                behalten.insert(-1, beleg)
+                self._log("sicherung_nicht_entfernt", beleg=str(beleg), grund=str(exc))
+        self._laufbelege = list(dict.fromkeys(behalten))
+
+    def wiederherstellen(self, beleg: Path, sha256: str, *, eigene_fortsetzen: bool = False) -> None:
+        """Expliziter Aufruf in einem frischen, leeren Workspace. Keine Loeschung, kein automatischer Retry."""
+        self._pruefe_bindung()
+        self.pruefe_leeren_start()
+        if (self._gesichert or self.eigene or self.kampagne or self._ladeversuch
+                or beleg.name != "sicherung.json" or beleg.resolve() != beleg
+                or beleg.parent.parent != rs.ordner().resolve()
+                or not re.fullmatch("[0-9a-f]{32}", beleg.parent.name)):
+            raise RewStepError("Nur eigene Sicherung in frischer Sitzung laden")
+        datei = beleg.with_suffix(".mdat")
+        info = json.loads(beleg.read_text(encoding="utf8"))
+        daten = info["messungen"]
+        if (not daten or datei.resolve() != datei or info["version"] != self.version
+                or info["sha256"] != sha256 or rs.pruefe_datei(datei, daten) != sha256):
+            raise RewStepError("Sicherung veraendert, leer oder andere REW-Version")
+        # Nur laufinterne Belege fuer ausschliesslich selbst importierte Daten koennen
+        # Eigentum fortsetzen. Ein gleicher Laufname oder eine UUID allein genuegt nie.
+        eigene = self._eigene_belege.get(beleg) if eigene_fortsetzen else None
+        if eigene_fortsetzen and (eigene is None or eigene[0] != sha256 or set(eigene[1]) != set(daten)):
+            raise RewStepError("Kein Eigentumsnachweis fuer diesen Lauf")
+        self._ladeversuch = True
+        self._ladefreigabe = (datei, sha256)
+        try:
+            antwort = self._dateibefehl("Load", datei)
+            if not re.fullmatch(r"Load ID [0-9]+ in progress", antwort.get("message", "")):
+                raise RewStepError("Load nicht bestaetigt")
+            ende = time.monotonic() + self._max_warten_s
+            while True:
+                ids = set(self._bestand().values())
+                if ids == set(daten):
+                    break
+                if not ids.issubset(daten) or time.monotonic() >= ende:
+                    raise RewStepError("Unerwartete oder fehlende Messungen nach Load")
+                time.sleep(self._warte_s)
+            if self._fingerabdruecke() != daten:
+                raise RewStepError("Messdaten nach Load veraendert")
+            self._pruefe_meldungen("nach Load")
+            if hashlib.sha256(datei.read_bytes()).hexdigest() != sha256:
+                raise RewStepError("Sicherungsdatei waehrend Load veraendert")
+            titel = {m["uuid"]: m.get("title", "") for m in self._liste().values()}
+            if set(titel) != set(daten):
+                raise RewStepError("Bestand nach Load gewechselt")
+            if eigene is None:
+                self.anwender.update(titel)
+                self._originale = daten
+            else:
+                if titel != eigene[1]:
+                    raise RewStepError("Titel nach Load gewechselt")
+                for uid, quelle in eigene[2].items():
+                    self._pruefe_ir(uid, quelle)
+                self.eigene.update(eigene[1])
+                self._quellen.update(eigene[2])
+            self._log("geladen", beleg=str(beleg), sha256=sha256)
+        except BaseException:
+            self._stopp = "Load ungeklaert, REW von Hand pruefen. Nicht erneut laden."
+            raise
+
 
     def pruefe_leeren_start(self) -> None:
         """Vor dem ersten Schritt des MT-DG-Referenzlaufs aufrufen. Nie REW leeren."""
@@ -177,6 +501,13 @@ class RewWorkspace:
             raise RewStepError("Referenzlauf erfordert leere REW-Sitzung")
 
     def __exit__(self, *exc: Any) -> None:
+        self._sperre.pruefe()
+        try:
+            self._abschluss(*exc)
+        finally:
+            self._sperre.__exit__(*exc)
+
+    def _abschluss(self, *exc: Any) -> None:
         fehler: list[str] = []
 
         def meldungen(schritt: str) -> None:
@@ -188,11 +519,15 @@ class RewWorkspace:
         meldungen("vor Aufraeumen")
         for uuid in list(self.eigene):
             try:
-                self._loesche_eigene(uuid)
+                self._loesche_eigene(uuid, abschluss=True)
             except Exception as x:  # noqa: BLE001 - Aufraeumen soll weiterlaufen
                 fehler.append(f"loeschen {uuid}: {x}")
-        wiederhergestellt = True
+        wiederhergestellt = self._stopp is None
+        if self._stopp:
+            fehler.append(self._stopp)
         for pfad, wert in reversed(list(self._gesichert.items())):
+            if self._stopp:
+                break
             meldungen(f"vor wiederherstellen {pfad}")
             try:
                 self._schreibe(_Level.S2, self._methode.get(pfad, "POST"), pfad, wert)
@@ -206,16 +541,20 @@ class RewWorkspace:
             except Exception as x:  # noqa: BLE001
                 ok = False
                 fehler.append(f"wiederherstellen {pfad}: {x}")
+            else:
+                if not ok:
+                    fehler.append(f"wiederherstellen {pfad}: Ruecklesen weicht ab")
             meldungen(f"wiederherstellen {pfad}")
             self._log("wiederhergestellt", pfad=pfad, ok=ok)
             if not ok:
                 wiederhergestellt = False
-                fehler.append(f"wiederherstellen {pfad}: Ruecklesen weicht ab")
-        # Gekoppelte EQ-Werte erst nach der letzten Wiederherstellung beurteilen.
-        for pfad in EQ_PFADE:
-            if pfad in self._gesichert and _key(self._lies(pfad)) != _key(self._gesichert[pfad]):
+                break
+        # Auch ein spaeterer Schreibvorgang kann zuvor zurueckgesetzte Werte aendern.
+        for pfad, alt in self._gesichert.items():
+            if _key(self._lies(pfad)) != _key(alt):
                 wiederhergestellt = False
-                fehler.append(f"EQ-Endvergleich weicht ab: {pfad}")
+                art = "EQ-Endvergleich" if pfad in EQ_PFADE else "Endvergleich"
+                fehler.append(f"{art} weicht ab: {pfad}")
         fremd_geaendert = [p for p, alt in self._voreinst.items()
                            if p not in self._gesichert and _key(self._lies(p)) != _key(alt)]
         if fremd_geaendert:
@@ -227,6 +566,11 @@ class RewWorkspace:
             if veraendert:
                 fehler.append(f"Anwendermessungen veraendert oder fehlend: {veraendert}")
             anwender_ok = not veraendert
+            if self._originale:
+                ende_daten = self._fingerabdruecke()
+                if any(ende_daten.get(u) != wert for u, wert in self._originale.items()):
+                    anwender_ok = False
+                    fehler.append("Anwendermessungen am Ende inhaltlich veraendert")
             # Abnahme m (externer Befund 19.12.): Kampagnenmessungen am Ende auf Existenz und Titel pruefen.
             kampagne_falsch = [u for u, t in self.kampagne.items() if jetzt.get(u) != t]
             if kampagne_falsch:
@@ -243,6 +587,7 @@ class RewWorkspace:
             if verwaist:
                 fehler.append(f"Neue Messungen ohne eindeutige Zuordnung in REW belassen (nicht geloescht): {verwaist}")
         except Exception as x:
+            anwender_ok = False
             fehler.append(f"Messungsliste am Ende: {x}")
         version = self._lies("/version")
         ende = (version.get("message") if isinstance(version, dict) else version)
@@ -476,9 +821,19 @@ class RewWorkspace:
             pegel = alt["/eq/default-target-level"]
             if type(pegel) not in (int, float) or not np.isfinite(pegel):
                 raise RewStepError("EQ-Sicherung: Zielpegel fehlt")
-            self._gesichert.update(alt)
+            for p, v in alt.items():
+                if p in self._voreinst and _key(v) != _key(self._voreinst[p]):
+                    self._stoppe(p, "EQ-Wert seit Start veraendert")
+            self._gesichert.update(deepcopy(alt))
+            self._erwartet.update({p: _key(v) for p, v in alt.items()})
         elif pfad not in self._gesichert:
-            self._gesichert[pfad] = self._t("GET", pfad, None)
+            altwert = self._t("GET", pfad, None)
+            if altwert is None:
+                self._stoppe(pfad, "kein Wert zur Sicherung")
+            if pfad in self._voreinst and _key(altwert) != _key(self._voreinst[pfad]):
+                self._stoppe(pfad, "Einstellung seit Start veraendert")
+            self._gesichert[pfad] = deepcopy(altwert)
+            self._erwartet[pfad] = _key(altwert)
             self._methode[pfad] = methode
         self._schreibe(_Level.S2, methode, pfad, wert, ziel=uuid)
         t0 = time.monotonic()
@@ -491,9 +846,21 @@ class RewWorkspace:
             if not abw or time.monotonic() - t0 >= self._setz_warten_s:
                 break
             time.sleep(min(self._warte_s, 0.2) or 0.01)
+        if not abw and uuid is None:
+            self._erwartet[pfad] = _key(zurueck)
+            if pfad in EQ_PFADE:
+                # REW koppelt die EQ-Felder. Den gesamten Block nach einem
+                # bestaetigten Setzvorgang erfassen, nie beim Ruecksetzen.
+                gekoppelt = {p: self._t("GET", p, None) for p in EQ_PFADE if p != pfad}
+                for p, v in gekoppelt.items():
+                    if v is None:
+                        self._stoppe(p, "gekoppelter Wert fehlt")
+                self._erwartet.update({p: _key(v) for p, v in gekoppelt.items()})
         self._pruefe_meldungen(f"setze {pfad}")
         self._log("setze", pfad=pfad, wert=wert, zurueck=zurueck)
         if abw:
+            if uuid is None:
+                self._stoppe(pfad, "Ruecklesen weicht ab")
             raise RewStepError(f"setze {pfad}: Ruecklesen weicht ab {abw}")
         return zurueck
 
@@ -656,13 +1023,13 @@ class RewWorkspace:
         self._pruefe_meldungen("vor loeschen")
         self._loesche_eigene(uuid)
 
-    def _loesche_eigene(self, uuid: str) -> None:
+    def _loesche_eigene(self, uuid: str, *, abschluss: bool = False) -> None:
         self._nur_eigene(uuid)
         self._erlaube("messung_loeschen")
         self._pruefe_uuid(uuid, self._bestand())
-        if uuid in self._quellen:
+        if uuid in self._quellen and not (abschluss and isinstance(self._t, _WorkspaceHttp)):
             self._pruefe_ir(uuid, self._quellen[uuid])
-        self._schreibe(_Level.S2, "DELETE", f"/measurements/{uuid}", None, ziel=uuid)
+        self._schreibe(_Level.S2, "DELETE", f"/measurements/{uuid}", None, ziel=uuid, abschluss=abschluss)
         # Abnahme l (externer Befund 19.12.): Eigentum erst nach bestaetigter Loeschung aufgeben;
         # sonst geht der Nachweis verloren, wenn REW die Messung behaelt oder die Liste nicht lesbar ist.
         if any(str(m.get("uuid")) == uuid for m in self._liste().values()):

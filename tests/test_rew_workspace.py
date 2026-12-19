@@ -3,6 +3,7 @@ import base64
 import numpy as np
 import pytest
 
+from spatial_analyzer.rew_client import RewOhneIR
 from spatial_analyzer.rew_workspace import RewStepError, RewWorkspace
 from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfileError, load_profile
 
@@ -19,6 +20,7 @@ class FakeRew:
             "/eq/default-target-level": 75,
         }
         self.ir = {}
+        self.fr = {}
         self.result = {}
         self.warnings, self.errors = [], []
         self.n = 1
@@ -52,6 +54,12 @@ class FakeRew:
             self.ir[f"u{self.n}"] = {"data": body["data"], "sampleRate": body["sampleRate"],
                                    "sampleInterval": 1 / body["sampleRate"], "startTime": body["startTime"]}
             return None
+        if method == "GET" and path.startswith("/measurements/") and path.split("/")[2] in self.fr:
+            uid = path.split("/")[2]
+            if path.endswith(("/impulse-response?normalised=false", "/ir-windows")):
+                raise RewOhneIR(f"HTTP 400: uuid {uid} does not have an impulse response")
+            if path.endswith("/frequency-response?smoothing=None"):
+                return self.fr[uid]
         if method == "GET" and path.endswith("/impulse-response?normalised=false"):
             # Wie das echte REW (live b156, 19.12.2026): Einheit "percent", Werte float32(h) * 100.
             ir = self.ir[path.split("/")[2]]
@@ -65,6 +73,9 @@ class FakeRew:
         if path == "/measurements/process-measurements":
             self.n += 1
             self.messungen[str(self.n)] = {"uuid": f"u{self.n}", "title": body["processName"]}
+            if body["processName"] == "RMS average":
+                self.fr[f"u{self.n}"] = {"startFreq": 20, "freqStep": 1, "smoothing": "None",
+                                        "magnitude": base64.b64encode(np.ones(3, ">f4").tobytes()).decode()}
             self.result = {"processName": f"{body['processName']} ID 17", "message": "Completed",
                            "results": {str(self.n): {}}}
             return {"message": "Started ID 17"}

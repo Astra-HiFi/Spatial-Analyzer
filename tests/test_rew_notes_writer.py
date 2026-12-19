@@ -52,7 +52,11 @@ class _Reader:
 
 def _test_writer(reader, session):
     reader._session = session
-    return RewNotesWriter(reader=reader)
+    class WriterOhneDateizugriff(RewNotesWriter):
+        def _sichere(self, ids):
+            assert ids == reader.measurement_ids()
+
+    return WriterOhneDateizugriff(reader=reader)
 
 
 def _new(writer, uuid):
