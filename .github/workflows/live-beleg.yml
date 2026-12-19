@@ -1,0 +1,28 @@
+name: Live-Beleg
+
+# M4 / Regel E2 (docs/REW_KONVENTIONEN.md): PRs, die REW-Wege ändern, brauchen einen Live-Beleg.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  live-beleg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Live-Beleg prüfen
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git diff --name-only "$BASE_SHA"...HEAD | python scripts/check_live_beleg.py
