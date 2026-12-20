@@ -1,6 +1,6 @@
 # REW-API: belegte Konventionen
 
-Stand: 19.12.2026, REW 5.40 Beta 156 (API 0.9.9). Bezug: docs/SPECIFICATION.md Abschnitt 3.H.
+Stand: 20.12.2026, REW 5.40 Beta 156 (API 0.9.9). Bezug: docs/SPECIFICATION.md Abschnitt 3.H.
 
 Diese Datei ist die eine Stelle, an der festgehalten wird, wie sich REW über die API tatsächlich verhält.
 Neuer REW-Code, Test-Attrappen und Reviews prüfen dagegen (Regeln E1–E4, todo 19.12.2026).
@@ -65,6 +65,22 @@ Ein Eintrag gilt nur für die genannte Version. Nach einem REW-Update ist jeder 
 | `GET /audio/input-cal` enthält `currentInputSelection` = aktuell gewähltes Eingabegerät; wechselt mit jeder Gerätewahl. Für den Voreinstellungsvergleich zählen nur die Kalibrierangaben | b156 | `generalprobe_b156_20261219.json` GP1 |
 | `Save all` mit 29 IR à 264 000 Samples: 93 MB in 1,6 s, MDAT-Parser 0,09 s | b156 | `rew_g2_b1b5_b156_20261219.json` |
 | `.mdat` aus REW 5.20 ohne UUID bekommt bei jedem Laden neue UUIDs | b154 | Profil b154 `uuid` |
+
+## Messkampagne vor der ersten Messung
+
+`docs/belege/rew_messkampagne_b156_20261220.json` enthält 47 GET-Antworten aus einer leeren
+Java-Sitzung am Laptop. Jeder Schlüssel unter `antworten` ist der vollständige Pfad ohne
+Abfrageparameter. Zwei Durchläufe lieferten dieselben JSON-Werte. SHA-256 der Datei mit LF
+`34f38fe096ee494e39aed79a5760af1e5b08fefac69686fea29292bc61eccad3`.
+
+Auch bei leerem `calFilePath` enthält `/audio/input-cal` die Eingangswahl und
+`calDataAllInputs` mit `dBFSAt94dBSPL` und `fullScaleSineVrms`. `/audio/output-cal` enthält
+`currentOutputSelection` und `calData.sampleRate`. Die Aufnahme belegt diesen Zustand.
+Das Verhalten beim Umschalten des Ausgangs und die Mikrofonkalibrierung bleiben ungeprüft.
+
+Für Abtastrate und Ausgang gilt das jeweilige Werkzeugprofil. `audio_ausgang_samplerate`
+ist in b154 belegt und in b156 unbelegt. Die Kampagne fordert bei Abweichungen unter b156
+eine manuelle Korrektur an. Der GET-Mitschnitt belegt keine Schreibzugriffe.
 
 ## Instanzen und Schnittstelle
 
