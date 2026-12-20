@@ -52,11 +52,8 @@ Manifest wieder ein, übernimmt Profil/Portzustand/Messweg/`--aba` daraus und
 "skipped"`) und wird bei einem `--resume` erneut angeboten - "übersprungen"
 heißt hier "jetzt nicht gemessen", nicht "endgültig verzichtet". Ausnahme in Block 3: Nach B oder A2
 wird A1_R am selben Ort nicht nachgeholt (siehe resume_warnings). Eine
-A1/A2-Drift-Prüfung (Abschnitt 15.5) über die Grenze eines Resumes hinweg
-(z. B. A1 vor dem Abbruch, A2 erst danach) ist nicht möglich, da die dafür
-nötigen SPL-Rohdaten nur im Prozessspeicher zwischengehalten werden, nicht im
-Manifest - das wird bewusst ausgelassen statt eine Prüfung ohne
-Datengrundlage vorzutäuschen (Projektregel "keine Zahlen erfinden").
+A1/A2-Drift-Prüfung (Abschnitt 15.5) nach einer Pause erfordert dieselbe
+IR und denselben Frequenzgang. Ohne Nachweis wird die Lücke protokolliert.
 
 **Block-Auswahl (`--block 1..4`, nur Profil `wohnzimmer`):** bildet die vier
 Blöcke des Messplans aus raum_akustik.md Abschnitt 16 (Rev. 17) ab. Der Block
@@ -98,7 +95,7 @@ import numpy as np
 from spatial_analyzer.session_audio import AudioBeobachtung, pruefe_eintrag
 from spatial_analyzer.sweep_plan import SWEEP_TEST as _SWEEP_TEST
 from spatial_analyzer.sweep_plan import WOHNZIMMER_SWEEP_LAENGE
-from spatial_analyzer.atomic_io import atomic_write_text
+from spatial_analyzer.atomic_io import atomic_write_text, replace_with_retry
 from spatial_analyzer.rew_client import (
     DEFAULT_BASE_URL,
     ReadOnlyRewClient,
@@ -155,6 +152,12 @@ class SessionProfile:
         return dict(self.step_note_prompts).get(position_id)
 
 
+_KEF_VOLUME = "KEF Lautstaerke"
+_KEF_SUB = ("KEF Hochpass Hz", "KEF Sub-Out Tiefpass Hz", "KEF Sub-Out Pegel dB", "KEF Sub-Out Polarität")
+_KEF_FIELDS = (_KEF_VOLUME, *_KEF_SUB, "KEF Bass Extension", "KEF Phasenkorrektur",
+               "KEF Desk-EQ dB", "KEF Wall-EQ dB", "KEF Höhen dB", "KEF Eingang/Messweg")
+
+
 def _wohnzimmer_profile() -> SessionProfile:
     # P01..P07: Sofamitte + 6 Positionen im Hoerbereich, Messplan
     # raum_akustik.md Rev. 27 (30.11.2026, Abschnitt 16.7; vorher P01..P11).
@@ -166,6 +169,7 @@ def _wohnzimmer_profile() -> SessionProfile:
         position_ids=position_ids,
         channels=("L", "R"),
         supports_aba=True,
+        settings_fields=_KEF_FIELDS,
         device_files=("saxx",),
     )
 
@@ -1400,6 +1404,59 @@ def prompt_device_settings(
     return {name: (input_fn(f"  {name}: ").strip() or "nicht angegeben") for name in fields}
 
 
+def _block_settings(profile: SessionProfile, block: int, previous: dict[str, str] | None, cache: Path | None,
+                    ask: Callable[[str], str], show: Callable[[str], None]) -> dict[str, str]:
+    """Nur ausdrücklich bestätigte Angaben übernehmen. Keine Gerätefreigabe daraus ableiten."""
+    defaults = previous or {}
+    stereo = block in (1, 4)
+    sub_defaults = {}
+    if cache and cache.is_file() and (stereo or not defaults):
+        try:
+            stored = json.loads(cache.read_text(encoding="utf-8"))
+            if isinstance(stored, dict) and all(isinstance(v, str) for v in stored.values()):
+                sub_defaults = {k: stored[k] for k in _KEF_SUB if k in stored}
+                defaults = defaults or stored
+        except (OSError, ValueError):
+            show("KEF-Vorbelegung nicht lesbar. Werte neu eingeben.")
+    mode = "2.0, Hochpass aus, Sub-Out aus" if stereo else "2.1, Hochpass an, Sub-Out an"
+    show("KEF laut Eingabe. Vorbelegung mit Enter bestätigen, - löscht eine optionale Angabe. q pausiert.")
+    if ask(f"Block {block}: {mode}. Am Gerät geprüft? Enter = ja, sonst Pause > ").strip():
+        raise SessionInterrupted
+    result = {"KEF Betriebsart": mode}
+    for key in profile.settings_fields:
+        if stereo and key in _KEF_SUB:
+            continue
+        default = defaults.get(key, "").strip()
+        if default == "nicht angegeben":
+            default = ""
+        while True:
+            value = ask(f"{key}" + (f" [{default}]" if default else "") + " > ").strip() or default
+            if value in ("-", "nicht angegeben"):
+                value = ""
+            if value or key != _KEF_VOLUME:
+                result[key] = value or "nicht angegeben"
+                break
+            show("KEF-Lautstärke ist eine Pflichtangabe.")
+    if cache:
+        try:
+            # Stereo bestaetigt keine Sub-Werte. Nur in der Vorbelegung behalten.
+            saved = {**sub_defaults, **result} if stereo else result
+            atomic_write_text(cache, json.dumps(saved, ensure_ascii=False))
+        except OSError:
+            show("KEF-Vorbelegung nicht gespeichert. Die Angaben stehen im Manifest.")
+    return result
+
+
+def _saxx_lpf(lines: list[str]) -> str | None:
+    for line in lines:
+        if line.startswith("Saxx Lowpass:"):
+            if line.endswith("(Bypass)"):
+                return "aus"
+            if line.endswith("(aktiv)"):
+                return "aktiv"
+    return None
+
+
 def prompt_setup_notes(input_fn: Callable[[str], str] = input) -> str | None:
     """Fragt einmal beim Start nach einer freien Setup-Notiz (KEF-Phasenkorrektur,
     KEF-HP, Saxx-LP, Saxx-Phase, Saxx-Pegelregler). Leere Eingabe = keine Notiz."""
@@ -1412,6 +1469,33 @@ def prompt_setup_notes(input_fn: Callable[[str], str] = input) -> str | None:
 # ---------------------------------------------------------------------------
 # Notes-Text (in REW geschrieben + lokale Datei) & Manifest
 # ---------------------------------------------------------------------------
+
+
+def _description(profile: str, position: str, channel: str | None, aba: str | None,
+                 block: int | None, hint: str | None) -> tuple[str, str | None]:
+    side = {"L": "links", "R": "rechts", "LR": "links + rechts gleichzeitig"}.get(channel or "", "Summe")
+    state = None
+    if profile == "smart453":
+        text = "Smart 453, Mikrofonmessung im Kopfbereich"
+    elif profile == "bassdiagnose":
+        text = hint or "Bassdiagnose"
+    elif profile == "sweep-vorabtest":
+        state = "aktiv"
+        text = f"Vorabtest P01, KEF {side} + Saxx {state} (B), {hint or position}"
+    elif profile == "session2b":
+        state = "aktiv"
+        text = f"KEF {side} + Saxx {state} mit EQ" + (" (Kontrollsweep)" if channel == "LR" else "")
+    elif block in (1, 4):
+        state = "aus"
+        text = f"KEF {side} allein, ohne Hochpass, Saxx {state}"
+    elif aba in ("A1", "A2", "B"):
+        state = "aktiv" if aba == "B" else "stumm"
+        label = {"A1": "A1, Vergleich vor B", "A2": "A2, Driftkontrolle nach B",
+                 "B": "B_LR, Kontrollsweep" if channel == "LR" else "B"}[aba]
+        text = f"KEF {side} mit Hochpass, Saxx {state} ({label})"
+    else:
+        text = f"Wohnzimmer, KEF {side}"
+    return f"{text}, Position {position}", state
 
 
 def build_notes_text(
@@ -1427,6 +1511,11 @@ def build_notes_text(
     operating_state: OperatingState | None = None,
     *,
     header: list[str] | None = None,
+    profile_name: str = "wohnzimmer",
+    rew_version: str | None = None,
+    rew_settings: dict[str, Any] | None = None,
+    windows: dict[str, Any] | None = None,
+    orientation: int | None = None,
     step_hint: str | None = None,
     step_note: str | None = None,
     qc_findings: list[Any] | None = None,
@@ -1441,7 +1530,19 @@ def build_notes_text(
     Messung ist; `step_note`: Notiz nur zu dieser Messung; `qc_findings`:
     Sofort-QC-Ergebnis."""
     lines = list(header or [])
+    description, state = _description(profile_name, position_id, channel, aba_state, block, step_hint)
+    lines.insert(1 if lines else 0, f"Gemessen wird: {description} (laut Ablauf)")
     lines.append(f"Position: {position_id}")
+    if state:
+        lines.append(f"Saxx bei dieser Messung: {state} (laut Ablauf {aba_state or profile_name}, nicht ausgelesen)")
+    if profile_name == "wohnzimmer" and block is not None and block in BLOCKS:
+        lines.append(f"KEF laut Ablauf: {'2.0, Hochpass aus, Sub-Out aus' if block in (1, 4) else '2.1, Hochpass an, Sub-Out an'}")
+        lines.append(f"KEF Bassreflex-Port laut Ablauf: {port_state or BLOCKS[block].port_state}")
+    lines.append(f"REW-Version: {rew_version or 'nicht abrufbar'}")
+    lines.append("IR-Fenster: " + (json.dumps(windows, ensure_ascii=False, sort_keys=True) if windows else "nicht abrufbar"))
+    lines.append("Eingangsoptionen (Hochpass, Invertierung): nicht abrufbar")
+    lines.append("Mikrofonausrichtung: " + (f"{orientation}° laut Eingabe" if orientation is not None else "nicht angegeben"))
+    lines.append(f"Verzerrungskompensation: Schalter nicht abrufbar, Einstellungen bei Start: {_short(rew_settings)}")
     if step_hint:
         lines.append(f"Beschreibung: {step_hint}")
     if step_note:
@@ -1460,16 +1561,29 @@ def build_notes_text(
         for key, value in kef_snapshot.items():
             lines.append(f"KEF {key}: {value}")
     elif channel or aba_state:
-        lines.append("KEF-Snapshot: nicht verfuegbar - manuell nach REW_NOTES_TEMPLATE.md eintragen")
+        lines.append("KEF-Snapshot: nicht verfuegbar" if device_settings else
+                     "KEF-Snapshot: nicht verfuegbar - manuell nach REW_NOTES_TEMPLATE.md eintragen")
     if smart453_preset:
         lines.append(f"Mosconi-Preset: {smart453_preset}")
     if setup_notes:
         lines.append(f"Setup-Notiz: {setup_notes}")
-    if device_settings:
+    if profile_name == "wohnzimmer" and block:
+        lines.append("KEF laut Eingabe:")
+        lines.append("  KEF Betriebsart: " + (device_settings or {}).get("KEF Betriebsart", "nicht angegeben"))
+        for setting_name in PROFILES[profile_name].settings_fields:
+            value = (device_settings or {}).get(setting_name) or "nicht angegeben"
+            if setting_name in _KEF_SUB and block in (1, 4):
+                value = "nicht anwendbar (2.0)"
+            lines.append(f"  {setting_name}: {value}")
+    elif device_settings:
         lines.append("Geraete-Einstellungen (Sessionbeginn):")
         lines.extend(f"  {k}: {v}" for k, v in device_settings.items())
     if device_file_lines:
+        lines.append("Grundeinstellung aus Gerätedatei, kein Live-Zustand:")
         lines.extend(device_file_lines)
+        file_lpf = _saxx_lpf(device_file_lines)
+        if operating_state and file_lpf and file_lpf != operating_state.saxx_lpf:
+            lines.append("WARNUNG: Saxx-LPF laut Eingabe weicht von der Grundeinstellung der Datei ab.")
     if operating_state is not None:
         lines.extend(operating_state.notes_lines())
     if chain_lines:
@@ -1725,6 +1839,7 @@ def prompt_operating_state(
     saxx_lpf: str | None = None,
     dynamic_eq: str | None = None,
     attempts: int = 3,
+    lpf_default: Callable[[], str | None] | None = None,
 ) -> OperatingState:
     """Liefert die Pflicht-Betriebszustaende. Gueltig uebergebene Werte werden
     uebernommen, fehlende oder ungueltige interaktiv abgefragt (kein Default).
@@ -1751,8 +1866,13 @@ def prompt_operating_state(
             print_fn(f"Ungueltige oder leere Angabe fuer {label}.")
         raise OperatingStateError(f"Pflichtangabe {label} nicht erhalten - keine Messung gestartet")
 
+    door = _ask("Tuer-/Raumzustand, z. B. 5cm_keil", None, door_state)
+    if saxx_lpf is None and lpf_default:
+        default = lpf_default()
+        if default:
+            saxx_lpf = input_fn(f"Saxx-LPF laut Datei [{default}]. Enter bestätigt, sonst aus/aktiv > ").strip() or default
     return OperatingState(
-        door_state=_ask("Tuer-/Raumzustand, z. B. 5cm_keil", None, door_state),
+        door_state=door,
         saxx_lpf=_ask("Saxx-LPF", SAXX_LPF_CHOICES, saxx_lpf),
         dynamic_eq=_ask("Dynamic EQ", DYNAMIC_EQ_CHOICES, dynamic_eq),
     )
@@ -1791,7 +1911,7 @@ def write_integrity_sidecar(manifest_path: Path, payload: bytes, run_id: str | N
     side = integrity_sidecar_path(manifest_path)
     tmp = side.with_name(side.name + ".tmp")
     tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
-    tmp.replace(side)
+    replace_with_retry(tmp, side)
 
 
 @dataclass
@@ -1922,9 +2042,35 @@ class SessionManifest:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = target.with_name(target.name + ".tmp")
         payload = json.dumps(self.to_dict(), indent=2, ensure_ascii=False).encode("utf-8")
-        tmp_path.write_bytes(payload)
-        tmp_path.replace(target)
-        write_integrity_sidecar(target, payload, self.run_id, len(self.entries))
+        failed = target
+        try:
+            tmp_path.write_bytes(payload)
+            replace_with_retry(tmp_path, target)
+            failed = integrity_sidecar_path(target)
+            write_integrity_sidecar(target, payload, self.run_id, len(self.entries))
+        except PermissionError as exc:
+            raise session_save_error(target, failed) from exc
+
+
+class SessionSaveError(PermissionError):
+    """Dauerhafte Dateisperre nach den Wiederholungen (#273)."""
+
+
+def session_save_error(target: Path, failed: Path) -> SessionSaveError:
+    try:
+        entries = json.loads(target.read_bytes())["entries"]
+        last = next((e["measurement_name"] for e in reversed(entries)
+                     if e.get("status") == "completed"), "noch keiner")
+        resume = f'Mit --resume "{target}" fortsetzen.'
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        last = "nicht feststellbar"
+        resume = "Kein lesbares Manifest. Dateien sichern und vor dem Neustart prüfen."
+    detail = ("Manifest gespeichert, Integritätsnachweis fehlt oder ist veraltet."
+              if failed == integrity_sidecar_path(target) else "Letzten Sweep nach dem Fortsetzen prüfen.")
+    return SessionSaveError(
+        f"Datei gesperrt: {failed}. {detail} Letzter im Manifest gespeicherter Schritt: {last}. "
+        f"In REW jetzt Save all. Sperre aufheben. {resume}"
+    )
 
 
 def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, Any]]) -> None:
@@ -2419,7 +2565,9 @@ def _detect_and_qc(
         )
 
     try:
-        qc_findings.append(check_ir_windows(client.get_ir_windows(measurement.uuid)))
+        windows = client.get_ir_windows(measurement.uuid)
+        qc_data["windows"] = windows.get("raw")
+        qc_findings.append(check_ir_windows(windows))
     except RewApiError as exc:
         qc_findings.append(
             QcFinding(
@@ -2629,13 +2777,72 @@ def quit_aware(input_fn: Callable[[str], str]) -> Callable[[str], str]:
     return ask
 
 
+def _save_all(path: str | Path) -> str:
+    return f"In REW jetzt Save all nach {Path(path).with_suffix('.mdat')}. Erst danach REW schließen."
+
+
+def _resume_stock(client: Any, manifest: SessionManifest, manifest_path: str | Path,
+                  ask: Callable[[str], str], show: Callable[[str], None]) -> list[RewMeasurementMeta]:
+    show("Fortsetzung: Mikrofonposition, Lautstärke, Stopfen und Tür prüfen. "
+         "Nach längerer Pause die angefangene Position neu messen.")
+    done = [e for e in manifest.entries if e.status == "completed"]
+    while True:
+        current = client.list_measurements()
+        ids = {m.uuid for m in current}
+        missing = sum(not e.uuid or e.uuid not in ids for e in done)
+        if not missing:
+            return current
+        show(f"{missing} abgeschlossene Messung(en) fehlen in REW. {Path(manifest_path).with_suffix('.mdat')} laden.")
+        reply = ask("Enter = erneut prüfen, w = bewusst ohne fehlende Messungen weiter, q = Pause > ")
+        if reply.strip().lower() == "w":
+            warning = f"Fortgesetzt trotz {missing} fehlender REW-Messung(en). Vor Import wieder laden."
+            manifest.resume_warnings.append(warning)
+            show(warning)
+            return current
+
+
+def _fr_digest(data: dict[str, Any]) -> str:
+    h = hashlib.sha256()
+    for key in ("freq_hz", "spl_db"):
+        a = np.asarray(data[key], dtype="<f8")
+        h.update(str(a.shape).encode("ascii"))
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
+def _reload_a1(client: Any, stock: list[RewMeasurementMeta], entry: SessionManifestEntry) -> dict[str, Any] | None:
+    recorded = entry.rew_provenance or {}
+    matches = [m for m in stock if m.uuid == entry.uuid]
+    if len(matches) != 1 or not entry.uuid or not recorded.get("identitaet"):
+        return None
+    try:
+        ir = client.get_impulse_response(entry.uuid)
+        if measurement_identity(matches[0].raw, ir) != recorded["identitaet"]:
+            return None
+        fr = client.get_frequency_response(entry.uuid)
+        if _fr_digest(fr) == recorded.get("a1_fr_sha256"):
+            return fr
+    except (RewApiError, ValueError, TypeError, KeyError, OSError):
+        pass
+    return None
+
+
+def _warn_triplet(manifest: SessionManifest, show: Callable[[str], None]) -> None:
+    channels = {e.channel for e in manifest.entries if e.status == "completed" and e.aba_state == "B"
+                and e.position_id == "P01"}
+    if manifest.block == 3 and channels and not {"L", "R", "LR"} <= channels:
+        show("Pause im B-Tripel an P01: Die L+R-Summenprüfung ist danach gesperrt.")
+
+
 def print_resume_hint(manifest_path: str | Path, print_fn: Callable[[str], None] = print,
                       profile_name: str = "") -> None:
+    print_fn(f"Pause: Manifest gespeichert unter {manifest_path}.")
+    print_fn(_save_all(manifest_path))
     if profile_name == "sweep-vorabtest":
         print_fn(f"Vorabtest pausiert. Option 12 zum Fortsetzen. Manifest: {manifest_path}")
         return
     print_fn("")
-    print_fn("Pause: alles Bisherige ist gespeichert (Manifest, REW-Notes). Jederzeit fortsetzen, auch an einem")
+    print_fn("Jederzeit fortsetzen, auch an einem")
     print_fn("anderen Tag: 'Gefuehrte Mess-Session starten.bat' -> Option 7 -> nur Enter (letzte Session),")
     print_fn(f"oder: python -m spatial_analyzer.guided_session --resume {str(manifest_path)!r}")
     print_fn("Geraete-Einstellungen werden beim Fortsetzen neu eingelesen bzw. bestaetigt.")
@@ -2690,6 +2897,9 @@ def run_guided_session(
     mic_cache: Path | None = None,
     mic_angle: int | None = None,
     mic_reset: bool = False,
+    ask_pause: bool = False,
+    settings_cache: Path | None = None,
+    initial_captures: dict[str, dict[str, object] | None] | None = None,
     audio: AudioBeobachtung | None = None,
 ) -> SessionManifest:
     """Führt eine komplette geführte Session über alle Positionen des
@@ -2741,6 +2951,7 @@ def run_guided_session(
     if audio is not None and (dry_run or profile.name != "wohnzimmer"):
         raise ValueError("Audiobeobachtung nur bei realer Wohnzimmer-Session")
 
+    resumed_dry_run = bool(resume_manifest and resume_manifest.dry_run)
     if resume_manifest is not None and resume_manifest.is_legacy:
         # Legacy: das Vorgaenger-Manifest bleibt unangetastet; die Fortsetzung
         # laeuft in einem separaten Manifest mit neuer run_id weiter.
@@ -2822,8 +3033,12 @@ def run_guided_session(
     try:
         # Erstabfrage; bei einer Fortsetzung nur bestaetigen lassen (Geraete
         # koennen seit der Unterbrechung verstellt worden sein).
-        if profile.settings_fields and ask_device_settings:
-            if manifest.device_settings is None:
+        if profile.settings_fields and ask_device_settings and (profile.name != "wohnzimmer" or block is not None):
+            if profile.name == "wohnzimmer" and block is not None:
+                manifest.device_settings = _block_settings(
+                    profile, block, manifest.device_settings, settings_cache, input_fn, print_fn
+                )
+            elif manifest.device_settings is None:
                 manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
             else:
                 print_fn("Gespeicherte KEF-/Geraete-Einstellungen:")
@@ -2833,11 +3048,21 @@ def run_guided_session(
                     manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
             manifest.write(manifest_path)
 
+        capture_start = len(manifest.device_captures)
+        file_lpf: str | None = None
+
         def capture(kind: str, reason: str) -> None:
+            nonlocal file_lpf
             if device_dir is None or dry_run:
                 return
-            result = capture_device_settings(kind, device_dir, reason, input_fn, print_fn)
+            if initial_captures and kind in initial_captures and reason in ("Sessionbeginn", "Fortsetzung"):
+                result = initial_captures[kind]
+            else:
+                result = capture_device_settings(kind, device_dir, reason, input_fn, print_fn)
             if result is not None:
+                if kind == "saxx":
+                    lines = result["lines"]
+                    file_lpf = _saxx_lpf(lines) if isinstance(lines, list) else None
                 manifest.device_captures.append(result)
                 manifest.write(manifest_path)
 
@@ -2849,6 +3074,10 @@ def run_guided_session(
         if operating_state is not None:
             manifest.operating_state = operating_state.to_dict()
         op_state = _operating_from_dict(manifest.operating_state)
+        if op_state and file_lpf and op_state.saxx_lpf != file_lpf:
+            print_fn(f"Widerspruch Saxx-LPF: Eingabe {op_state.saxx_lpf}, Datei {file_lpf}. Am Gerät prüfen.")
+            if input_fn("Ist die abweichende Eingabe richtig? ja = bestätigen, sonst Pause > ").strip().lower() != "ja":
+                raise SessionInterrupted
         if op_state is not None and op_state.dynamic_eq == "high active":
             print_fn(
                 "WARNUNG: Dynamic EQ ist aktiv (high active) - alle Messnotizen dieser Session "
@@ -2870,9 +3099,11 @@ def run_guided_session(
             else "Phasenabhaengige Auswertung freigegeben."
         )
         print_fn(f"Timing-QC: {manifest.timing_qc['status']} - {manifest.timing_qc['reason']}. {gate_hint}")
+        current_version = None
+        current_settings = None
         if not dry_run:
-            record_rew_version(manifest, client, print_fn)
-            record_rew_settings(manifest, client, print_fn)
+            current_version = record_rew_version(manifest, client, print_fn)
+            current_settings = record_rew_settings(manifest, client, print_fn)
 
         if block_spec is not None:
             print_fn(f"Block {block_spec.number}: {block_spec.description}")
@@ -2889,6 +3120,9 @@ def run_guided_session(
                 "KEFplayer: REW-Sweep-Datei mit geladenem EQ-Profil abspielen. Direkte USB-Sweeps umgehen den Player."
                 if signal_path == "KEFplayer" else
                 "Ersatzweg Equalizer APO: USB-Ausgang ohne EXCL: verwenden und Wegwechsel dokumentieren."
+            )
+            output_hint += " Dolby Atmos und raeumlicher Sound AUS. " + (
+                "Audioverbesserungen für APO aktiv lassen." if signal_path == "APO" else "Audioverbesserungen AUS."
             )
             checklist = tuple(output_hint if item == _DEFAULT_OUTPUT_HINT else item for item in START_CHECKLIST)
             print_fn("Session 2 Teil b: KEF + Saxx 2.1 mit EQ, Ports offen. G4 und Nulltest vorab pruefen.")
@@ -2933,23 +3167,22 @@ def run_guided_session(
         # der REW-Liste verschwunden sein sollte - sie bleibt dann trotzdem als
         # "bekannt" markiert und wird nicht faelschlich erneut als "neu" erkannt).
         known_uuids: set[str] = {e.uuid for e in manifest.entries if e.uuid}
+        stock: list[RewMeasurementMeta] = []
         if not dry_run:
             try:
-                known_uuids |= {m.uuid for m in client.list_measurements()}
+                stock = (_resume_stock(client, manifest, manifest_path, input_fn, print_fn)
+                         if resume_manifest is not None and not resumed_dry_run else client.list_measurements())
+                known_uuids |= {m.uuid for m in stock}
             except RewApiError as exc:
                 print_fn(f"WARNUNG: REW-API nicht erreichbar ({exc}) - IDs werden nicht automatisch erkannt.")
-                if audio is not None:
-                    print_fn("Referenzmessungen nicht sicher abgrenzbar. Pause.")
+                if audio is not None or resume_manifest is not None:
+                    print_fn("Messungen nicht sicher abgrenzbar. Pause.")
                     raise SessionInterrupted from exc
         # Ausgangsstand der REW-Meldungen: nur danach neu auftretende werden gemeldet.
         seen_messages: set[str] | None = None if dry_run else read_rew_message_keys(client)
         choose_fn = None if dry_run else make_rew_selection_chooser(client, input_fn, print_fn)
 
-        # Zwischenspeicher fuer die A1/A2-Drift-Pruefung je Position. Nach einem
-        # --resume mitten in einer A-B-A-Dreiergruppe ist dieser Cache leer (die
-        # SPL-Rohdaten eines vor dem Abbruch bestaetigten A1 liegen nicht im
-        # Manifest, nur sein Protokoll) - eine A2-Drift-Pruefung wird dann bewusst
-        # ausgelassen statt eine Pruefung ohne Datengrundlage vorzutaeuschen.
+        # Nur wiederhergestellte, anhand von IR und Frequenzgang geprüfte A1 übernehmen.
         aba_a1_cache: dict[tuple[str, str | None], dict[str, np.ndarray]] = {}
         # Frühere Sweeps dürfen keine nachträgliche Bestätigung erhalten.
         legacy_mic = manifest.mic_calibration is None and bool(completed_keys)
@@ -2957,8 +3190,16 @@ def run_guided_session(
         if legacy_mic and mic_cache is not None and not dry_run:
             print_fn("Altmanifest ohne Mikrofonbestätigung. Bisherige Kalibrierprüfung bleibt aktiv.")
 
+        if resume_manifest is not None and not dry_run:
+            for entry in manifest.entries:
+                key_a1 = (entry.position_id, entry.channel)
+                if (entry.status == "completed" and entry.aba_state == "A1" and entry.channel == "L"
+                        and (*key_a1, "A2") not in completed_keys):
+                    loaded = _reload_a1(client, stock, entry)
+                    if loaded is not None:
+                        aba_a1_cache[key_a1] = loaded
         letzte_position = None
-        for step in plan:
+        for sequence, step in enumerate(plan):
             key = (step.position_id, step.channel, step.aba_state)
             if key in completed_keys:
                 continue
@@ -3052,6 +3293,15 @@ def run_guided_session(
                     print_fn("(--dry-run: Bestaetigung wird simuliert)")
 
                 if action == UserAction.QUIT:
+                    _warn_triplet(manifest, print_fn)
+                    if ask_pause and any(e.position_id == step.position_id and e.status == "completed"
+                                         for e in manifest.entries):
+                        left = sum(s.position_id == step.position_id and
+                                   (s.position_id, s.channel, s.aba_state) not in completed_keys for s in plan[sequence:])
+                        if input_fn(f"Noch {left} Sweep(s) an {step.position_id}. Jetzt pausieren? [Enter]=ja, n=weiter > ").strip().lower() == "n":
+                            action = UserAction.REPEAT
+                            discarded -= 1  # Pausenfrage abgebrochen, kein Sweep verworfen.
+                            continue
                     manifest.write(manifest_path)
                     print_fn(f"Session abgebrochen, Manifest gespeichert nach: {manifest_path}")
                     print_resume_hint(manifest_path, print_fn, profile.name)
@@ -3105,11 +3355,16 @@ def run_guided_session(
                 drift_key = (step.position_id, step.channel)
                 if step.aba_state == "A1" and "spl_db" in qc_data:
                     aba_a1_cache[drift_key] = qc_data
-                elif step.aba_state == "A2" and drift_key in aba_a1_cache and "spl_db" in qc_data:
-                    a1_data = aba_a1_cache[drift_key]
-                    drift_finding = check_aba_drift(
-                        a1_data["spl_db"], qc_data["spl_db"], qc_data["freq_hz"], qc_thresholds
-                    )
+                elif step.aba_state == "A2" and not dry_run:
+                    a1_data = aba_a1_cache.get(drift_key)
+                    if (not a1_data or "spl_db" not in qc_data
+                            or not np.array_equal(a1_data["freq_hz"], qc_data["freq_hz"])):
+                        drift_finding = QcFinding("warning", "aba_drift",
+                            f"{step.position_id}: Drift nicht geprüft. A1/A2 fehlt, verändert oder Raster verschieden.")
+                    else:
+                        drift_finding = check_aba_drift(
+                            a1_data["spl_db"], qc_data["spl_db"], qc_data["freq_hz"], qc_thresholds
+                        )
                     print_fn(str(drift_finding))
                     qc_findings.append(drift_finding)
 
@@ -3119,6 +3374,8 @@ def run_guided_session(
                     rew_provenance = {**(rew_provenance or {}), "mic_orientation_deg": manifest.mic_calibration["orientation_deg"]}
                 if qc_data.get("identitaet"):
                     rew_provenance = {**(rew_provenance or {}), "identitaet": qc_data["identitaet"]}
+                if step.aba_state == "A1" and "spl_db" in qc_data:
+                    rew_provenance = {**(rew_provenance or {}), "a1_fr_sha256": _fr_digest(qc_data)}
                 if rew_provenance is not None and "rew_eq" in qc_data:
                     rew_provenance["rew_eq"] = qc_data["rew_eq"]
                 previous_chain = next(
@@ -3212,11 +3469,11 @@ def run_guided_session(
                         capture(kind, f"vor {name}, nach Einstellungsaenderung")
                 file_lines: list[str] = []
                 for kind in profile.device_files:
-                    last = next((c for c in reversed(manifest.device_captures) if c.get("device") == kind), None)
+                    last = next((c for c in reversed(manifest.device_captures[capture_start:]) if c.get("device") == kind), None)
                     if last is not None:
                         file_lines.append(f"({DEVICES[kind].label}-Stand: {last['reason']}, eingelesen {last['read_at']})")
                         file_lines.extend(last["lines"])
-                    elif device_dir is not None and not dry_run:
+                    elif not dry_run:
                         file_lines.append(f"{DEVICES[kind].label}: Einstellungen NICHT eingelesen (uebersprungen)")
 
                 timestamp = _now_iso()
@@ -3231,6 +3488,11 @@ def run_guided_session(
                     block,
                     manifest.setup_notes,
                     operating_state=op_state,
+                    profile_name=profile.name,
+                    rew_version=current_version,
+                    rew_settings=current_settings,
+                    windows=qc_data.get("windows"),
+                    orientation=(manifest.mic_calibration or {}).get("orientation_deg"),
                     header=[
                         f"Messung: {name}",
                         f"Session: {profile.name}, Manifest {Path(manifest_path).name}",
@@ -3248,7 +3510,10 @@ def run_guided_session(
                     if not dry_run
                     else None,
                 )
-                write_notes_sidecar(notes_dir, name, notes_text)
+                try:
+                    write_notes_sidecar(notes_dir, name, notes_text)
+                except PermissionError as exc:
+                    raise session_save_error(Path(manifest_path), Path(notes_dir) / f"{name}.txt") from exc
 
                 uuid = id_result.new_measurements[0].uuid if id_result.status == "ok" else None
                 rew_write: str | None = "aus"
@@ -3296,7 +3561,8 @@ def run_guided_session(
         if profile.name == "session2b":
             print_fn("P08 und P09 separat von Hand je einmal nur L messen. Danach R3 separat halten.")
         return manifest
-    except SessionInterrupted:
+    except (SessionInterrupted, KeyboardInterrupt, EOFError):
+        _warn_triplet(manifest, print_fn)
         manifest.write(manifest_path)
         if audio is not None:
             print_fn("Für Audiobeobachtung beim Fortsetzen --audio-sweep und --audio-geraet erneut angeben.")
@@ -3450,6 +3716,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except (SessionSaveError, OperatingStateError) as exc:
+        print(exc)
+        return 2
+
+
+def _main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if (args.audio_sweep is None) != (args.audio_geraet is None):
@@ -3597,9 +3871,21 @@ def main(argv: list[str] | None = None) -> int:
 
     # Dieselbe Pflicht im Dry-run wie im regulaeren Ablauf: fehlende Angaben werden
     # abgefragt, es gibt keine stillen Defaults und keine Session ohne Betriebszustand.
+    device_dir = None if args.no_device_files else (args.device_dir or Path(manifest_path).parent / "Geraete")
+    initial: dict[str, dict[str, object] | None] = {}
+
+    def file_default() -> str | None:
+        if not device_dir or args.dry_run or "saxx" not in PROFILES[profile_name].device_files:
+            return None
+        reason = "Fortsetzung" if resume_manifest else "Sessionbeginn"
+        result = capture_device_settings("saxx", device_dir, reason, quit_aware(input), print)
+        initial["saxx"] = result
+        lines = result.get("lines") if result else None
+        return _saxx_lpf(lines) if isinstance(lines, list) else None
+
     try:
-        operating_state = prompt_operating_state(input, print, **given)
-    except OperatingStateError as exc:
+        operating_state = prompt_operating_state(quit_aware(input), print, lpf_default=file_default, **given)
+    except (OperatingStateError, SessionInterrupted, EOFError, KeyboardInterrupt) as exc:
         print(f"Abbruch: {exc}", file=sys.stderr)
         return 2
 
@@ -3633,8 +3919,11 @@ def main(argv: list[str] | None = None) -> int:
         mic_cache=Path.home() / "Documents" / "Spatial-Kampagnen" / "Mikrofon",
         mic_angle=args.mic_ausrichtung,
         mic_reset=args.mic_neu,
+        ask_pause=True,
+        settings_cache=Path.home() / "Documents" / "Spatial-Kampagnen" / "KEF-Vorbelegung.json",
+        initial_captures=initial,
         audio=AudioBeobachtung(Path(manifest_path), args.audio_sweep, args.audio_geraet) if args.audio_sweep else None,
-        device_dir=None if args.no_device_files else (args.device_dir or Path(manifest_path).parent / "Geraete"),
+        device_dir=device_dir,
     )
     print(f"Manifest geschrieben nach: {manifest_path} ({len(manifest.entries)} Eintraege)")
     return 0

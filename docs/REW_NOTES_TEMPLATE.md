@@ -2,9 +2,22 @@
 
 REW kann die Regler- und DSP-Einstellungen **externer** Geräte (Saxx deepSOUND
 DS 120 DSP im Wohnzimmer, Mosconi-DSP im Auto) nicht automatisch auslesen.
-Diese Einstellungen müssen deshalb bei jeder Messung von Hand ins
-REW-`Notes`-Feld eingetragen werden – sonst lässt sich die Messung Monate
-später nicht mehr exakt reproduzieren oder einordnen.
+Die geführte Sitzung schreibt nach dem Messnamen „Gemessen wird“ mit
+dem geplanten Zustand des jeweiligen Schritts. Die Grundeinstellung aus
+der Saxx-Datei ist separat gekennzeichnet. Ein dort gespeichertes „Mute
+Off“ beschreibt nicht die tatsächliche Stummschaltung während A1/A2.
+
+Die KEF-Werte jedes Wohnzimmerblocks am Gerät prüfen und bestätigen.
+Die Lautstärke ist Pflicht. Enter übernimmt angezeigte Vorwerte, ein
+Minuszeichen löscht optionale Vorwerte. Die Vorbelegung steht lokal in
+`Documents/Spatial-Kampagnen/KEF-Vorbelegung.json`. Bei Fortsetzung erneut
+bestätigen. Die manuellen Angaben ersetzen keinen maschinellen Nachweis.
+Den LPF-Vorschlag aus der aktuellen Datei am Gerät gegenprüfen. Eine
+Abweichung muss ausdrücklich bestätigt werden.
+
+Vor dem Schließen von REW immer **Save all** verwenden. Fehlende Werte
+sind als nicht angegeben oder nicht abrufbar gekennzeichnet. Wenn die
+automatische Übertragung nicht gelingt, die lokale Notiz prüfen.
 
 **Geführte Session (seit 05.12.2026):** fragt die Geräte-Einstellungen beim Start einmal ab (Profil `bassdiagnose`) und trägt Name und Notes jeder Messung automatisch in REW ein (`--no-rew-write` schaltet das ab). Saxx- und Mosconi-Einstellungen liest die Session aus einer Datei, die sie zu Beginn (und nach Einstellungsänderungen) in der Hersteller-Software speichern lässt (`.datdsp` bzw. `.SD4`, Ordner `Geraete` neben dem Manifest); Abschalten mit `--no-device-files`. Von Hand nur noch, wenn die Session eine Warnung zeigt.
 

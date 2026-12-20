@@ -67,7 +67,9 @@ def test_resume_starts_with_lr(tmp_path, monkeypatch):
     _run(p, _scripted_client([[], ["u1"], ["u1", "u2"]]), path, tmp_path, ["", "", "q"], **opts)
     m = gs.load_manifest(path)
     assert [e.channel for e in m.entries] == ["L", "R"]
-    _run(p, _scripted_client([[], ["u3"]]), path, tmp_path, ["", "q"], resume=m, **opts)
+    # REW ist leer. Bewusst ohne die beiden fehlenden Messungen fortfahren (#280).
+    _run(p, _scripted_client([[], ["u3"]]), path, tmp_path, ["w", "", "q"], resume=m, **opts)
+    assert any("2 fehlender" in warning for warning in m.resume_warnings)
     saved = gs.load_manifest(path)
     assert [e.channel for e in saved.entries] == ["L", "R", "LR"]
     assert saved.resume_events and saved.entries[-1].measurement_name == "S2_EQ_LR_P01"

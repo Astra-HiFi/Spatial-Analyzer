@@ -10,7 +10,19 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import time
 from pathlib import Path
+
+
+def replace_with_retry(source: Path, target: Path) -> None:
+    """Überbrückt eine kurze Windows-Dateisperre (#273), höchstens 2 s Wartezeit."""
+    for delay in (0.05, 0.1, 0.2, 0.4, 0.5, 0.75):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            time.sleep(delay)
+    source.replace(target)
 
 
 def atomic_write_text(path: str | Path, text: str, *, newline: str | None = None) -> Path:
@@ -23,7 +35,7 @@ def atomic_write_text(path: str | Path, text: str, *, newline: str | None = None
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, target)
+        replace_with_retry(Path(tmp), target)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
