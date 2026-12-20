@@ -1,0 +1,27 @@
+{
+  "datum": "2026-12-20",
+  "pruefer": "Opus",
+  "rew": "5.40 Beta 156",
+  "commit": "ceefc7b",
+  "quelle": "https://github.com/Klaus-ctrl-prog/Spatial-Analyzer/issues/280",
+  "art": "Zusammenfassung der Live-Ausgangsprüfung vor der Korrektur",
+  "eingabe": "Block 2, eigene zweite Instanz, künstliche IRs ohne Schall, Notes-Schreiben aus",
+  "fortsetzungen": [
+    "q vor dem Sweep",
+    "q bei Übernehmen oder Verwerfen",
+    "Prozess beendet nach dem Sweep",
+    "Strg+C",
+    "REW geschlossen und .mdat neu geladen"
+  ],
+  "ergebnis": {
+    "schritte": 21,
+    "doppelte": 0,
+    "fortsetzungen": 5,
+    "drift_nach_pause_still_ausgelassen": "3 von 3"
+  },
+  "notes_befund": {
+    "quelle": "https://github.com/Klaus-ctrl-prog/Spatial-Analyzer/issues/281",
+    "befund": "Dateistand Mute Off in A und B identisch, keine Klartextangabe zum tatsächlichen Schritt."
+  },
+  "offen": "Live-Nachtest mit und ohne Notes, A1 wiederlesen, Save all und Notizen nach dem Laden prüfen."
+}

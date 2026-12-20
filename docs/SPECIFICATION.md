@@ -335,6 +335,28 @@ Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein 
 5. Schreibe vollständige Unit- und Regressionstests für alle Module von Phase 1, prüfe die CI und melde den Abschluss von Phase 1 zur Freigabe.
 
 
+### Unterbrechen und Fortsetzen (#273, #280)
+
+Das Manifest speichert den Ablauf. Vor dem Schließen von REW die Messungen
+mit **Save all** in die vorgeschlagene .mdat sichern. Beim Fortsetzen die
+Mikrofonposition, Lautstärke, Stopfen und Tür prüfen. Fehlende UUIDs nach
+dem Laden erneut prüfen oder ausdrücklich mit `w` ohne sie weiterarbeiten.
+Ein Wiederfinden per UUID allein belegt keine Identität. Bei einer längeren
+Pause die angefangene Position neu messen. Eine Unterbrechung im B-Tripel
+an P01 sperrt weiterhin die Summenprüfung.
+
+Für A1 steht zusätzlich `rew_provenance.a1_fr_sha256` im Eintrag. Der Hash
+umfasst Frequenzraster und SPL (jeweils Form und float64 Little Endian).
+Nach der Pause wird A1 nur bei eindeutiger UUID, identischer IR samt
+Zeitbezug, gleichem Datumsfeld und unverändertem Frequenzgang verwendet.
+Fehlt der Nachweis, auch in alten Manifesten, oder passt das Raster nicht
+zu A2, steht „Drift nicht geprüft“ bei A2 in QC und Notiz.
+
+Beim atomaren Ersetzen einer Datei wird nur PermissionError bis zu sechs
+Mal erneut versucht (insgesamt zwei Sekunden Wartezeit). Die Ablage von
+Manifest und Integritätsdatei ist weiterhin kein gemeinsamer atomarer
+Vorgang. Bei dauerhafter Sperre den letzten gespeicherten Schritt prüfen.
+
 ### Mikrofonkalibrierung und Ausrichtung (#279)
 
 Die geführte CLI prüft vor jedem Sweep die vorhandene REW-Messkette. Beim

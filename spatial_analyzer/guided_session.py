@@ -1404,6 +1404,55 @@ def prompt_device_settings(
     return {name: (input_fn(f"  {name}: ").strip() or "nicht angegeben") for name in fields}
 
 
+def _block_settings(profile: SessionProfile, block: int, previous: dict[str, str] | None, cache: Path | None,
+                    ask: Callable[[str], str], show: Callable[[str], None]) -> dict[str, str]:
+    """Nur ausdrücklich bestätigte Angaben übernehmen. Keine Gerätefreigabe daraus ableiten."""
+    defaults = previous or {}
+    if not defaults and cache and cache.is_file():
+        try:
+            stored = json.loads(cache.read_text(encoding="utf-8"))
+            if isinstance(stored, dict) and all(isinstance(v, str) for v in stored.values()):
+                defaults = stored
+        except (OSError, ValueError):
+            show("KEF-Vorbelegung nicht lesbar. Werte neu eingeben.")
+    stereo = block in (1, 4)
+    mode = "2.0, Hochpass aus, Sub-Out aus" if stereo else "2.1, Hochpass an, Sub-Out an"
+    show("KEF laut Eingabe. Vorbelegung mit Enter bestätigen, - löscht eine optionale Angabe. q pausiert.")
+    if ask(f"Block {block}: {mode}. Am Gerät geprüft? Enter = ja, sonst Pause > ").strip():
+        raise SessionInterrupted
+    result = {"KEF Betriebsart": mode}
+    for key in profile.settings_fields:
+        if stereo and key in _KEF_SUB:
+            continue
+        default = defaults.get(key, "").strip()
+        if default == "nicht angegeben":
+            default = ""
+        while True:
+            value = ask(f"{key}" + (f" [{default}]" if default else "") + " > ").strip() or default
+            if value in ("-", "nicht angegeben"):
+                value = ""
+            if value or key != _KEF_VOLUME:
+                result[key] = value or "nicht angegeben"
+                break
+            show("KEF-Lautstärke ist eine Pflichtangabe.")
+    if cache:
+        try:
+            atomic_write_text(cache, json.dumps(result, ensure_ascii=False))
+        except OSError:
+            show("KEF-Vorbelegung nicht gespeichert. Die Angaben stehen im Manifest.")
+    return result
+
+
+def _saxx_lpf(lines: list[str]) -> str | None:
+    for line in lines:
+        if line.startswith("Saxx Lowpass:"):
+            if line.endswith("(Bypass)"):
+                return "aus"
+            if line.endswith("(aktiv)"):
+                return "aktiv"
+    return None
+
+
 def prompt_setup_notes(input_fn: Callable[[str], str] = input) -> str | None:
     """Fragt einmal beim Start nach einer freien Setup-Notiz (KEF-Phasenkorrektur,
     KEF-HP, Saxx-LP, Saxx-Phase, Saxx-Pegelregler). Leere Eingabe = keine Notiz."""
@@ -1482,11 +1531,11 @@ def build_notes_text(
     lines.append(f"Position: {position_id}")
     if state:
         lines.append(f"Saxx bei dieser Messung: {state} (laut Ablauf {aba_state or profile_name}, nicht ausgelesen)")
-    if profile_name == "wohnzimmer" and block:
+    if profile_name == "wohnzimmer" and block is not None and block in BLOCKS:
         lines.append(f"KEF laut Ablauf: {'2.0, Hochpass aus, Sub-Out aus' if block in (1, 4) else '2.1, Hochpass an, Sub-Out an'}")
         lines.append(f"KEF Bassreflex-Port laut Ablauf: {port_state or BLOCKS[block].port_state}")
     lines.append(f"REW-Version: {rew_version or 'nicht abrufbar'}")
-    lines.append(f"IR-Fenster: {_short(windows or None)}")
+    lines.append("IR-Fenster: " + (json.dumps(windows, ensure_ascii=False, sort_keys=True) if windows else "nicht abrufbar"))
     lines.append("Eingangsoptionen (Hochpass, Invertierung): nicht abrufbar")
     lines.append("Mikrofonausrichtung: " + (f"{orientation}° laut Eingabe" if orientation is not None else "nicht angegeben"))
     lines.append(f"Verzerrungskompensation: Schalter nicht abrufbar, Einstellungen bei Start: {_short(rew_settings)}")
@@ -1508,13 +1557,15 @@ def build_notes_text(
         for key, value in kef_snapshot.items():
             lines.append(f"KEF {key}: {value}")
     elif channel or aba_state:
-        lines.append("KEF-Snapshot: nicht verfuegbar - manuell nach REW_NOTES_TEMPLATE.md eintragen")
+        lines.append("KEF-Snapshot: nicht verfuegbar" if device_settings else
+                     "KEF-Snapshot: nicht verfuegbar - manuell nach REW_NOTES_TEMPLATE.md eintragen")
     if smart453_preset:
         lines.append(f"Mosconi-Preset: {smart453_preset}")
     if setup_notes:
         lines.append(f"Setup-Notiz: {setup_notes}")
     if profile_name == "wohnzimmer" and block:
         lines.append("KEF laut Eingabe:")
+        lines.append("  KEF Betriebsart: " + (device_settings or {}).get("KEF Betriebsart", "nicht angegeben"))
         for field in PROFILES[profile_name].settings_fields:
             value = (device_settings or {}).get(field) or "nicht angegeben"
             if field in _KEF_SUB and block in (1, 4):
@@ -1526,6 +1577,9 @@ def build_notes_text(
     if device_file_lines:
         lines.append("Grundeinstellung aus Gerätedatei, kein Live-Zustand:")
         lines.extend(device_file_lines)
+        file_lpf = _saxx_lpf(device_file_lines)
+        if operating_state and file_lpf and file_lpf != operating_state.saxx_lpf:
+            lines.append("WARNUNG: Saxx-LPF laut Eingabe weicht von der Grundeinstellung der Datei ab.")
     if operating_state is not None:
         lines.extend(operating_state.notes_lines())
     if chain_lines:
@@ -1781,6 +1835,7 @@ def prompt_operating_state(
     saxx_lpf: str | None = None,
     dynamic_eq: str | None = None,
     attempts: int = 3,
+    lpf_default: Callable[[], str | None] | None = None,
 ) -> OperatingState:
     """Liefert die Pflicht-Betriebszustaende. Gueltig uebergebene Werte werden
     uebernommen, fehlende oder ungueltige interaktiv abgefragt (kein Default).
@@ -1807,8 +1862,13 @@ def prompt_operating_state(
             print_fn(f"Ungueltige oder leere Angabe fuer {label}.")
         raise OperatingStateError(f"Pflichtangabe {label} nicht erhalten - keine Messung gestartet")
 
+    door = _ask("Tuer-/Raumzustand, z. B. 5cm_keil", None, door_state)
+    if saxx_lpf is None and lpf_default:
+        default = lpf_default()
+        if default:
+            saxx_lpf = input_fn(f"Saxx-LPF laut Datei [{default}]. Enter bestätigt, sonst aus/aktiv > ").strip() or default
     return OperatingState(
-        door_state=_ask("Tuer-/Raumzustand, z. B. 5cm_keil", None, door_state),
+        door_state=door,
         saxx_lpf=_ask("Saxx-LPF", SAXX_LPF_CHOICES, saxx_lpf),
         dynamic_eq=_ask("Dynamic EQ", DYNAMIC_EQ_CHOICES, dynamic_eq),
     )
@@ -2834,6 +2894,8 @@ def run_guided_session(
     mic_angle: int | None = None,
     mic_reset: bool = False,
     ask_pause: bool = False,
+    settings_cache: Path | None = None,
+    initial_captures: dict[str, dict[str, object] | None] | None = None,
     audio: AudioBeobachtung | None = None,
 ) -> SessionManifest:
     """Führt eine komplette geführte Session über alle Positionen des
@@ -2967,8 +3029,12 @@ def run_guided_session(
     try:
         # Erstabfrage; bei einer Fortsetzung nur bestaetigen lassen (Geraete
         # koennen seit der Unterbrechung verstellt worden sein).
-        if profile.settings_fields and ask_device_settings:
-            if manifest.device_settings is None:
+        if profile.settings_fields and ask_device_settings and (profile.name != "wohnzimmer" or block is not None):
+            if profile.name == "wohnzimmer" and block is not None:
+                manifest.device_settings = _block_settings(
+                    profile, block, manifest.device_settings, settings_cache, input_fn, print_fn
+                )
+            elif manifest.device_settings is None:
                 manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
             else:
                 print_fn("Gespeicherte KEF-/Geraete-Einstellungen:")
@@ -2978,11 +3044,21 @@ def run_guided_session(
                     manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
             manifest.write(manifest_path)
 
+        capture_start = len(manifest.device_captures)
+        file_lpf: str | None = None
+
         def capture(kind: str, reason: str) -> None:
+            nonlocal file_lpf
             if device_dir is None or dry_run:
                 return
-            result = capture_device_settings(kind, device_dir, reason, input_fn, print_fn)
+            if initial_captures and kind in initial_captures and reason in ("Sessionbeginn", "Fortsetzung"):
+                result = initial_captures[kind]
+            else:
+                result = capture_device_settings(kind, device_dir, reason, input_fn, print_fn)
             if result is not None:
+                if kind == "saxx":
+                    lines = result["lines"]
+                    file_lpf = _saxx_lpf(lines) if isinstance(lines, list) else None
                 manifest.device_captures.append(result)
                 manifest.write(manifest_path)
 
@@ -2994,6 +3070,10 @@ def run_guided_session(
         if operating_state is not None:
             manifest.operating_state = operating_state.to_dict()
         op_state = _operating_from_dict(manifest.operating_state)
+        if op_state and file_lpf and op_state.saxx_lpf != file_lpf:
+            print_fn(f"Widerspruch Saxx-LPF: Eingabe {op_state.saxx_lpf}, Datei {file_lpf}. Am Gerät prüfen.")
+            if input_fn("Ist die abweichende Eingabe richtig? ja = bestätigen, sonst Pause > ").strip().lower() != "ja":
+                raise SessionInterrupted
         if op_state is not None and op_state.dynamic_eq == "high active":
             print_fn(
                 "WARNUNG: Dynamic EQ ist aktiv (high active) - alle Messnotizen dieser Session "
@@ -3015,6 +3095,8 @@ def run_guided_session(
             else "Phasenabhaengige Auswertung freigegeben."
         )
         print_fn(f"Timing-QC: {manifest.timing_qc['status']} - {manifest.timing_qc['reason']}. {gate_hint}")
+        current_version = None
+        current_settings = None
         if not dry_run:
             current_version = record_rew_version(manifest, client, print_fn)
             current_settings = record_rew_settings(manifest, client, print_fn)
@@ -3382,11 +3464,11 @@ def run_guided_session(
                         capture(kind, f"vor {name}, nach Einstellungsaenderung")
                 file_lines: list[str] = []
                 for kind in profile.device_files:
-                    last = next((c for c in reversed(manifest.device_captures) if c.get("device") == kind), None)
+                    last = next((c for c in reversed(manifest.device_captures[capture_start:]) if c.get("device") == kind), None)
                     if last is not None:
                         file_lines.append(f"({DEVICES[kind].label}-Stand: {last['reason']}, eingelesen {last['read_at']})")
                         file_lines.extend(last["lines"])
-                    elif device_dir is not None and not dry_run:
+                    elif not dry_run:
                         file_lines.append(f"{DEVICES[kind].label}: Einstellungen NICHT eingelesen (uebersprungen)")
 
                 timestamp = _now_iso()
@@ -3402,10 +3484,10 @@ def run_guided_session(
                     manifest.setup_notes,
                     operating_state=op_state,
                     profile_name=profile.name,
-                    rew_version=current_version if not dry_run else None,
-                    rew_settings=current_settings if not dry_run else None,
+                    rew_version=current_version,
+                    rew_settings=current_settings,
                     windows=qc_data.get("windows"),
-                    orientation=(getattr(manifest, "mic_calibration", None) or {}).get("orientation_deg"),
+                    orientation=(manifest.mic_calibration or {}).get("orientation_deg"),
                     header=[
                         f"Messung: {name}",
                         f"Session: {profile.name}, Manifest {Path(manifest_path).name}",
@@ -3631,7 +3713,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
-    except SessionSaveError as exc:
+    except (SessionSaveError, OperatingStateError) as exc:
         print(exc)
         return 2
 
@@ -3784,9 +3866,21 @@ def _main(argv: list[str] | None = None) -> int:
 
     # Dieselbe Pflicht im Dry-run wie im regulaeren Ablauf: fehlende Angaben werden
     # abgefragt, es gibt keine stillen Defaults und keine Session ohne Betriebszustand.
+    device_dir = None if args.no_device_files else (args.device_dir or Path(manifest_path).parent / "Geraete")
+    initial: dict[str, dict[str, object] | None] = {}
+
+    def file_default() -> str | None:
+        if not device_dir or args.dry_run or "saxx" not in PROFILES[profile_name].device_files:
+            return None
+        reason = "Fortsetzung" if resume_manifest else "Sessionbeginn"
+        result = capture_device_settings("saxx", device_dir, reason, quit_aware(input), print)
+        initial["saxx"] = result
+        lines = result.get("lines") if result else None
+        return _saxx_lpf(lines) if isinstance(lines, list) else None
+
     try:
-        operating_state = prompt_operating_state(input, print, **given)
-    except OperatingStateError as exc:
+        operating_state = prompt_operating_state(quit_aware(input), print, lpf_default=file_default, **given)
+    except (OperatingStateError, SessionInterrupted, EOFError, KeyboardInterrupt) as exc:
         print(f"Abbruch: {exc}", file=sys.stderr)
         return 2
 
@@ -3821,8 +3915,10 @@ def _main(argv: list[str] | None = None) -> int:
         mic_angle=args.mic_ausrichtung,
         mic_reset=args.mic_neu,
         ask_pause=True,
+        settings_cache=Path.home() / "Documents" / "Spatial-Kampagnen" / "KEF-Vorbelegung.json",
+        initial_captures=initial,
         audio=AudioBeobachtung(Path(manifest_path), args.audio_sweep, args.audio_geraet) if args.audio_sweep else None,
-        device_dir=None if args.no_device_files else (args.device_dir or Path(manifest_path).parent / "Geraete"),
+        device_dir=device_dir,
     )
     print(f"Manifest geschrieben nach: {manifest_path} ({len(manifest.entries)} Eintraege)")
     return 0
