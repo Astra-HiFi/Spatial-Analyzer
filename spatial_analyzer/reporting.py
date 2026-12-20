@@ -88,6 +88,7 @@ class Report:
     provenance: dict[str, Any] | None = None
     decay_reference_id: str | None = None
     decay_fits: dict[str, dict[float, FitStartSensitivity]] = field(default_factory=dict)
+    axial_diagnosis: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -136,6 +137,7 @@ class Report:
             },
             "konsistenzpruefung": {"lr_summe": self.lr_sum_check},
             "diagnose_bass": {
+                "axiale_sichtbarkeit": self.axial_diagnosis,
                 "bass_eq_ausgesetzt": self.bass_eq_suspended,
                 "hinweis": (
                     "Diagnose, kein Filtervorschlag (Entscheidung A, #144): Ueberhoehung gegen die "
@@ -278,6 +280,38 @@ def write_frequency_table_csv(
             row.append("" if (isinstance(v, float) and np.isnan(v)) else f"{v:.4f}")
         writer.writerow(row)
     atomic_write_text(path, buffer.getvalue(), newline="")
+
+
+def _axial_html(diagnosis: dict[str, Any]) -> str:
+    if not diagnosis:
+        return ""
+    e = html.escape
+    counts = ", ".join(f"{e(label)} ({n})" for label, n in diagnosis["bilanz"].items())
+    result = f'<h3>Axiale Sichtbarkeit je Position</h3><p>{e(diagnosis["hinweis"])}</p>'
+    if not counts:
+        return result
+
+    def value(x: float | None) -> str:
+        return "–" if x is None else f"{x:.4g}"
+
+    rows = []
+    for case in diagnosis["faelle"]:
+        reasons = list(case["gruende"])
+        if case["abklingproblem"] and case["abklingproblem"] not in reasons:
+            reasons.append(case["abklingproblem"])
+        rows.append(
+            f'<tr><td>{e(case["position"])}</td><td>{e(case["quelle"].upper())}</td>'
+            f'<td>{e(case["mode"])}</td><td>{value(case["modell_hz"])}</td>'
+            f'<td>{value(case["peak_hz"])}</td><td>{value(case["quellkopplung_min"])}</td>'
+            f'<td>{value(case["abklingzeit_s"])}</td><td>{e(case["status"])}</td>'
+            f'<td>{e(", ".join(reasons))}</td></tr>'
+        )
+    return (
+        f"{result}<details><summary>{counts}</summary><table><tr><th>Position</th><th>Quelle</th>"
+        "<th>Achse/Ordnung</th><th>Modell (Hz)</th><th>Peak (Hz)</th><th>Min. Quellkopplung</th>"
+        "<th>Abklingzeit (s)</th><th>Beobachtung</th><th>Gründe</th></tr>"
+        + "".join(rows) + "</table></details>"
+    )
 
 
 def render_html(report: Report) -> str:
@@ -468,6 +502,7 @@ Gewichtung, kein gemessener oder abgeleiteter Wert.</div>
 
 <h2>Diagnose Bass (Modenband)</h2>
 {bass_html}
+{_axial_html(report.axial_diagnosis)}
 
 <h2>Freigabestatus der EQ-Vorschlaege</h2>
 <div class="{banner_class}">{e(banner_text)}</div>

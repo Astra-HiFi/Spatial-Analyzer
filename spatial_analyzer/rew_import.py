@@ -56,6 +56,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from spatial_analyzer.atomic_io import atomic_write_text
+from spatial_analyzer.axial_diagnosis import validate_geometry
 from spatial_analyzer.grid import interpolate_to_grid, coarse_phase_energy_fraction, is_log_equidistant, r160_grid
 from spatial_analyzer import __version__
 from spatial_analyzer.models import require_finite_number
@@ -910,12 +911,14 @@ def import_from_manifest(
     t_e0_db: float | None = None,
     expected_mic_serial: str | None = None,
     coordinates: dict[str, Any] | None = None,
+    axial_geometry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Liest das Manifest, holt die Messungen aus REW und schreibt das JSON.
 
     `coordinates`: Positions-ID -> [x, y, z] in m (#155, raeumliche Abdeckung). Die
     Referenzposition darf als 'sofa_mitte' oder unter ihrer Manifest-ID angegeben werden.
 
+    `axial_geometry`: separate Quellkoordinaten und Maßspannen für #103, nur Diagnose.
     `t_e0_db`: Wiederholstreuung fuer das Urteil der L+R-Summenpruefung (Rev. 49)."""
     try:
         manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
@@ -923,7 +926,14 @@ def import_from_manifest(
         raise RewImportError(f"Manifest nicht lesbar: {exc}") from exc
     if not isinstance(manifest, dict):
         raise RewImportError("Manifest-Wurzel ist kein Objekt")
+    if axial_geometry is not None:
+        try:
+            validate_geometry(axial_geometry, list(room_dimensions_m) if room_dimensions_m else None)
+        except ValueError as exc:
+            raise RewImportError(f"axial_geometry: {exc}") from exc
     result = build_pipeline_input(manifest, client, room_dimensions_m, aba_state, manifest_path, expected_mic_serial)
+    if axial_geometry is not None:
+        result["axial_geometry"] = axial_geometry
     result["provenance"]["manifest_sha256"] = file_sha256(manifest_path)
     if coordinates is not None:
         apply_coordinates(result, coordinates)
