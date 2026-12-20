@@ -380,8 +380,12 @@ bei weiterhin stummem Saxx. Nur A1_L dient als Referenz für A2_L.
    Diese vier Sweeps für den Modalfit ergeben zusammen mit den 25 geführten
    Sweeps die geplanten 29. Bei Drift kommen bis zu fünf A2_L hinzu.
 
-Ein alter Block 3 mit bereits abgeschlossenem B an P01 lässt sich ohne A1_R
-nicht in dieser Reihenfolge fortsetzen. Das bisherige Manifest bleibt unverändert.
+Bei einer Pause nach A1_L bietet die Fortsetzung A1_R weiter an. Sobald an
+P01 ein B- oder A2-Schritt abgeschlossen ist, lässt die Fortsetzung ein
+fehlendes oder übersprungenes A1_R aus. Die Sitzung meldet die fehlende
+rechte Kontrolle ohne Saxx und speichert den Hinweis einmalig in
+`resume_warnings` (optionale Textliste in Manifest V2). Das gilt auch für
+ältere Pläne. Alle bisherigen Einträge bleiben erhalten.
 
 `sweep_plan.py` hält die Reihenfolge A–B–C–B–C–B–A für einen einzigen Ort fest.
 Alle Sweeps beginnen bei 15 Hz. A endet bei 2 kHz mit 512k, B bei 20 kHz mit 512k,

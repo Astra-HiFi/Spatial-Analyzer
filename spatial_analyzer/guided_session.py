@@ -50,7 +50,8 @@ Manifest wieder ein, übernimmt Profil/Portzustand/Messweg/`--aba` daraus und
 überspringt jeden Schritt mit `status == "completed"`. Ein übersprungener
 ("skip") Schritt gilt dabei bewusst NICHT als abgeschlossen (`status ==
 "skipped"`) und wird bei einem `--resume` erneut angeboten - "übersprungen"
-heißt hier "jetzt nicht gemessen", nicht "endgültig verzichtet". Eine
+heißt hier "jetzt nicht gemessen", nicht "endgültig verzichtet". Ausnahme in Block 3: Nach B oder A2
+wird A1_R am selben Ort nicht nachgeholt (siehe resume_warnings). Eine
 A1/A2-Drift-Prüfung (Abschnitt 15.5) über die Grenze eines Resumes hinweg
 (z. B. A1 vor dem Abbruch, A2 erst danach) ist nicht möglich, da die dafür
 nötigen SPL-Rohdaten nur im Prozessspeicher zwischengehalten werden, nicht im
@@ -1801,7 +1802,7 @@ class SessionManifestEntry:
     notes_text: str
     timestamp: str
     # "completed" = bestaetigter, ausgewerteter Schritt; "skipped" = bewusst
-    # ausgelassen und bei --resume erneut anzubieten (siehe Modul-Docstring,
+    # ausgelassen und bei --resume grundsätzlich erneut anzubieten (siehe Modul-Docstring,
     # Abschnitt "Zwischenspeicher & Fortsetzung"). Default haelt bestehende
     # Aufrufstellen ohne `status=` rueckwaertskompatibel.
     status: str = "completed"
@@ -1869,6 +1870,9 @@ class SessionManifest:
     # zwischen B_L und B_LR macht die L+R-Pruefung nicht bewertbar. Optional in Version 2.
     resume_events: list[str] = field(default_factory=list)
 
+    # Hinweise zur Fortsetzung, optional in V2. Keine künstlichen Messeinträge.
+    resume_warnings: list[str] = field(default_factory=list)
+
     @property
     def is_legacy(self) -> bool:
         return self.manifest_version < MANIFEST_VERSION
@@ -1897,6 +1901,7 @@ class SessionManifest:
             "device_settings": self.device_settings,
             "device_captures": self.device_captures,
             "resume_events": self.resume_events,
+            "resume_warnings": self.resume_warnings,
             "entries": [e.to_dict() for e in self.entries],
         }
 
@@ -2025,7 +2030,7 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # Das gilt insbesondere fuer `operating_state`: Legacy-Manifeste lehnen den Schluessel
         # ab, auch wenn sein Wert null ist (Befund I).
         for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions", "rew_settings",
-                    "device_settings", "device_captures", "resume_events"):
+                    "device_settings", "device_captures", "resume_events", "resume_warnings"):
             if key in data:
                 bad(key, "nur in Version 2 zulaessig")
 
@@ -2078,6 +2083,9 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         ):
             bad("predecessor.entries_inherited", "muss nichtnegative Ganzzahl sein")
 
+    warnings = data.get("resume_warnings", [])
+    if not isinstance(warnings, list) or not all(isinstance(w, str) and w.strip() for w in warnings):
+        bad("resume_warnings", "muss Liste von Hinweisen (Text) sein")
     resume_events = data.get("resume_events", [])
     if not isinstance(resume_events, list) or not all(isinstance(t, str) and t.strip() for t in resume_events):
         bad("resume_events", "muss Liste von Zeitpunkten (Text) sein")
@@ -2251,6 +2259,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
         rew_settings=data.get("rew_settings", []),
         device_settings=data.get("device_settings"),
         device_captures=data.get("device_captures", []),
+        resume_warnings=data.get("resume_warnings", []),
         # Version-2-Manifest aus der Zeit vor #147: fruehere Fortsetzungen wurden nicht
         # protokolliert. Der Platzhalter macht das dauerhaft sichtbar (L+R nicht bewertbar).
         resume_events=data["resume_events"] if "resume_events" in data
@@ -2753,21 +2762,27 @@ def run_guided_session(
         completed_keys = {
             (e.position_id, e.channel, e.aba_state) for e in manifest.entries if e.status == "completed"
         }
-        if block_spec and block_spec.a1_right_positions:
+        total = len(plan)
+        # Nur die Zusatzkontrolle auslassen. Historische Einträge bleiben unverändert.
+        if block_spec and use_aba:
             for pos in block_spec.a1_right_positions:
                 if (pos, "R", "A1") not in completed_keys and any(
                     p == pos and state in ("B", "A2") for p, _, state in completed_keys
                 ):
-                    raise ValueError("A1_R fehlt vor B im alten Block 3. Keine nachträgliche Einfügung. "
-                                     "Block 3 mit neuem Manifest beginnen.")
+                    plan = [s for s in plan if (s.position_id, s.channel, s.aba_state) != (pos, "R", "A1")]
+                    warning = f"WARNUNG: A1_R an {pos} fehlt, rechte Kontrolle ohne Saxx nicht auswertbar."
+                    print_fn(warning)
+                    if warning not in manifest.resume_warnings:
+                        manifest.resume_warnings.append(warning)
         remaining = [s for s in plan if (s.position_id, s.channel, s.aba_state) not in completed_keys]
-        print_fn(f"Fortsetzung: {len(completed_keys)} von {len(plan)} Schritten bereits abgeschlossen.")
+        print_fn(f"Fortsetzung: {len(completed_keys)} von {total} Schritten bereits abgeschlossen.")
         if remaining:
             first = remaining[0]
             first_name = build_measurement_name(profile, first.position_id, first.channel, first.aba_state)
             print_fn(f"Fortsetzung bei: {first_name}")
         else:
-            print_fn("Alle Schritte dieser Kampagne sind bereits abgeschlossen.")
+            print_fn("Keine weiteren Schritte möglich." if len(plan) < total else
+                     "Alle Schritte dieser Kampagne sind bereits abgeschlossen.")
     else:
         if Path(manifest_path).exists():
             raise FileExistsError(f"Zielpfad existiert bereits, wird nicht ueberschrieben: {manifest_path}")
@@ -3009,7 +3024,7 @@ def run_guided_session(
                 if action == UserAction.SKIP:
                     # Auch ein uebersprungener Schritt wird sofort protokolliert
                     # (Crash-/Abbruchsicherheit, siehe Modul-Docstring); er gilt
-                    # bei --resume nicht als abgeschlossen und wird erneut angeboten.
+                    # bei --resume nicht als abgeschlossen (Ausnahme beim Nachholen siehe A1_R).
                     manifest.add(
                         SessionManifestEntry(
                             measurement_name=name,

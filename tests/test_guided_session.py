@@ -3129,18 +3129,39 @@ class TestKanalkonfigurationRev49:
         names = self._names(2)
         assert all("_L_" in n for n in names) and not any("_R_" in n or "_LR_" in n for n in names)
 
-    def test_resume_does_not_append_a1_right_after_b(self, tmp_path):
+    @pytest.mark.parametrize("case", ["skipped", "old", "before_b"])
+    def test_resume_a1_right(self, tmp_path, case):
         path = tmp_path / "m.json"
+        messages = []
         kwargs = dict(use_aba=True, block=3, port_state="offen", manifest_path=path,
                       notes_dir=tmp_path / "n", client=_FakeClient(measurements=[]),
-                      kef_host=None, dry_run=True, input_fn=lambda _: "", print_fn=lambda _: None)
-        old = run_guided_session(PROFILES["wohnzimmer"], **kwargs)
-        del old.entries[1]  # Alter Plan ohne A1_R, B bereits abgeschlossen
-        old.write(path)
-        before = path.read_bytes()
-        with pytest.raises(ValueError, match="A1_R fehlt vor B"):
-            run_guided_session(PROFILES["wohnzimmer"], resume_manifest=load_manifest(path), **kwargs)
-        assert path.read_bytes() == before
+                      kef_host=None, dry_run=True, input_fn=lambda _: "", print_fn=messages.append)
+        profile = PROFILES["wohnzimmer"]
+        paused = run_guided_session(profile, **kwargs)
+        # Pause nach A1_L bzw. nach B_L, B_R und B_LR.
+        paused.entries = paused.entries[:1 if case == "before_b" else 5]
+        if case == "skipped":
+            paused.entries[1].status = "skipped"
+            paused.entries[1].notes_text = ""
+        elif case == "old":
+            del paused.entries[1]
+        paused.write(path)
+        messages.clear()
+        run_guided_session(profile, resume_manifest=load_manifest(path), **kwargs)
+        saved = load_manifest(path)
+        warnings = [m for m in messages if "rechte Kontrolle ohne Saxx" in m]
+        completed = [e.measurement_name for e in saved.entries if e.status == "completed"]
+        assert "ABA_A2_L_P01" in completed and len(completed) == (30 if case == "before_b" else 29)
+        if case == "before_b":
+            assert "Fortsetzung bei: ABA_A1_R_P01" in messages
+            assert completed[1] == "ABA_A1_R_P01"
+            assert not warnings and not saved.resume_warnings
+        else:
+            assert "Fortsetzung bei: ABA_A2_L_P01" in messages
+            assert "ABA_A1_R_P01" not in completed
+            assert len(warnings) == 1 and "A1_R an P01 fehlt" in warnings[0]
+            assert saved.resume_warnings == warnings
+            assert sum(e.status == "skipped" for e in saved.entries) == (case == "skipped")
 
     def test_right_control_does_not_replace_left_drift_reference(self, tmp_path):
         ids = ["left", "right", "again"]

@@ -1,0 +1,29 @@
+{
+  "quelle": "https://github.com/Klaus-ctrl-prog/Spatial-Analyzer/pull/282#issuecomment-7887462294",
+  "pruefer": "Opus",
+  "zeit": "2026-12-20T20:21+07:00",
+  "commit": "aadc893138dcab6ae7a1a85718357a64db865a2e",
+  "rew": "5.40 Beta 156",
+  "api": "0.9.9",
+  "port": 4735,
+  "methode": "GET",
+  "parameter": {},
+  "antworten": {
+    "/measure/sweep/configuration": {
+      "startFrequency": 0,
+      "endFrequency": 20000,
+      "length": "256k",
+      "fillSilenceWithDither": false
+    },
+    "/measure/sweep/configuration/sweep-lengths": [
+      "64k",
+      "128k",
+      "256k",
+      "512k",
+      "1M",
+      "2M",
+      "4M"
+    ]
+  },
+  "grenze": "256k löst die Warnung aus. 512k ist ein zulässiger Wert. Stiller Fall bei eingestellten 512k live offen."
+}
