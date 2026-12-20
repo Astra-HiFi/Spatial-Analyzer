@@ -19,7 +19,7 @@ from typing import Any
 
 from .rew_client import RewApiError, version_reachable
 from .rew_workspace import RewSchreibstopp, RewStepError, RewWorkspace
-from .sweep_plan import SWEEP_TEST
+from .sweep_plan import SWEEP_TEST, WOHNZIMMER_SWEEP_LAENGE
 from .tool_profile import ToolProfileError
 
 MAX_PEGEL_DBFS = -12.0
@@ -747,6 +747,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Keine gueltige Pegelplanung. Kampagne startet nicht.")
             return 2
         punkte = sollzustand(a.ausgang, a.eingang, a.kalibrierdatei, a.timing,
+                             sweep_laenge=WOHNZIMMER_SWEEP_LAENGE,
                              schutz_db=a.schutz_db, messgrenze_db=a.messgrenze_db)
         if not warte_auf_rew(a.url, a.rew_warten):
             return 3

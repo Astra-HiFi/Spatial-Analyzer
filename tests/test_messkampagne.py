@@ -486,6 +486,10 @@ def test_interaktive_pegelfestlegung(monkeypatch):
     def pruefen(a, punkte, befunde):
         assert (a.schutz_db, a.messgrenze_db) == (81, 108)
         assert any(p.name == "Lautstaerke-Schutz 81 dB" for p in punkte)
+        sweep = next(p for p in punkte if p.pfad == "/measure/sweep/configuration")
+        original = FakeRew().s[sweep.pfad]  # b156-Mitschnitt mit 256k
+        assert not sweep.pruefe(original)
+        assert sweep.pruefe({**original, "length": "512k"})
         return 0
 
     monkeypatch.setattr(mk, "_kampagne", pruefen)

@@ -50,7 +50,8 @@ Manifest wieder ein, übernimmt Profil/Portzustand/Messweg/`--aba` daraus und
 überspringt jeden Schritt mit `status == "completed"`. Ein übersprungener
 ("skip") Schritt gilt dabei bewusst NICHT als abgeschlossen (`status ==
 "skipped"`) und wird bei einem `--resume` erneut angeboten - "übersprungen"
-heißt hier "jetzt nicht gemessen", nicht "endgültig verzichtet". Eine
+heißt hier "jetzt nicht gemessen", nicht "endgültig verzichtet". Ausnahme in Block 3: Nach B oder A2
+wird A1_R am selben Ort nicht nachgeholt (siehe resume_warnings). Eine
 A1/A2-Drift-Prüfung (Abschnitt 15.5) über die Grenze eines Resumes hinweg
 (z. B. A1 vor dem Abbruch, A2 erst danach) ist nicht möglich, da die dafür
 nötigen SPL-Rohdaten nur im Prozessspeicher zwischengehalten werden, nicht im
@@ -94,6 +95,7 @@ import numpy as np
 
 from spatial_analyzer.session_audio import AudioBeobachtung, pruefe_eintrag
 from spatial_analyzer.sweep_plan import SWEEP_TEST as _SWEEP_TEST
+from spatial_analyzer.sweep_plan import WOHNZIMMER_SWEEP_LAENGE
 from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.rew_client import (
     DEFAULT_BASE_URL,
@@ -389,6 +391,7 @@ class BlockSpec:
     aba_channels: tuple[str, ...] = ()
     b_extra_channels: tuple[str, ...] = ()
     lr_control_positions: tuple[str, ...] = ()
+    a1_right_positions: tuple[str, ...] = ()
     start_notes: tuple[str, ...] = ()
 
 
@@ -423,7 +426,9 @@ BLOCKS: dict[int, BlockSpec] = {
         aba_channels=("L",),
         b_extra_channels=("R",),
         lr_control_positions=("P01",),
+        a1_right_positions=("P01",),
         start_notes=(
+            "Rev. 52: an P01 zuerst A1_L und A1_R mit stummem Saxx. Erst danach Saxx fuer B zuschalten.",
             "Kanalkonfiguration (Rev. 49): A-B-A ueber L; Zustand B zusaetzlich ueber R (Mikrofon nicht "
             "bewegen); an P01 zusaetzlich der L+R-Kontrollsweep B_LR.",
             "Generatorpegel unveraendert aus der Pegelfindung von Block 2 (Rev. 49b). Jeder Sweep mit "
@@ -509,6 +514,11 @@ def aba_channel_hint(step: SessionStep) -> str | None:
             "(Rev. 49b), Mikrofon nicht bewegen. Bei drohender Ueberschreitung der Schutzgrenze: Sweep abbrechen, NICHT separat absenken - "
             "L+R gilt dann als nicht bewertbar, im Notes-Feld vermerken (Rev. 49c). " + _TRIPEL_NEUVERSUCH
         )
+    if step.channel == "R" and step.aba_state == "A1":
+        return (
+            "A1_R: Saxx weiter stumm, Testsignal nur auf R. Position, Generatorpegel, KEF-Einstellungen "
+            "und linke Timing-Referenz wie bei A1_L beibehalten. Erst danach Saxx fuer B zuschalten."
+        )
     if step.channel == "R":
         return "Testsignal nur auf R, Mikrofon seit B_L nicht bewegt, gleicher Generatorpegel."
     return f"Testsignal nur auf {step.channel}."
@@ -534,6 +544,8 @@ def build_plan(
         elif use_aba and block_spec is not None and block_spec.aba_channels:
             for ch in block_spec.aba_channels:
                 steps.append(SessionStep(position_id, ch, "A1"))
+                if ch == "L" and position_id in block_spec.a1_right_positions:
+                    steps.append(SessionStep(position_id, "R", "A1"))
                 steps.append(SessionStep(position_id, ch, "B"))
             for ch in block_spec.b_extra_channels:
                 steps.append(SessionStep(position_id, ch, "B"))
@@ -1790,7 +1802,7 @@ class SessionManifestEntry:
     notes_text: str
     timestamp: str
     # "completed" = bestaetigter, ausgewerteter Schritt; "skipped" = bewusst
-    # ausgelassen und bei --resume erneut anzubieten (siehe Modul-Docstring,
+    # ausgelassen und bei --resume grundsätzlich erneut anzubieten (siehe Modul-Docstring,
     # Abschnitt "Zwischenspeicher & Fortsetzung"). Default haelt bestehende
     # Aufrufstellen ohne `status=` rueckwaertskompatibel.
     status: str = "completed"
@@ -1858,6 +1870,9 @@ class SessionManifest:
     # zwischen B_L und B_LR macht die L+R-Pruefung nicht bewertbar. Optional in Version 2.
     resume_events: list[str] = field(default_factory=list)
 
+    # Hinweise zur Fortsetzung, optional in V2. Keine künstlichen Messeinträge.
+    resume_warnings: list[str] = field(default_factory=list)
+
     @property
     def is_legacy(self) -> bool:
         return self.manifest_version < MANIFEST_VERSION
@@ -1886,6 +1901,7 @@ class SessionManifest:
             "device_settings": self.device_settings,
             "device_captures": self.device_captures,
             "resume_events": self.resume_events,
+            "resume_warnings": self.resume_warnings,
             "entries": [e.to_dict() for e in self.entries],
         }
 
@@ -2014,7 +2030,7 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # Das gilt insbesondere fuer `operating_state`: Legacy-Manifeste lehnen den Schluessel
         # ab, auch wenn sein Wert null ist (Befund I).
         for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions", "rew_settings",
-                    "device_settings", "device_captures", "resume_events"):
+                    "device_settings", "device_captures", "resume_events", "resume_warnings"):
             if key in data:
                 bad(key, "nur in Version 2 zulaessig")
 
@@ -2067,6 +2083,9 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         ):
             bad("predecessor.entries_inherited", "muss nichtnegative Ganzzahl sein")
 
+    warnings = data.get("resume_warnings", [])
+    if not isinstance(warnings, list) or not all(isinstance(w, str) and w.strip() for w in warnings):
+        bad("resume_warnings", "muss Liste von Hinweisen (Text) sein")
     resume_events = data.get("resume_events", [])
     if not isinstance(resume_events, list) or not all(isinstance(t, str) and t.strip() for t in resume_events):
         bad("resume_events", "muss Liste von Zeitpunkten (Text) sein")
@@ -2240,6 +2259,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
         rew_settings=data.get("rew_settings", []),
         device_settings=data.get("device_settings"),
         device_captures=data.get("device_captures", []),
+        resume_warnings=data.get("resume_warnings", []),
         # Version-2-Manifest aus der Zeit vor #147: fruehere Fortsetzungen wurden nicht
         # protokolliert. Der Platzhalter macht das dauerhaft sichtbar (L+R nicht bewertbar).
         resume_events=data["resume_events"] if "resume_events" in data
@@ -2742,14 +2762,27 @@ def run_guided_session(
         completed_keys = {
             (e.position_id, e.channel, e.aba_state) for e in manifest.entries if e.status == "completed"
         }
+        total = len(plan)
+        # Nur die Zusatzkontrolle auslassen. Historische Einträge bleiben unverändert.
+        if block_spec and use_aba:
+            for pos in block_spec.a1_right_positions:
+                if (pos, "R", "A1") not in completed_keys and any(
+                    p == pos and state in ("B", "A2") for p, _, state in completed_keys
+                ):
+                    plan = [s for s in plan if (s.position_id, s.channel, s.aba_state) != (pos, "R", "A1")]
+                    warning = f"WARNUNG: A1_R an {pos} fehlt, rechte Kontrolle ohne Saxx nicht auswertbar."
+                    print_fn(warning)
+                    if warning not in manifest.resume_warnings:
+                        manifest.resume_warnings.append(warning)
         remaining = [s for s in plan if (s.position_id, s.channel, s.aba_state) not in completed_keys]
-        print_fn(f"Fortsetzung: {len(completed_keys)} von {len(plan)} Schritten bereits abgeschlossen.")
+        print_fn(f"Fortsetzung: {len(completed_keys)} von {total} Schritten bereits abgeschlossen.")
         if remaining:
             first = remaining[0]
             first_name = build_measurement_name(profile, first.position_id, first.channel, first.aba_state)
             print_fn(f"Fortsetzung bei: {first_name}")
         else:
-            print_fn("Alle Schritte dieser Kampagne sind bereits abgeschlossen.")
+            print_fn("Keine weiteren Schritte möglich." if len(plan) < total else
+                     "Alle Schritte dieser Kampagne sind bereits abgeschlossen.")
     else:
         if Path(manifest_path).exists():
             raise FileExistsError(f"Zielpfad existiert bereits, wird nicht ueberschrieben: {manifest_path}")
@@ -2827,6 +2860,7 @@ def run_guided_session(
         if block_spec is not None:
             print_fn(f"Block {block_spec.number}: {block_spec.description}")
             print_fn(f"REW-Sweep-Hinweis: {block_spec.sweep_hint} (nur Hinweis, wird nicht geprueft)")
+            print_fn(f"Soll-Laenge laut Messplan: {WOHNZIMMER_SWEEP_LAENGE}.")
             print_fn(f"Portzustand: {block_spec.port_state}")
             for line in block_spec.start_notes:
                 print_fn(line)
@@ -2899,7 +2933,7 @@ def run_guided_session(
         # SPL-Rohdaten eines vor dem Abbruch bestaetigten A1 liegen nicht im
         # Manifest, nur sein Protokoll) - eine A2-Drift-Pruefung wird dann bewusst
         # ausgelassen statt eine Pruefung ohne Datengrundlage vorzutaeuschen.
-        aba_a1_cache: dict[str, dict[str, np.ndarray]] = {}
+        aba_a1_cache: dict[tuple[str, str | None], dict[str, np.ndarray]] = {}
 
         letzte_position = None
         for step in plan:
@@ -2943,6 +2977,12 @@ def run_guided_session(
                     except (RewApiError, ValueError) as exc:
                         print_fn(f"REW-Notes fuer diesen Schritt gesperrt: {exc}")
                 chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None)
+                if not dry_run and profile.name in ("wohnzimmer", "session2b"):
+                    sweep = (chain_before or {}).get("sweep")
+                    length = sweep.get("length") if isinstance(sweep, dict) else None
+                    if length != WOHNZIMMER_SWEEP_LAENGE:
+                        print_fn(f"WARNUNG vor dem Sweep: REW-Laenge {length or 'unbekannt'}, "
+                                 f"Messplan {WOHNZIMMER_SWEEP_LAENGE}. Vor dem Messen in REW pruefen.")
                 if sweep_test:
                     first = next((e for e in manifest.entries if e.status == "completed"), None)
                     problem = _sweep_test_error(step.position_id, chain_before, first.rew_chain if first else None)
@@ -2984,7 +3024,7 @@ def run_guided_session(
                 if action == UserAction.SKIP:
                     # Auch ein uebersprungener Schritt wird sofort protokolliert
                     # (Crash-/Abbruchsicherheit, siehe Modul-Docstring); er gilt
-                    # bei --resume nicht als abgeschlossen und wird erneut angeboten.
+                    # bei --resume nicht als abgeschlossen (Ausnahme beim Nachholen siehe A1_R).
                     manifest.add(
                         SessionManifestEntry(
                             measurement_name=name,
@@ -3023,10 +3063,11 @@ def run_guided_session(
                     seen_messages=seen_messages,
                 )
 
+                drift_key = (step.position_id, step.channel)
                 if step.aba_state == "A1" and "spl_db" in qc_data:
-                    aba_a1_cache[step.position_id] = qc_data
-                elif step.aba_state == "A2" and step.position_id in aba_a1_cache and "spl_db" in qc_data:
-                    a1_data = aba_a1_cache[step.position_id]
+                    aba_a1_cache[drift_key] = qc_data
+                elif step.aba_state == "A2" and drift_key in aba_a1_cache and "spl_db" in qc_data:
+                    a1_data = aba_a1_cache[drift_key]
                     drift_finding = check_aba_drift(
                         a1_data["spl_db"], qc_data["spl_db"], qc_data["freq_hz"], qc_thresholds
                     )
@@ -3102,7 +3143,7 @@ def run_guided_session(
                             "den Sweep neu ausloesen."
                         )
                         if step.aba_state == "A1":
-                            aba_a1_cache.pop(step.position_id, None)
+                            aba_a1_cache.pop(drift_key, None)
                         action = UserAction.REPEAT
                         continue
 

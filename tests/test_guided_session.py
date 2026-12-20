@@ -956,9 +956,9 @@ class TestResume:
 
 _BLOCK_EXPECTED = {
     1: {"steps": 14, "aba": False, "port": "stopfen_ein", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
-    # Rev. 49: A-B-A ueber L; Block 3 zusaetzlich B_R je Position und B_LR an P01 (7 x 4 + 1).
+    # Geführter Vollplan mit A2 überall, zusätzlich A1_R und B_LR an P01.
     2: {"steps": 21, "aba": True, "port": "stopfen_ein", "sweep": "15 Hz - 2.000 Hz (Rev. 33)", "first": "ABA_A1_L_P01"},
-    3: {"steps": 29, "aba": True, "port": "offen", "sweep": "15 Hz - 2.000 Hz (Rev. 33)", "first": "ABA_A1_L_P01"},
+    3: {"steps": 30, "aba": True, "port": "offen", "sweep": "15 Hz - 2.000 Hz (Rev. 33)", "first": "ABA_A1_L_P01"},
     4: {"steps": 14, "aba": False, "port": "offen", "sweep": "20 Hz - 20.000 Hz", "first": "P01_L"},
 }
 
@@ -1168,7 +1168,7 @@ class TestSetupNotes:
         loaded = load_manifest(path)
         assert loaded.block == 3 and loaded.setup_notes == "Stand 1"
         assert loaded.port_state == "offen" and loaded.use_aba is True
-        assert len(loaded.entries) == 29  # Rev. 49: Block 3 mit B_R je Position und B_LR an P01
+        assert len(loaded.entries) == 30  # Rev. 52: zusätzliche Kontrolle A1_R
         assert "Block: 3" in loaded.entries[0].notes_text
         assert "Setup-Notiz: Stand 1" in loaded.entries[0].notes_text
         assert "REW-Sweep-Hinweis: 15 Hz - 2.000 Hz (Rev. 33)" in capsys.readouterr().out
@@ -3120,13 +3120,71 @@ class TestKanalkonfigurationRev49:
 
     def test_block3_order_at_p01_and_p02(self):
         names = self._names(3)
-        assert names[:5] == ["ABA_A1_L_P01", "ABA_B_L_P01", "ABA_B_R_P01", "ABA_B_LR_P01", "ABA_A2_L_P01"]
-        assert names[5:9] == ["ABA_A1_L_P02", "ABA_B_L_P02", "ABA_B_R_P02", "ABA_A2_L_P02"]
+        assert names[:6] == ["ABA_A1_L_P01", "ABA_A1_R_P01", "ABA_B_L_P01", "ABA_B_R_P01", "ABA_B_LR_P01", "ABA_A2_L_P01"]
+        assert names[6:10] == ["ABA_A1_L_P02", "ABA_B_L_P02", "ABA_B_R_P02", "ABA_A2_L_P02"]
+        assert sum(n.startswith("ABA_A1_R_") for n in names) == 1
         assert sum(n.startswith("ABA_B_LR_") for n in names) == 1
 
     def test_block2_only_left_channel(self):
         names = self._names(2)
         assert all("_L_" in n for n in names) and not any("_R_" in n or "_LR_" in n for n in names)
+
+    @pytest.mark.parametrize("case", ["skipped", "old", "before_b"])
+    def test_resume_a1_right(self, tmp_path, case):
+        path = tmp_path / "m.json"
+        messages = []
+        kwargs = dict(use_aba=True, block=3, port_state="offen", manifest_path=path,
+                      notes_dir=tmp_path / "n", client=_FakeClient(measurements=[]),
+                      kef_host=None, dry_run=True, input_fn=lambda _: "", print_fn=messages.append)
+        profile = PROFILES["wohnzimmer"]
+        paused = run_guided_session(profile, **kwargs)
+        # Pause nach A1_L bzw. nach B_L, B_R und B_LR.
+        paused.entries = paused.entries[:1 if case == "before_b" else 5]
+        if case == "skipped":
+            paused.entries[1].status = "skipped"
+            paused.entries[1].notes_text = ""
+        elif case == "old":
+            del paused.entries[1]
+        paused.write(path)
+        messages.clear()
+        run_guided_session(profile, resume_manifest=load_manifest(path), **kwargs)
+        saved = load_manifest(path)
+        warnings = [m for m in messages if "rechte Kontrolle ohne Saxx" in m]
+        completed = [e.measurement_name for e in saved.entries if e.status == "completed"]
+        assert "ABA_A2_L_P01" in completed and len(completed) == (30 if case == "before_b" else 29)
+        if case == "before_b":
+            assert "Fortsetzung bei: ABA_A1_R_P01" in messages
+            assert completed[1] == "ABA_A1_R_P01"
+            assert not warnings and not saved.resume_warnings
+        else:
+            assert "Fortsetzung bei: ABA_A2_L_P01" in messages
+            assert "ABA_A1_R_P01" not in completed
+            assert len(warnings) == 1 and "A1_R an P01 fehlt" in warnings[0]
+            assert saved.resume_warnings == warnings
+            assert sum(e.status == "skipped" for e in saved.entries) == (case == "skipped")
+
+    def test_right_control_does_not_replace_left_drift_reference(self, tmp_path):
+        ids = ["left", "right", "again"]
+        client = _FakeClient(
+            measurements=[],
+            freq_responses={
+                uid: {"freq_hz": [20, 50, 100, 2000], "spl_db": [level] * 4}
+                for uid, level in zip(ids, (70, 80, 70))
+            },
+            impulse_responses={uid: np.r_[np.zeros(5), 0.1, np.zeros(5)] for uid in ids},
+        )
+        lists = iter([[_meta(uid) for uid in ids[:n]] for n in range(4)])
+        client.list_measurements = lambda: next(lists)
+        inputs = iter(["", "", "s", "s", "s", "", "q"])
+        messages = []
+        result = run_guided_session(
+            PROFILES["wohnzimmer"], use_aba=True, client=client, block=3, port_state="offen",
+            manifest_path=tmp_path / "manifest.json", notes_dir=tmp_path / "notes",
+            kef_host=None, dry_run=False, input_fn=lambda _: next(inputs), print_fn=messages.append,
+        )
+        a2 = next(e for e in result.entries if e.aba_state == "A2")
+        assert [f["severity"] for f in a2.qc_findings if f["check"] == "aba_drift"] == ["ok"]
+        assert any("REW-Laenge unbekannt" in text and "512k" in text for text in messages)
 
     def test_lr_only_in_state_b(self):
         profile = PROFILES["wohnzimmer"]
@@ -3161,6 +3219,8 @@ class TestKanalkonfigurationRev49:
         assert not any("-6 dB" in m for m in messages)  # Rev. 49c: keine Rueckfallregel
         assert any("Pegelfindung von Block 2" in m for m in messages)
         assert "Kanal: LR" in lr[0].notes_text
+        assert any("A1_R: Saxx weiter stumm" in m for m in messages)
+        assert manifest.entries[1].measurement_name == "ABA_A1_R_P01"
 
     def test_import_ignores_aba_entries_including_lr(self):
         """B_LR darf nie in Mittelung/EQ gelangen: rew_import ueberspringt A-B-A-Eintraege."""

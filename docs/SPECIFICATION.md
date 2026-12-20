@@ -362,6 +362,31 @@ Die fachliche Prüfung der konkreten Messkette und der Exposition bleibt erforde
 
 ### Sweep-Vorabtest V01 bis V07
 
+Für den normalen Wohnzimmerablauf gilt die Soll-Länge 512k aus `sweep_plan.py`
+(Raumdoku 15.9). Die Messkampagne verlangt diese Länge bei der Vorbereitung.
+Die geführte Sitzung warnt vor dem Sweep bei abweichender oder unbekannter Länge
+im Wohnzimmer und in Sitzung 2 Teil b. Der Variantenversuch behält seinen eigenen Plan.
+
+In Block 3 folgt an P01 auf `ABA_A1_L_P01` die Kontrolle `ABA_A1_R_P01`
+bei weiterhin stummem Saxx. Nur A1_L dient als Referenz für A2_L.
+
+**Block 3 umfasst ohne Drift 29 Sweeps (Rev. 52, Abschnitte 16.5 und 16.7).**
+
+1. Der geführte Vollplan bietet an P01 bis P07 je A1_L, B_L, B_R und A2_L an.
+   An P01 kommen A1_R und B_LR hinzu. Das ergibt 7 × 4 + 2 = 30 Schritte.
+2. Ohne Drift A2_L nur an P01 und P04 messen. An P02, P03 und P05 bis P07
+   A2_L jeweils überspringen. Damit bleiben 30 − 5 = 25 geführte Sweeps.
+3. Anschließend an P08 und P09 jeweils A1_L und B_L von Hand messen.
+   Diese vier Sweeps für den Modalfit ergeben zusammen mit den 25 geführten
+   Sweeps die geplanten 29. Bei Drift kommen bis zu fünf A2_L hinzu.
+
+Bei einer Pause nach A1_L bietet die Fortsetzung A1_R weiter an. Sobald an
+P01 ein B- oder A2-Schritt abgeschlossen ist, lässt die Fortsetzung ein
+fehlendes oder übersprungenes A1_R aus. Die Sitzung meldet die fehlende
+rechte Kontrolle ohne Saxx und speichert den Hinweis einmalig in
+`resume_warnings` (optionale Textliste in Manifest V2). Das gilt auch für
+ältere Pläne. Alle bisherigen Einträge bleiben erhalten.
+
 `sweep_plan.py` hält die Reihenfolge A–B–C–B–C–B–A für einen einzigen Ort fest.
 Alle Sweeps beginnen bei 15 Hz. A endet bei 2 kHz mit 512k, B bei 20 kHz mit 512k,
 C bei 20 kHz mit 1M. Varianten getrennt auswerten. Der JBL-Funktionstest verwendet
