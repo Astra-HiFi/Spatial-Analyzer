@@ -167,6 +167,29 @@
   - Grenzen gelten unabhängig vom Wissen des Nutzers: dokumentierte Schutzgrenze der Messreihe unterhalb der Messgrenze, Gerätegrenzen, keine Änderung fremder Daten ohne Sicherung.
 - **Erschließen aus dem Werkzeug selbst** (Nutzer 13.12.2026): Wissen über ein Werkzeug stammt aus seiner Schnittstelle (API-Spezifikation, Befehls- und Auswahllisten, Versionsangabe) und aus Sonden mit bekannter Wahrheit. Anleitungen, Foren und Videos werden nicht mehr gebraucht. Sie sind höchstens ein Hinweis auf eine Prüffrage, nie ein Beleg.
 
+### I. Sweep-Prüfung am Messabend: O1 und Astra (20.12.2026)
+
+- **Zweck:** Ein gestörter Sweep wird wiederholt, solange der Aufbau steht. Zwei unabhängige Prüfer bewerten den
+  parallelen Mitschnitt (#258):
+  - **O1**, ein Programm (`o1_pruefung.py`, Anschluss `o1_live.py`), live je Sweep, Urteil in unter 1 s;
+  - **Astra**, je Position über die gespeicherten Mitschnitt-WAVs, bevor das Mikrofon umgestellt wird.
+- **O1-Prinzip:** Der gespielte Sweep ist bekannt. Störung ist, was nicht zu Sweep, Harmonischen, Nachhall oder dem
+  normalen Verhalten der Kette passt. Das normale Verhalten liefern die Referenz-Sweeps vor der Reihe (3× P01_L) und
+  10 s Ruhe als Brumm-Referenz. Detektoren: Clipping, Aussetzer, Transiente (Klopfen/Rascheln), Brummen 50/100/150 Hz.
+  Alle Schwellen sind vorab fest. O1 ist eingefroren, jede Verhaltensänderung braucht einen neuen Blindtest A0-a mit
+  neuem Material.
+- **Freigabe je Prüfer und Klasse nur durch bestandenen Blindtest A0-a** (Auswerteregeln vorab versiegelt, Stand
+  20.12.2026, Laptop-Mikrofon):
+  - O1: Brummen, Rascheln, Clipping;
+  - Astra: Brummen, Rascheln, Clipping, Aussetzer;
+  - Klopfen bei beiden nicht bestanden, nur Beobachtung.
+  Nur freigegebene Klassen lösen eine Wiederholung aus, die übrigen werden protokolliert. Die Wiederholung von A0-a
+  mit dem UMIK vor Block 1 ist Pflicht.
+- **Pflichten des Übergabewegs:** Stückfolge genau 0..n-1, kein Überlauf, Empfänger vollständig, Vorlauf ≥ 1 s,
+  Nachlauf ≥ 1,2 s, Ruhe-Referenz ≥ 9 s. Sonst gilt `nicht_beurteilbar`, nie `sauber`. Auch das löst eine
+  Wiederholung aus.
+- **Widersprechen sich O1 und Astra**, wird der Sweep wiederholt und der Widerspruch protokolliert.
+
 ### G. Offene Punkte (als GitHub-Issues im neuen Repo anlegen)
 1. Lesende Prüfung der REW-API-Metadaten auf aktive FDW-/Window-Kennzeichnung.
 2. Kalibrierung des Reflexions-Schwellenwerts (`ETC`) anhand realer Wohnzimmer-Messdaten.
