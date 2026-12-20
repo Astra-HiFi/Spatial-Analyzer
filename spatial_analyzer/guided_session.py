@@ -94,6 +94,7 @@ import numpy as np
 
 from spatial_analyzer.session_audio import AudioBeobachtung, pruefe_eintrag
 from spatial_analyzer.sweep_plan import SWEEP_TEST as _SWEEP_TEST
+from spatial_analyzer.sweep_plan import WOHNZIMMER_SWEEP_LAENGE
 from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.rew_client import (
     DEFAULT_BASE_URL,
@@ -389,6 +390,7 @@ class BlockSpec:
     aba_channels: tuple[str, ...] = ()
     b_extra_channels: tuple[str, ...] = ()
     lr_control_positions: tuple[str, ...] = ()
+    a1_right_positions: tuple[str, ...] = ()
     start_notes: tuple[str, ...] = ()
 
 
@@ -423,7 +425,9 @@ BLOCKS: dict[int, BlockSpec] = {
         aba_channels=("L",),
         b_extra_channels=("R",),
         lr_control_positions=("P01",),
+        a1_right_positions=("P01",),
         start_notes=(
+            "Rev. 52: an P01 zuerst A1_L und A1_R mit stummem Saxx. Erst danach Saxx fuer B zuschalten.",
             "Kanalkonfiguration (Rev. 49): A-B-A ueber L; Zustand B zusaetzlich ueber R (Mikrofon nicht "
             "bewegen); an P01 zusaetzlich der L+R-Kontrollsweep B_LR.",
             "Generatorpegel unveraendert aus der Pegelfindung von Block 2 (Rev. 49b). Jeder Sweep mit "
@@ -509,6 +513,11 @@ def aba_channel_hint(step: SessionStep) -> str | None:
             "(Rev. 49b), Mikrofon nicht bewegen. Bei drohender Ueberschreitung der Schutzgrenze: Sweep abbrechen, NICHT separat absenken - "
             "L+R gilt dann als nicht bewertbar, im Notes-Feld vermerken (Rev. 49c). " + _TRIPEL_NEUVERSUCH
         )
+    if step.channel == "R" and step.aba_state == "A1":
+        return (
+            "A1_R: Saxx weiter stumm, Testsignal nur auf R. Position, Generatorpegel, KEF-Einstellungen "
+            "und linke Timing-Referenz wie bei A1_L beibehalten. Erst danach Saxx fuer B zuschalten."
+        )
     if step.channel == "R":
         return "Testsignal nur auf R, Mikrofon seit B_L nicht bewegt, gleicher Generatorpegel."
     return f"Testsignal nur auf {step.channel}."
@@ -534,6 +543,8 @@ def build_plan(
         elif use_aba and block_spec is not None and block_spec.aba_channels:
             for ch in block_spec.aba_channels:
                 steps.append(SessionStep(position_id, ch, "A1"))
+                if ch == "L" and position_id in block_spec.a1_right_positions:
+                    steps.append(SessionStep(position_id, "R", "A1"))
                 steps.append(SessionStep(position_id, ch, "B"))
             for ch in block_spec.b_extra_channels:
                 steps.append(SessionStep(position_id, ch, "B"))
@@ -2742,6 +2753,13 @@ def run_guided_session(
         completed_keys = {
             (e.position_id, e.channel, e.aba_state) for e in manifest.entries if e.status == "completed"
         }
+        if block_spec and block_spec.a1_right_positions:
+            for pos in block_spec.a1_right_positions:
+                if (pos, "R", "A1") not in completed_keys and any(
+                    p == pos and state in ("B", "A2") for p, _, state in completed_keys
+                ):
+                    raise ValueError("A1_R fehlt vor B im alten Block 3. Keine nachträgliche Einfügung. "
+                                     "Block 3 mit neuem Manifest beginnen.")
         remaining = [s for s in plan if (s.position_id, s.channel, s.aba_state) not in completed_keys]
         print_fn(f"Fortsetzung: {len(completed_keys)} von {len(plan)} Schritten bereits abgeschlossen.")
         if remaining:
@@ -2827,6 +2845,7 @@ def run_guided_session(
         if block_spec is not None:
             print_fn(f"Block {block_spec.number}: {block_spec.description}")
             print_fn(f"REW-Sweep-Hinweis: {block_spec.sweep_hint} (nur Hinweis, wird nicht geprueft)")
+            print_fn(f"Soll-Laenge laut Messplan: {WOHNZIMMER_SWEEP_LAENGE}.")
             print_fn(f"Portzustand: {block_spec.port_state}")
             for line in block_spec.start_notes:
                 print_fn(line)
@@ -2899,7 +2918,7 @@ def run_guided_session(
         # SPL-Rohdaten eines vor dem Abbruch bestaetigten A1 liegen nicht im
         # Manifest, nur sein Protokoll) - eine A2-Drift-Pruefung wird dann bewusst
         # ausgelassen statt eine Pruefung ohne Datengrundlage vorzutaeuschen.
-        aba_a1_cache: dict[str, dict[str, np.ndarray]] = {}
+        aba_a1_cache: dict[tuple[str, str | None], dict[str, np.ndarray]] = {}
 
         letzte_position = None
         for step in plan:
@@ -2943,6 +2962,12 @@ def run_guided_session(
                     except (RewApiError, ValueError) as exc:
                         print_fn(f"REW-Notes fuer diesen Schritt gesperrt: {exc}")
                 chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None)
+                if not dry_run and profile.name in ("wohnzimmer", "session2b"):
+                    sweep = (chain_before or {}).get("sweep")
+                    length = sweep.get("length") if isinstance(sweep, dict) else None
+                    if length != WOHNZIMMER_SWEEP_LAENGE:
+                        print_fn(f"WARNUNG vor dem Sweep: REW-Laenge {length or 'unbekannt'}, "
+                                 f"Messplan {WOHNZIMMER_SWEEP_LAENGE}. Vor dem Messen in REW pruefen.")
                 if sweep_test:
                     first = next((e for e in manifest.entries if e.status == "completed"), None)
                     problem = _sweep_test_error(step.position_id, chain_before, first.rew_chain if first else None)
@@ -3023,10 +3048,11 @@ def run_guided_session(
                     seen_messages=seen_messages,
                 )
 
+                drift_key = (step.position_id, step.channel)
                 if step.aba_state == "A1" and "spl_db" in qc_data:
-                    aba_a1_cache[step.position_id] = qc_data
-                elif step.aba_state == "A2" and step.position_id in aba_a1_cache and "spl_db" in qc_data:
-                    a1_data = aba_a1_cache[step.position_id]
+                    aba_a1_cache[drift_key] = qc_data
+                elif step.aba_state == "A2" and drift_key in aba_a1_cache and "spl_db" in qc_data:
+                    a1_data = aba_a1_cache[drift_key]
                     drift_finding = check_aba_drift(
                         a1_data["spl_db"], qc_data["spl_db"], qc_data["freq_hz"], qc_thresholds
                     )
@@ -3102,7 +3128,7 @@ def run_guided_session(
                             "den Sweep neu ausloesen."
                         )
                         if step.aba_state == "A1":
-                            aba_a1_cache.pop(step.position_id, None)
+                            aba_a1_cache.pop(drift_key, None)
                         action = UserAction.REPEAT
                         continue
 

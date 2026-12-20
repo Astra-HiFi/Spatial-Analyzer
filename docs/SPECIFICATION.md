@@ -362,6 +362,18 @@ Die fachliche Prüfung der konkreten Messkette und der Exposition bleibt erforde
 
 ### Sweep-Vorabtest V01 bis V07
 
+Für den normalen Wohnzimmerablauf gilt die Soll-Länge 512k aus `sweep_plan.py`
+(Raumdoku 15.9). Die Messkampagne verlangt diese Länge bei der Vorbereitung.
+Die geführte Sitzung warnt vor dem Sweep bei abweichender oder unbekannter Länge
+im Wohnzimmer und in Sitzung 2 Teil b. Der Variantenversuch behält seinen eigenen Plan.
+
+In Block 3 folgt an P01 auf `ABA_A1_L_P01` die Kontrolle `ABA_A1_R_P01`
+bei weiterhin stummem Saxx. Nur A1_L dient als Referenz für A2_L.
+Der geführte Vollplan umfasst 30 Schritte (A2 an allen sieben Positionen).
+Rev. 52 zählt 29 mit adaptivem A2 und vier separaten Sweeps an P08/P09.
+Ein alter Block 3 mit bereits abgeschlossenem B an P01 lässt sich ohne A1_R
+nicht in dieser Reihenfolge fortsetzen. Das bisherige Manifest bleibt unverändert.
+
 `sweep_plan.py` hält die Reihenfolge A–B–C–B–C–B–A für einen einzigen Ort fest.
 Alle Sweeps beginnen bei 15 Hz. A endet bei 2 kHz mit 512k, B bei 20 kHz mit 512k,
 C bei 20 kHz mit 1M. Varianten getrennt auswerten. Der JBL-Funktionstest verwendet
