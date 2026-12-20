@@ -1570,11 +1570,11 @@ def build_notes_text(
     if profile_name == "wohnzimmer" and block:
         lines.append("KEF laut Eingabe:")
         lines.append("  KEF Betriebsart: " + (device_settings or {}).get("KEF Betriebsart", "nicht angegeben"))
-        for field in PROFILES[profile_name].settings_fields:
-            value = (device_settings or {}).get(field) or "nicht angegeben"
-            if field in _KEF_SUB and block in (1, 4):
+        for setting_name in PROFILES[profile_name].settings_fields:
+            value = (device_settings or {}).get(setting_name) or "nicht angegeben"
+            if setting_name in _KEF_SUB and block in (1, 4):
                 value = "nicht anwendbar (2.0)"
-            lines.append(f"  {field}: {value}")
+            lines.append(f"  {setting_name}: {value}")
     elif device_settings:
         lines.append("Geraete-Einstellungen (Sessionbeginn):")
         lines.extend(f"  {k}: {v}" for k, v in device_settings.items())
