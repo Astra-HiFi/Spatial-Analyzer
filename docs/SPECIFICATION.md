@@ -134,6 +134,49 @@
 5. **Mehrpunkt-Vorher/Nachher-Simulation (RBJ-Biquad-Vorschau):**
    - Simulation vorgeschlagener PEQ-Filter mit den exakten RBJ-Biquad-Formeln aus `kefplayer/dsp.py` auf allen 11 `L`- und `R`-Positionen sowie auf `L + R` (im allgemeinen Fall kanalgetrennt `H_L * L + H_R * R`, `H * (L + R)` nur bei identischen Filtern).
 
+#### Sichtbarkeit axialer Modellkandidaten je Quelle und Position (#103)
+
+`import-rew --room L B H --modengeometrie DATEI` übernimmt das folgende Objekt als
+`axial_geometry` in die Analyse-JSON. Bei direkter JSON-Eingabe steht es neben
+`room_dimensions_m`. Beispiel mit frei gewählten Testwerten für einen Raum von 6 × 4 × 3 m
+
+```json
+{
+  "source_positions_m": {"l": [1, 1.5, 1], "r": [3, 1.5, 1], "sub": [0.5, 1, 0.3]},
+  "dimension_ranges_m": {"length": [5.8, 6.2], "width": [4, 4], "height": [3, 3]}
+}
+```
+
+Die Quellkoordinaten sind feste Abstände in Metern von derselben Raumecke.
+Wie in der Raumdoku läuft x entlang der Breite, y entlang der Länge und z vom Boden
+nach oben. `--koordinaten` beschreibt separat die Mikrofonpositionen. Quellen müssen
+in die kleinste angegebene Raumgeometrie passen. Das Nennmaß jeder Achse liegt in ihrer
+Spanne. Gleiche Grenzen bedeuten ein ausdrücklich festes Maß. Fehlende Quellen oder
+Spannen bleiben unbekannt. Für kombinierte Schallquellen ohne eindeutigen Ort die
+betreffende Quellkoordinate weglassen.
+
+`diagnose_bass.axiale_sichtbarkeit` zählt pro gemessenem Kanal (l, r, sub) und Position
+jede axiale Mode der Ordnungen 1 und 2 im Band 20–200 Hz, auch ohne Peak im Mittel.
+Ohne Raumnennmaße fehlt die Modellliste. L+R, tangentiale und oblique Moden bleiben
+ausgenommen. Die Peaksuche nutzt `freq_hz` und `spl_db` der Einzelmessung vor der
+Positionsmittelung. Ein Peak innerhalb ±2 Hz der nominalen Modellfrequenz belegt
+lediglich einen Peak. Die Abklingzeit stammt je Fall aus `validated_decay_time` an
+dieser Modellfrequenz mit der eigenen Impulsantwort.
+
+Ohne Peak gelten die Entscheidungen vom 08. und 18.12.2026
+
+- Das Minimum von `|cos(π n x / D)|` für den Quellabstand x auf der jeweiligen Achse
+  berücksichtigt beide Grenzen und innere Druckknoten der Maßspanne D. Bis einschließlich
+  0,12 erscheint der Hinweis „Quellkopplung gering“. Die Empfängerkopplung geht nicht ein.
+- Fehlende Quellposition oder Achsenspanne, fehlender auswertbarer Frequenzpunkt,
+  fehlende IR und ungültige Abklingzeit werden getrennt ausgewiesen. Bei solchen Lücken
+  bleibt der Fall „nicht beurteilbar“, ein zusätzlicher Kopplungshinweis bleibt sichtbar.
+- Andernfalls bleibt bei unauffälliger Kopplung „nicht beobachtet, Ursache offen“.
+  Die Bilanz zählt jeden Fall einmal. Kriterien 3 und 4 warten auf #56.
+
+Die bisherige Klassifikation mit Referenz-IR, die EQ-Vorschläge, Do-No-Harm und
+die Exportregeln bleiben unverändert. Die Eingabeprüfsumme umfasst auch die Geometrie.
+
 ### E. Subwoofer-Übergangs- & Delay-Optimierer (`KEF + Saxx DS 120 DSP`)
 - Aus zeitlich konsistenten Einzelmessungen (`L`, `R`, `Saxx` mit Timing-Referenz) berechnet eine vektorisierte `numpy`-Suche im Übergangsbereich (`50–120 Hz`) die komplexe Addition:
   `H_Gesamt(f, g, τ, p) = H_LR(f) + p * 10^(g/20) * H_Sub(f) * exp(-j * 2 * pi * f * τ)`

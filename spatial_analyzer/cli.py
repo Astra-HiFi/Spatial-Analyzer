@@ -101,6 +101,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON-Datei {Positions-ID: [x, y, z] in m} fuer die Pruefung der raeumlichen Abdeckung (#155)",
     )
     rew_import.add_argument(
+        "--modengeometrie",
+        help="JSON-Datei mit source_positions_m und dimension_ranges_m für die axiale Diagnose (#103)",
+    )
+    rew_import.add_argument(
         "--aba-zustand",
         choices=["B"],
         default=None,
@@ -162,6 +166,7 @@ def _run_import_rew(
     t_e0_db: float | None = None,
     mic_serial: str | None = None,
     coordinates_path: str | None = None,
+    geometry_path: str | None = None,
 ) -> int:
     from spatial_analyzer.rew_client import DEFAULT_BASE_URL, ReadOnlyRewClient, RewApiError
     from spatial_analyzer.rew_import import RewImportError, import_from_manifest, import_warnings
@@ -175,7 +180,17 @@ def _run_import_rew(
                 coordinates = json.loads(Path(coordinates_path).read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
                 raise RewImportError(f"Koordinatendatei nicht lesbar: {exc}") from exc
-        result = import_from_manifest(manifest, output, client, room_dims, aba_state, t_e0_db, mic_serial, coordinates)
+        geometry = None
+        if geometry_path:
+            try:
+                geometry = json.loads(Path(geometry_path).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise RewImportError(f"Modengeometrie nicht lesbar: {exc}") from exc
+            if not isinstance(geometry, dict):
+                raise RewImportError("Modengeometrie muss ein JSON-Objekt sein")
+        result = import_from_manifest(
+            manifest, output, client, room_dims, aba_state, t_e0_db, mic_serial, coordinates, geometry,
+        )
     except (RewImportError, RewApiError) as exc:
         print(f"Import nicht moeglich: {exc}")
         return 1
@@ -391,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "import-rew":
         return _run_import_rew(
             args.manifest, args.output, args.room, args.base_url, args.aba_zustand, args.t_e0, args.mic_seriennummer,
-            args.koordinaten,
+            args.koordinaten, args.modengeometrie,
         )
 
     if args.command == "timing-probe":

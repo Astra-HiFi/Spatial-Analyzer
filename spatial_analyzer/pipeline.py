@@ -7,6 +7,7 @@ Zwischenform, nicht auf echten Binaer-`.mdat`-Dateien:
 
 {
   "room_dimensions_m": [laenge, breite, hoehe],
+  "axial_geometry": {...} (optional, Quellpositionen und Maßspannen, #103),
   "positions": [
     {
       "id": "sofa_mitte",
@@ -56,6 +57,7 @@ import numpy as np
 
 from spatial_analyzer import spatial_coverage
 from spatial_analyzer.atomic_io import atomic_write_text, sha256_of
+from spatial_analyzer.axial_diagnosis import diagnose_axial
 from spatial_analyzer.averaging import align_spl, average_variant_b, energetic_mean_db, spread_metrics
 from spatial_analyzer.bass_resonance import (
     evaluate_decay_against_threshold,
@@ -984,6 +986,7 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         bass_eq_suspended=not BASS_MODE_EQ_ENABLED,
         decay_reference_id=reference_position["id"],
         decay_fits=decay_fits,
+        axial_diagnosis=diagnose_axial(positions, room, data.get("axial_geometry"), MODE_BAND_HZ),
         bass_findings_l=bass_findings_l,
         bass_findings_r=bass_findings_r,
         spatial_coverage={"l": coverage_l, "r": coverage_r, "hinweis": spatial_coverage.HINWEIS},

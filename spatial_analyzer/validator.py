@@ -24,6 +24,7 @@ from typing import Any
 
 from spatial_analyzer.grid import valid_coarse_phase_fraction
 from spatial_analyzer.spatial_coverage import valid_position_m
+from spatial_analyzer.axial_diagnosis import validate_geometry
 
 PLAUSIBLE_FREQ_RANGE_HZ = (1.0, 40000.0)
 PLAUSIBLE_SPL_RANGE_DB = (-20.0, 140.0)
@@ -333,6 +334,12 @@ def validate_input(data: Any) -> list[ValidationIssue]:
                     issues.append(ValidationIssue("error", "room_dimensions_m", "enthaelt NaN/Inf"))
                 elif any(d <= 0 for d in dims_f):
                     issues.append(ValidationIssue("error", "room_dimensions_m", "alle Werte muessen positiv sein"))
+
+    if "axial_geometry" in data:
+        try:
+            validate_geometry(data["axial_geometry"], room_dims)
+        except ValueError as exc:
+            issues.append(ValidationIssue("error", "axial_geometry", str(exc)))
 
     positions = data.get("positions")
     if positions is None:
