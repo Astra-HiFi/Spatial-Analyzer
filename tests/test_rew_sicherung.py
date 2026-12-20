@@ -253,6 +253,7 @@ def test_ohne_ir_http_mitschnitt_b156(monkeypatch, name, endpoint):
 
 @pytest.mark.parametrize("code,message", [(400, "other error"), (500, None),
                                           (400, f"uuid {UID} does not have an impulse response"),
+                                          (400, f"x uuid {UID} does not have an impulse response"),
                                           (400, "x at index 1 uuid other does not have an impulse response")])
 def test_kein_ir_ersatz_bei_anderem_fehler(http_setup, code, message):
     http_setup.liste = {"1": http_setup.meta}
