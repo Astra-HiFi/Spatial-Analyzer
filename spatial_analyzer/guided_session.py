@@ -278,7 +278,7 @@ def _bassdiagnose_profile() -> SessionProfile:
         "Saxx-Phase woertlich vom Display.",
         "KEF-Bassreflexrohr-Zustand stimmt mit --port-state ueberein.",
         "Windows: Audioverbesserungen AUS; REW-Ausgang mit 'EXCL:'; UMIK-1-Pegel 100 %, direkt am PC-USB-Port.",
-        "REW: Kalibrierdatei 7029991_90deg.txt, Mikrofon senkrecht nach oben, kein FDW/MTW, keine Glaettung.",
+        "REW: Kalibrierdatei passend zu Mikrofon und Ausrichtung prüfen, kein FDW/MTW, keine Glaettung.",
         "Nach dem ersten Sweep: REW-'Signal to noise' >= 40 dB, sonst Stoerquellen aus.",
         "Saxx-Mute vorher einmal ausprobieren (stumm und wieder an), Stand des Subsonic-Filters notieren.",
     )
@@ -789,7 +789,7 @@ START_CHECKLIST: tuple[str, ...] = (
     _DEFAULT_OUTPUT_HINT,
     "UMIK-1-Mikrofonpegel in Windows 100 % (alte Messungen liefen mit 52 %).",
     "UMIK-1 direkt am PC-USB-Port, kein Hub, keine Verlaengerung.",
-    "REW: Kalibrierdatei 7029991_90deg.txt, Mikrofon senkrecht nach oben.",
+    "REW: Kalibrierdatei passend zu Mikrofon und Ausrichtung prüfen.",
     "REW: Acoustic Timing Reference auf linken Hochtoener + 'Adjust clock with acoustic ref'.",
     "REW: kein FDW/MTW im IR-Fenster.",
     "Stabilitaetstest vorher gemacht? (Option --stabilitaetstest, Starter Option 8)",
@@ -1589,7 +1589,8 @@ class MetadataFinding:
 
 
 def check_rew_metadata(raw: dict[str, Any] | None, *, confirmed_mic: bool = False) -> list[MetadataFinding]:
-    """Prueft `sampleRate` (48 kHz) und `micCalPath` (UMIK-1 90°) getrennt.
+    """Prueft die Samplerate (48 kHz). Ohne bestätigte Kette gilt der alte
+    Dateinamen-Hinweis (UMIK-1 90°). Mit Bestätigung prüft mic.check_measurement.
     Meldet nur: fehlende oder widerspruechliche Angaben werden NIE ergaenzt.
     Der Timing-Status wird durch diese Pruefung nicht veraendert.
     Eingabe: Mapping (Dict) oder None. Jeder andere Typ wird mit TypeError abgewiesen."""
@@ -2952,6 +2953,7 @@ def run_guided_session(
         aba_a1_cache: dict[tuple[str, str | None], dict[str, np.ndarray]] = {}
         # Frühere Sweeps dürfen keine nachträgliche Bestätigung erhalten.
         legacy_mic = manifest.mic_calibration is None and bool(completed_keys)
+        mic_announced = False
         if legacy_mic and mic_cache is not None and not dry_run:
             print_fn("Altmanifest ohne Mikrofonbestätigung. Bisherige Kalibrierprüfung bleibt aktiv.")
 
@@ -3012,8 +3014,11 @@ def run_guided_session(
                         )
                         if first_confirmation:
                             manifest.write(manifest_path)
+                        if not mic_announced:
+                            print_fn(f"Mikrofonausrichtung {manifest.mic_calibration['orientation_deg']}°")
                             if manifest.mic_calibration["mode"] == "uncalibrated":
                                 print_fn(mic.LIMITS)
+                            mic_announced = True
                     except (OSError, ValueError) as exc:
                         print_fn(f"Pause vor dem Sweep: {exc}")
                         raise SessionInterrupted from exc
@@ -3625,7 +3630,7 @@ def main(argv: list[str] | None = None) -> int:
         run_id=run_id,
         rew_writer=None if args.no_rew_write else RewNotesWriter(base_url=args.base_url),
         ask_device_settings=not args.dry_run,
-        mic_cache=Path.home() / ".spatial_analyzer" / "mikrofon",
+        mic_cache=Path.home() / "Documents" / "Spatial-Kampagnen" / "Mikrofon",
         mic_angle=args.mic_ausrichtung,
         mic_reset=args.mic_neu,
         audio=AudioBeobachtung(Path(manifest_path), args.audio_sweep, args.audio_geraet) if args.audio_sweep else None,

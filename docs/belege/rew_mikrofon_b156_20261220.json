@@ -1,0 +1,34 @@
+{
+  "stand": "2026-12-20",
+  "rew": "5.40 Beta 156",
+  "quelle": "https://github.com/Klaus-ctrl-prog/Spatial-Analyzer/issues/279",
+  "befund_vor_korrektur": {
+    "pruefer": "Opus",
+    "commit": "ceefc7b",
+    "messungen": 14,
+    "art": "synthetisch, zweite REW-Instanz",
+    "abruf": "GET /measurements/{uuid}",
+    "parameter": {},
+    "belegtes_feld": {
+      "micCalPath": "No cal file"
+    },
+    "import_exitcode": 0
+  },
+  "eingang": {
+    "aufnahme": "docs/belege/rew_messkampagne_b156_20261220.json",
+    "sha256": "e3b281404e540a089d97c7e9aec22288895702c3b2bc1d672af93ca1fc83258b",
+    "abruf": "GET /audio/input-cal",
+    "parameter": {},
+    "antwort": {
+      "currentInputSelection": "Microphone Array (Intel® Smart Sound Technology for Digital Microphones) MICROPHONE (Hauptlautstärke)",
+      "separateCalFileForEachInput": false,
+      "inputDeviceIsCWeighted": false,
+      "calDataAllInputs": {
+        "calFilePath": "",
+        "dBFSAt94dBSPL": -22.9897,
+        "fullScaleSineVrms": 1.0
+      }
+    }
+  },
+  "grenze": "Messungsfeld aus Issue #279, keine vollständige Summary. Separater Eingangsmitschnitt. Nachtest des neuen Codes mit/ohne Datei und je Eingang noch offen."
+}

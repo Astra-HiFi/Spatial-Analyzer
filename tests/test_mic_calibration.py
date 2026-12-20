@@ -1,4 +1,5 @@
 """#279 – b156-Eingang mit gezielten Variationen, keine Live-Aussage über Varianten."""
+
 import json
 from pathlib import Path
 
@@ -10,7 +11,6 @@ from spatial_analyzer.compare import run_compare
 from spatial_analyzer.pipeline import run_pipeline
 from spatial_analyzer.rew_import import RewImportError, build_pipeline_input
 from tests.test_rew_import import FakeRewClient, _manifest, _lr_entries
-
 
 
 def recorded_chain():
@@ -87,6 +87,7 @@ def test_other_input_cannot_reuse_confirmation(tmp_path):
     with pytest.raises(ValueError, match="Messkette"):
         mic.check_measurement(rec, chain, {"micCalPath": "No cal file"})
 
+
 def imported(tmp_path, degree, path=None):
     chain = recorded_chain()
     client = FakeRewClient()
@@ -105,8 +106,11 @@ def test_uncalibrated_report_and_export(tmp_path):
     data = build_pipeline_input(manifest, client)
     prov = data["provenance"]
     assert prov["import_status"] == "EINGESCHRAENKT"
-    assert all(row["import_status"] == "EINGESCHRAENKT" and
-               any(mic.UNCALIBRATED in r for r in row["import_gruende"]) for row in prov["measurements"])
+    assert all(
+        row["import_status"] == "EINGESCHRAENKT"
+        and any(mic.UNCALIBRATED in r for r in row["import_gruende"])
+        for row in prov["measurements"]
+    )
     source = tmp_path / "input.json"
     source.write_text(json.dumps(data), encoding="utf8")
     out = tmp_path / "out"
@@ -116,6 +120,8 @@ def test_uncalibrated_report_and_export(tmp_path):
     assert (out / "NICHT_FREIGEGEBEN.txt").exists()
     report = json.loads((out / "report.json").read_text(encoding="utf8"))
     assert report["empfehlungen"]["freigabe_status"] == "INCONCLUSIVE"
+    compare = run_compare(out, out, tmp_path / "comparison")
+    assert any(mic.UNCALIBRATED in n for n in compare.notes)
     for export in out.glob("filter_export_*.json"):
         assert json.loads(export.read_text(encoding="utf8"))["approval"]["status"] == "BLOCKED"
 
@@ -128,7 +134,9 @@ def test_no_mixing_or_inferred_confirmation(tmp_path):
         build_pipeline_input(manifest, client)
     last["rew_provenance"]["mic_orientation_deg"] = 90
     meta = client.get_measurement_meta
-    client.get_measurement_meta = lambda uid: {**meta(uid), "micCalPath": "other.txt"} if uid == last["uuid"] else meta(uid)
+    client.get_measurement_meta = lambda uid: (
+        {**meta(uid), "micCalPath": "other.txt"} if uid == last["uuid"] else meta(uid)
+    )
     with pytest.raises(RewImportError, match="micCalPath"):
         build_pipeline_input(manifest, client)
     manifest["mic_calibration"]["confirmed"] = 1
@@ -146,9 +154,12 @@ def test_compare_calibration(tmp_path):
         source.write_text(json.dumps(data), encoding="utf8")
         outputs.append(tmp_path / f"out{i}")
         run_pipeline(source, outputs[-1])
-    assert not any("Mikrofon" in m for m in run_compare(outputs[0], outputs[0], tmp_path / "same").notes)
+    assert not any(
+        "Mikrofon" in m for m in run_compare(outputs[0], outputs[0], tmp_path / "same").notes
+    )
     run_compare(*outputs, tmp_path / "different")
     assert "Höhen" in (tmp_path / "different/compare_report.html").read_text(encoding="utf8")
+
 
 def test_session_saves_confirmation_before_first_sweep(tmp_path):
     from spatial_analyzer.guided_session import PROFILES, load_manifest
@@ -165,6 +176,75 @@ def test_session_saves_confirmation_before_first_sweep(tmp_path):
     assert not saved.entries
     with_file(chain, tmp_path / "mic.txt")
     messages = []
-    _run(PROFILES["wohnzimmer"], client, path, tmp_path, [], resume=saved, messages=messages, mic_cache=cache)
+    _run(
+        PROFILES["wohnzimmer"],
+        client,
+        path,
+        tmp_path,
+        [],
+        resume=saved,
+        messages=messages,
+        mic_cache=cache,
+    )
     assert any("Pause vor dem Sweep" in m and "im Lauf" in m for m in messages)
     assert not load_manifest(path).entries
+
+
+def test_session_records_confirmed_angle_on_measurement(tmp_path):
+    from spatial_analyzer.guided_session import PROFILES, load_manifest
+    from tests.test_guided_session import _run, _QcClient
+
+    chain = recorded_chain()
+    client = _QcClient(meta={"sampleRate": 48000.0, "micCalPath": "No cal file"})
+    client.get_chain_settings = lambda: chain
+    path = tmp_path / "m.json"
+    messages = []
+    _run(
+        PROFILES["wohnzimmer"],
+        client,
+        path,
+        tmp_path,
+        ["90", "OHNE", "", "", "q"],
+        messages=messages,
+        mic_cache=tmp_path / "cache",
+    )
+    saved = load_manifest(path)
+    assert saved.entries and saved.entries[0].rew_provenance["mic_orientation_deg"] == 90
+    assert any(mic.UNCALIBRATED in m for m in messages)
+
+
+def test_legacy_mixed_angles(tmp_path):
+    client = FakeRewClient()
+    entries = _lr_entries()
+    meta = client.get_measurement_meta
+    client.get_measurement_meta = lambda uid: (
+        {**meta(uid), "micCalPath": "7029991_0deg.txt"} if uid == entries[-1]["uuid"] else meta(uid)
+    )
+    with pytest.raises(RewImportError, match="0° und 90°"):
+        build_pipeline_input(_manifest(entries), client)
+
+
+def test_foreign_serial_stops_before_sweep(tmp_path):
+    chain = recorded_chain()
+    with_file(chain, tmp_path / "7029991_90deg.txt")
+    mic.confirm(chain, None, tmp_path, lambda _: "JA", print, 90)
+    other = tmp_path / "7031234_90deg.txt"
+    with_file(chain, other)
+    with pytest.raises(ValueError, match="Seriennummer geändert"):
+        mic.confirm(chain, None, tmp_path, pytest.fail, print)
+    other.write_text("SERNO: 7029991")
+    with pytest.raises(ValueError, match="widerspricht"):
+        mic.confirm(chain, None, tmp_path, pytest.fail, print, reset=True)
+
+
+def test_compare_distinguishes_missing_and_changed_file(tmp_path):
+    manifest, _ = imported(tmp_path, 0, tmp_path / "one.txt")
+    rec = manifest["mic_calibration"]
+
+    def key(record):
+        return mic.comparison_key({"provenance": {"input_provenance": {"mic_calibration": record}}})
+
+    assert key(rec) is not None
+    assert key(rec) != key({**rec, "file": "two.txt"})
+    assert key(rec) != key({**rec, "sha256": "f" * 64})
+    assert key(None) is None and key({**rec, "orientation_deg": False}) is None

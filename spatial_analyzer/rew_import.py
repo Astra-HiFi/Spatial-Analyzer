@@ -46,7 +46,6 @@ Abklinganalyse) und auf ein Fenster um t=0 begrenzt
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from datetime import datetime
@@ -522,15 +521,6 @@ def _check_metadata(
 # Messung, nicht nur fuer das L+R-Tripel. Schwellen aus bestehenden Projektregeln.
 # Relative Abweichung IR-Abtastrate gegen sampleRate, ab der die Daten nicht zu den Angaben passen.
 SAMPLE_RATE_REL_TOL = 1e-3
-_CAL_SERIAL_RE = re.compile(r"(\d{3})-?(\d{4})(?!\d)")
-
-
-def _cal_serial(mic_cal_path: Any) -> str | None:
-    """Seriennummer aus dem Dateinamen der Kalibrierdatei (miniDSP: 7-stellig, z. B. 7029991_90deg.txt)."""
-    if not isinstance(mic_cal_path, str):
-        return None
-    match = _CAL_SERIAL_RE.match(re.split(r"[\\/]", mic_cal_path)[-1])
-    return match.group(1) + match.group(2) if match else None
 
 
 def normalize_mic_serial(value: str | None) -> str | None:
@@ -542,30 +532,6 @@ def normalize_mic_serial(value: str | None) -> str | None:
     return digits
 
 
-_SERNO_RE = re.compile(r"SERNO:\s*(\d{3})-?(\d{4})(?!\d)", re.IGNORECASE)
-CAL_HEADER_MAX_BYTES = 4096
-
-
-def _cal_file_serial(mic_cal_path: Any) -> tuple[str | None, str | None]:
-    """Seriennummer aus dem INHALT der Kalibrierdatei (miniDSP-Kopfzeile
-    `"Sens Factor =...dB, SERNO: 7029991"`) und SHA-256 der Datei. (None, None), wenn
-    die Datei hier nicht lesbar ist (z. B. REW auf anderem Rechner)."""
-    if not isinstance(mic_cal_path, str) or not mic_cal_path.strip():
-        return None, None
-    path = Path(mic_cal_path)
-    # Nur absolute Pfade: ein relativer Pfad wuerde gegen das Arbeitsverzeichnis aufgeloest
-    # und koennte eine fremde Datei gleichen Namens treffen (REW und Import auf demselben Rechner).
-    if not path.is_absolute():
-        return None, None
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return None, None
-    # SERNO und Pruefsumme aus demselben Lesevorgang (keine Abweichung durch spaetere Aenderung).
-    match = _SERNO_RE.search(raw[:CAL_HEADER_MAX_BYTES].decode("latin-1"))
-    return (match.group(1) + match.group(2) if match else None), hashlib.sha256(raw).hexdigest()
-
-
 def _check_calibration_identity(
     meta: dict[str, Any], name: str, expected: str | None, warnings: list[str]
 ) -> dict[str, Any]:
@@ -574,8 +540,8 @@ def _check_calibration_identity(
     sperrt. Nur der Dateiname passt, Inhalt nicht lesbar: NICHT_VERIFIZIERBAR (Hinweis).
     Ohne erwartete Seriennummer: NICHT_GEPRUEFT (Hinweis einmal je Import)."""
     path = meta.get("micCalPath")
-    content_serial, digest = _cal_file_serial(path)
-    name_serial = _cal_serial(path)
+    content_serial, digest = mic.serial_and_hash(path)
+    name_serial = mic.serial_from_name(path)
     info: dict[str, Any] = {"cal_serial_inhalt": content_serial, "cal_serial_name": name_serial, "cal_sha256": digest}
     if expected is None:
         info["cal_identitaet"] = "NICHT_GEPRUEFT"
@@ -742,6 +708,7 @@ def build_pipeline_input(
     selected = _select_entries(manifest, aba_state)
     with_phase = timing_ok(manifest)
     positions: list[dict[str, Any]] = []
+    known_angles: set[int] = set()
     provenance_rows: list[dict[str, Any]] = []
     metadata_warnings: list[str] = []
     if expected_mic_serial is None and not without_cal:
@@ -771,6 +738,12 @@ def build_pipeline_input(
                     raise RewImportError(f"{name}: {exc}") from exc
             _check_metadata(meta, name, sample_rates, metadata_warnings, confirmed_mic=calibration is not None)
             assert meta is not None  # _check_metadata sperrt sonst
+            if calibration is None:
+                angle = mic.file_orientation(meta["micCalPath"])
+                if angle is not None:
+                    known_angles.add(angle)
+                if len(known_angles) > 1:
+                    raise RewImportError("Kalibrierdateien für 0° und 90° in derselben Messreihe")
             if without_cal:
                 metadata_warnings.append(f"{name}: {mic.LIMITS}")
                 cal_info = {"cal_identitaet": "OHNE_KALIBRIERUNG"}

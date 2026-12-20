@@ -254,6 +254,10 @@ def run_compare(
     after_report = _load_report(after_dir)
 
     notes: list[str] = []
+    for label, original in (("Vorher", before_report), ("Nachher", after_report)):
+        original_notes = original.get("notes")
+        if isinstance(original_notes, list) and mic.LIMITS in original_notes:
+            notes.append(f"{label}: {mic.LIMITS}")
     before_mic = mic.comparison_key(before_report)
     after_mic = mic.comparison_key(after_report)
     if before_mic is None or before_mic != after_mic:
