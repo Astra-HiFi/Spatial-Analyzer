@@ -33,6 +33,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from spatial_analyzer import mic_calibration as mic
+
 import numpy as np
 
 from spatial_analyzer.averaging import DEFAULT_ALIGN_BAND_HZ, energetic_mean_db
@@ -252,6 +254,11 @@ def run_compare(
     after_report = _load_report(after_dir)
 
     notes: list[str] = []
+    before_mic = mic.comparison_key(before_report)
+    after_mic = mic.comparison_key(after_report)
+    if before_mic is None or before_mic != after_mic:
+        notes.append("Mikrofonausrichtung oder Kalibrierdatei verschieden oder nicht belegt. "
+                     "Unterschiede in den Höhen können vom Mikrofon kommen.")
 
     deltas: dict[str, CurveDelta | None] = {"l": None, "r": None}
     for channel in ("l", "r"):

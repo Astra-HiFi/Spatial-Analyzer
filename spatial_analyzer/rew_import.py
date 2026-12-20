@@ -53,6 +53,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from spatial_analyzer import mic_calibration as mic
+
 import numpy as np
 
 from spatial_analyzer.atomic_io import atomic_write_text
@@ -485,7 +487,8 @@ BLOCKING_METADATA_FINDINGS = {
 
 
 def _check_metadata(
-    meta: dict[str, Any] | None, name: str, sample_rates: dict[float, str], warnings: list[str]
+    meta: dict[str, Any] | None, name: str, sample_rates: dict[float, str], warnings: list[str],
+    *, confirmed_mic: bool = False,
 ) -> None:
     """Prueft Kalibrierung und Samplerate einer Messung beim Import erneut
     (gegen den aktuellen REW-Stand, nicht nur das Manifest). Sperrt bei
@@ -500,7 +503,7 @@ def _check_metadata(
             f"{name}: REW-Metadaten nicht abrufbar - Kalibrierung und Samplerate nicht pruefbar; "
             "REW pruefen und Import wiederholen"
         )
-    for finding in check_rew_metadata(meta):
+    for finding in check_rew_metadata(meta, confirmed_mic=confirmed_mic):
         if (finding.field, finding.problem) in BLOCKING_METADATA_FINDINGS:
             raise RewImportError(f"{name}: {finding.message}")
         warnings.append(f"{name}: Metadaten {finding.field}: {finding.message}")
@@ -727,12 +730,21 @@ def build_pipeline_input(
     `expected_mic_serial`: Seriennummer des verwendeten Mikrofons (7 Ziffern); ohne
     Angabe wird die Kalibrierdatei nicht dem Mikrofon zugeordnet (Hinweis, #153)."""
     expected_mic_serial = normalize_mic_serial(expected_mic_serial)
+    calibration = manifest.get("mic_calibration")
+    if "mic_calibration" in manifest:
+        try:
+            mic.validate(calibration)
+        except ValueError as exc:
+            raise RewImportError(str(exc)) from exc
+    without_cal = calibration is not None and calibration["mode"] == "uncalibrated"
+    if without_cal and expected_mic_serial is not None:
+        raise RewImportError("Seriennummer erwartet, aber Messreihe ohne Mikrofonkalibrierung")
     selected = _select_entries(manifest, aba_state)
     with_phase = timing_ok(manifest)
     positions: list[dict[str, Any]] = []
     provenance_rows: list[dict[str, Any]] = []
     metadata_warnings: list[str] = []
-    if expected_mic_serial is None:
+    if expected_mic_serial is None and not without_cal:
         metadata_warnings.append(
             "Kalibrierdatei nicht gegen die Mikrofon-Seriennummer geprueft (--mic-seriennummer fehlt)"
         )
@@ -748,9 +760,22 @@ def build_pipeline_input(
             name = str(entry.get("measurement_name") or f"{source_id}_{channel}")
             n_before = len(metadata_warnings)
             meta = _measurement_meta(client, entry["uuid"])
-            _check_metadata(meta, name, sample_rates, metadata_warnings)
+            if calibration is not None:
+                try:
+                    recorded = entry.get("rew_provenance")
+                    angle = recorded.get("mic_orientation_deg") if isinstance(recorded, dict) else None
+                    if type(angle) is not int or angle != calibration["orientation_deg"]:
+                        raise ValueError("Mikrofonausrichtung fehlt oder wechselt innerhalb der Reihe")
+                    mic.check_measurement(calibration, entry.get("rew_chain"), meta)
+                except ValueError as exc:
+                    raise RewImportError(f"{name}: {exc}") from exc
+            _check_metadata(meta, name, sample_rates, metadata_warnings, confirmed_mic=calibration is not None)
             assert meta is not None  # _check_metadata sperrt sonst
-            cal_info = _check_calibration_identity(meta, name, expected_mic_serial, metadata_warnings)
+            if without_cal:
+                metadata_warnings.append(f"{name}: {mic.LIMITS}")
+                cal_info = {"cal_identitaet": "OHNE_KALIBRIERUNG"}
+            else:
+                cal_info = _check_calibration_identity(meta, name, expected_mic_serial, metadata_warnings)
             assignment = _check_assignment(meta, entry, name, metadata_warnings)
             used_entries.append((name, entry))
             try:
@@ -815,7 +840,7 @@ def build_pipeline_input(
     global_reasons: list[str] = []
     if integrity["status"] != INTEGRITY_UNCHANGED:
         global_reasons.append(f"Manifest-Integritaet {integrity['status']}: {integrity['grund']}")
-    if expected_mic_serial is None:
+    if expected_mic_serial is None and not without_cal:
         global_reasons.append("Kalibrierdatei nicht gegen die Mikrofon-Seriennummer geprueft")
     global_reasons += [w for w in state_warnings if w.startswith("Zustand zwischen")]
     metadata_warnings += [r for r in global_reasons if r.startswith("Manifest-Integritaet")]
@@ -848,6 +873,7 @@ def build_pipeline_input(
             "manifest_integritaet": integrity,
             "import_status": import_status,
             "mic_serial_expected": expected_mic_serial,
+            **({"mic_calibration": calibration} if calibration else {}),
         },
     }
     if room_dimensions_m is not None:

@@ -53,6 +53,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from spatial_analyzer import mic_calibration as mic
+
 import numpy as np
 
 from spatial_analyzer import spatial_coverage
@@ -642,6 +644,13 @@ def run_pipeline(input_path: str | Path, output_dir: str | Path) -> Report:
         room = RoomModel(length_m=room_dims[0], width_m=room_dims[1], height_m=room_dims[2])
 
     notes: list[str] = []
+    source = data.get("provenance")
+    calibration = source.get("mic_calibration") if isinstance(source, dict) else None
+    if calibration is not None:
+        mic.validate(calibration)
+        notes.append(f"Mikrofonausrichtung {calibration['orientation_deg']}°")
+        if calibration["mode"] == "uncalibrated":
+            notes.append(mic.LIMITS)
     if room is None:
         # Befund #36: ohne Raummasse keine Zuordnung zu berechneten Raummoden.
         notes.append(
