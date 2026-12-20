@@ -1614,7 +1614,8 @@ def check_rew_metadata(raw: dict[str, Any] | None) -> list[MetadataFinding]:
         )
 
     cal = raw.get("micCalPath")
-    if cal is None or (isinstance(cal, str) and not cal.strip()):
+    # REW 5.40 b156 liefert ohne Kalibrierung den Platzhalter aus #279.
+    if cal is None or (isinstance(cal, str) and cal.strip() in ("", "No cal file")):
         findings.append(
             MetadataFinding("micCalPath", "fehlend", "micCalPath fehlt - keine Mikrofonkalibrierung dokumentiert")
         )

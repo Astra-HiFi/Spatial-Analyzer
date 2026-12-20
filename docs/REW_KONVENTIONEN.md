@@ -58,6 +58,7 @@ Ein Eintrag gilt nur für die genannte Version. Nach einem REW-Update ist jeder 
 | Verhalten | Version | Beleg |
 |---|---|---|
 | `PUT /measurements/{uuid}` mit `title`: Titel kommt exakt zurück (60 Zeichen, Umlaute). Keine Kürzung über die API | b156 | `umbenennen` |
+| GET `/measurements/{uuid}` ohne Parameter: `micCalPath` kann bei fehlender Mikrofonkalibrierung den Text `No cal file` enthalten. Weitere Sprachvarianten sind offen. | b156 | [#279, 14 künstliche Messungen](https://github.com/Klaus-ctrl-prog/Spatial-Analyzer/issues/279) |
 | Nie eine vollständige Summary zurück-PUTten: neue Kalibrierpfade laden die Datei. Feldname `micCalPath` (nicht `micCalFilePath`) | b154 | Memory rew-api-provenance |
 | `Save all` [Pfad] über `/measurements/command` antwortet synchron (200), `Load` [Pfad] asynchron (202). Rundweg bitgenau inklusive UUID, IR, Fenster, FR und Notizen | b156 | `sicherung_mdat` |
 | `Load` fügt hinzu und ersetzt nicht. Dieselbe Datei zweimal geladen ergibt Messungen mit gleicher UUID. Laden deshalb nur in eine leere Sitzung | b156 | `sicherung_mdat.doppelladen` |
