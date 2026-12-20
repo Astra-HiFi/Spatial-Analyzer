@@ -1,4 +1,7 @@
-"""Bestätigung der Mikrofonkalibrierung aus dem bereits gelesenen REW-Eingang (#279)."""
+"""Bestätigung der Mikrofonkalibrierung aus dem bereits gelesenen REW-Eingang (#279).
+
+Siehe docs/SPECIFICATION.md, Abschnitt „Mikrofonkalibrierung und Ausrichtung“.
+"""
 
 from __future__ import annotations
 
