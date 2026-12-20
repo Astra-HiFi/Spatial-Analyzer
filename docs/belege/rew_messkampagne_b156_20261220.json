@@ -1,0 +1,170 @@
+{
+  "zeit": "2026-12-20T09:04:01.768127+00:00",
+  "basis": "c19be0c0e4e9189cb6cc425ed1674fa20324f11e",
+  "python": "3.12.10",
+  "version": "5.40 Beta 156 API 0.9.9",
+  "zugriff": "ReadOnlyRewClient, 127.0.0.1:4735, GET je Pfad ohne Parameter, zwei identische JSON-Durchlaeufe, keine Schreibzugriffe",
+  "grenze": "Leere Sitzung, Java, Laptop. Keine Messungsdaten, kein Schreibverhalten. /doc.json nicht im Client freigegeben, kein neuer Schnittstellenvergleich.",
+  "antworten": {
+    "/version": {
+      "message": "5.40 Beta 156 API 0.9.9"
+    },
+    "/audio/samplerate": {
+      "value": 48000.0,
+      "unit": "Hz"
+    },
+    "/audio/java/output-device": {
+      "device": "Speakers (Realtek(R) Audio)"
+    },
+    "/audio/java/input-device": {
+      "device": "Microphone Array (Intel® Smart Sound Technology for Digital Microphones)"
+    },
+    "/audio/input-cal": {
+      "currentInputSelection": "Microphone Array (Intel® Smart Sound Technology for Digital Microphones) MICROPHONE (Hauptlautstärke)",
+      "separateCalFileForEachInput": false,
+      "inputDeviceIsCWeighted": false,
+      "calDataAllInputs": {
+        "calFilePath": "",
+        "dBFSAt94dBSPL": -22.9897,
+        "fullScaleSineVrms": 1.0
+      }
+    },
+    "/measure/level": {
+      "value": -12.0,
+      "unit": "dBFS"
+    },
+    "/measure/protection-options": {
+      "splLimitAbort": true,
+      "clippingAbort": true,
+      "dBSPLLimit": 85,
+      "warnForLowLevels": true,
+      "warnForHighDistortion": true,
+      "warnForLowSNR": true
+    },
+    "/measure/sweep/configuration": {
+      "startFrequency": 0,
+      "endFrequency": 20000,
+      "length": "256k",
+      "fillSilenceWithDither": false
+    },
+    "/measure/timing/reference": "Acoustic",
+    "/measure/number-of-repetitions": 1,
+    "/measure/sweep/repetitions": 1,
+    "/measure/measurement-mode": "Single",
+    "/measure/playback-mode": "From REW",
+    "/measure/start-delay": 0,
+    "/audio/java/output-channel": {
+      "channel": "L+R"
+    },
+    "/audio/driver": {
+      "driver": "Java"
+    },
+    "/audio/output-cal": {
+      "currentOutputSelection": "Speakers (Realtek(R) Audio) SPEAKER",
+      "calData": {
+        "calFilePath": "",
+        "sampleRate": {
+          "value": 48000.0,
+          "unit": "Hz"
+        }
+      }
+    },
+    "/audio/configuration": {
+      "treat32Bitas24Bit": false
+    },
+    "/measure/play-dither-before-sweep": true,
+    "/measure/capture-noise-floor": true,
+    "/measure/preserve-relative-timing": true,
+    "/measure/between-measurements-delay": 0,
+    "/measure/sequential-channels": {
+      "channels": []
+    },
+    "/measure/invert-second-output": false,
+    "/measure/use-lfe-end-frequency": false,
+    "/measure/lfe-minus-10-db": false,
+    "/measure/align-individual-measurements": false,
+    "/measure/vector-average-individual-measurements": false,
+    "/measure/no-overall-average": false,
+    "/measure/use-group-averages": true,
+    "/measure/average-umikx-modules": false,
+    "/measure/timing/offset": 0.0,
+    "/measure/timing/reference/looback-cal/merge": false,
+    "/audio/java/ref-output-channel": {
+      "channel": "L"
+    },
+    "/measure/timing/reference/acoustic/trim": 0.0,
+    "/audio/java/format": {
+      "inputBits": 16,
+      "outputBits": 16
+    },
+    "/audio/input-distortion-compensation-polynomial": {
+      "compensations": {
+        "2": {
+          "polyCoefficients": [
+            1.0
+          ],
+          "polyPhases": [
+            0.0
+          ]
+        }
+      }
+    },
+    "/audio/output-distortion-compensation-polynomial": {
+      "compensations": {
+        "48000": {
+          "polyCoefficients": [
+            1.0
+          ],
+          "polyPhases": [
+            0.0
+          ]
+        }
+      }
+    },
+    "/audio/java/input-channel": {
+      "channel": 2
+    },
+    "/application/errors": [],
+    "/application/warnings": [],
+    "/measurements": {},
+    "/eq/default-equaliser": {
+      "manufacturer": "Generic",
+      "model": "Generic"
+    },
+    "/eq/default-target-settings": {
+      "shape": "Driver",
+      "bassManagementSlopedBPerOctave": 12,
+      "bassManagementCutoffHz": 80,
+      "lowFreqSlopedBPerOctave": 12,
+      "lowFreqCutoffHz": 10,
+      "lowPassCrossoverType": "L-R2",
+      "highPassCrossoverType": "L-R2",
+      "lowPassCutoffHz": 1000,
+      "highPassCutoffHz": 100
+    },
+    "/eq/default-target-level": 75.0,
+    "/eq/default-room-curve-settings": {
+      "addRoomCurve": true,
+      "lowFreqRiseStartHz": 200,
+      "lowFreqRiseEndHz": 20,
+      "lowFreqRiseSlopedBPerOctave": 1.0,
+      "highFreqFallStartHz": 1000,
+      "highFreqFallSlopedBPerOctave": 0.5
+    },
+    "/eq/match-target-settings": {
+      "startFrequency": 20,
+      "endFrequency": 100,
+      "individualMaxBoostdB": 9,
+      "overallMaxBoostdB": 0,
+      "flatnessTargetdB": 3,
+      "allowNarrowFiltersBelow200Hz": false,
+      "varyQAbove200Hz": false,
+      "allowLowShelf": false,
+      "lowShelfMin": -6,
+      "lowShelfMax": 6,
+      "allowHighShelf": false,
+      "highShelfMin": -6,
+      "highShelfMax": 6
+    }
+  }
+}

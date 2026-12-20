@@ -116,12 +116,12 @@ def test_fremde_aenderung_vor_erster_sicherung():
 def test_messkampagne_bietet_bei_stopp_keinen_handgriff_an(monkeypatch):
     from spatial_analyzer import messkampagne as mk
     from spatial_analyzer.rew_workspace import RewSchreibstopp
-    from tests.test_messkampagne import FakeRew as Kampagne
+    from tests.test_messkampagne import mit_schreibprofil_b154
 
     def verweigert(*args, **kwargs):
         raise RewSchreibstopp("Schreibstopp")
 
-    with RewWorkspace(Kampagne()) as ws:
+    with RewWorkspace(mit_schreibprofil_b154()) as ws:
         monkeypatch.setattr(ws, "setze", verweigert)
         punkte = mk.sollzustand("Lautsprecher B", "Mic X", None, schutz_db=85, messgrenze_db=110)
         with pytest.raises(RewSchreibstopp):

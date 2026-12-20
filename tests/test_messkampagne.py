@@ -1,69 +1,104 @@
+import hashlib
+import json
+from copy import deepcopy
+from pathlib import Path
+
 import pytest
 
 from spatial_analyzer.messkampagne import sollzustand, vorbereiten
 from spatial_analyzer.rew_workspace import RewWorkspace
 
 
+# E1: Alle Basisantworten sind GETs ohne Parameter. Pfad = Schlüssel in
+# "antworten", REW 5.40 Beta 156, API 0.9.9. Git-Zeilenenden normalisieren.
+BELEG = Path(__file__).parents[1] / "docs/belege/rew_messkampagne_b156_20261220.json"
+SHA256_LF = "34f38fe096ee494e39aed79a5760af1e5b08fefac69686fea29292bc61eccad3"
+
+
 class FakeRew:
     def __init__(self):
-        self.s = {
-            "/version": {"message": "5.40 Beta 154 API 0.9.9"},
-            "/audio/samplerate": {"value": 44100.0, "unit": "Hz"},
-            "/audio/java/output-device": {"device": "Lautsprecher A"},
-            "/audio/java/input-device": {"device": "Mic X"},
-            "/audio/input-cal": {"calDataAllInputs": {"calFilePath": ""}, "inputDeviceIsCWeighted": False, "separateCalFileForEachInput": False},
-            "/measure/level": {"value": -6.0, "unit": "dBFS"},
-            "/measure/protection-options": {"splLimitAbort": True, "clippingAbort": True, "dBSPLLimit": 90, "warnForLowLevels": True, "warnForHighDistortion": True, "warnForLowSNR": True},
-            "/measure/sweep/configuration": {"startFrequency": 0, "endFrequency": 20000, "length": "256k", "fillSilenceWithDither": False},
-            "/measure/timing/reference": "Acoustic",
-            "/measure/number-of-repetitions": 1,
-            "/measure/sweep/repetitions": 1,
-            "/measure/measurement-mode": "Single",
-            "/measure/playback-mode": "From REW",
-            "/measure/start-delay": 0,
-                        "/audio/java/output-channel": {"channel": "L+R"},
-            "/audio/driver": {"driver": "Java"},
-            "/audio/output-cal": {"calData": {"calFilePath": ""}},
-            "/audio/configuration": {"treat32Bitas24Bit": False},
-            "/measure/play-dither-before-sweep": True,
-            "/measure/capture-noise-floor": True,
-            "/measure/preserve-relative-timing": True,
-            "/measure/between-measurements-delay": 0,
-            "/measure/sequential-channels": {"channels": []},
-            "/measure/invert-second-output": False,
-            "/measure/use-lfe-end-frequency": False,
-            "/measure/lfe-minus-10-db": False,
-            "/measure/align-individual-measurements": False,
-            "/measure/vector-average-individual-measurements": False,
-            "/measure/no-overall-average": False,
-            "/measure/use-group-averages": True,
-            "/measure/average-umikx-modules": False,
-            "/measure/timing/offset": 0.0,
-            "/measure/timing/reference/looback-cal/merge": False,
-            "/audio/java/ref-output-channel": {"channel": "L"},
-            "/measure/timing/reference/acoustic/trim": 0.0,
-            "/audio/java/format": {"inputBits": 16, "outputBits": 16},
-            "/audio/input-distortion-compensation-polynomial": {"compensations": {"2": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
-            "/audio/output-distortion-compensation-polynomial": {"compensations": {"48000": {"polyCoefficients": [1.0], "polyPhases": [0.0]}}},
-            "/audio/java/input-channel": {"channel": 2},
-        }
+        daten = BELEG.read_bytes().replace(b"\r\n", b"\n")
+        assert hashlib.sha256(daten).hexdigest() == SHA256_LF
+        self.s = json.loads(daten)["antworten"]
+        self.aufrufe = []
         self.gesperrt = {p for p in self.s if p.startswith("/measure/")}
 
     def __call__(self, method, path, body):
-        if path in ("/application/warnings", "/application/errors"):
-            return []
-        if path == "/measurements":
-            return {}
+        self.aufrufe.append((method, path))
         if method == "GET":
-            return self.s.get(path)
+            return deepcopy(self.s[path])
+        # Simulierte Schreibversuche der Szenarien, kein Teil der GET-Aufnahme.
         if path in self.gesperrt:
             raise RuntimeError("HTTP 401")
-        self.s[path] = body
+        self.s[path] = deepcopy(body)
         return None
 
 
-def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
+def _testgeraete():
     rew = FakeRew()
+    rew.s["/audio/java/output-device"]["device"] = "Lautsprecher A"
+    rew.s["/audio/java/input-device"]["device"] = "Mic X"
+    return rew
+
+
+def mit_schreibprofil_b154():
+    """Nur Profiltest mit simulierten Abweichungen, keine b154-Aufnahme.
+
+    Nur das ältere Profil erlaubt den Schreibweg für Rate und Ausgang.
+    Version aus docs/belege/rew_get_live_20261219.json, restliche GET-Basis b156.
+    """
+    rew = _testgeraete()
+    alt = BELEG.with_name("rew_get_live_20261219.json").read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(alt).hexdigest() == "6ed55d86098ced7ef28e0aaa905eafd900f333e48012deec2412820009b49922"
+    rew.s["/version"]["message"] = json.loads(alt)["rew_version"]
+    rew.s["/audio/samplerate"]["value"] = 44100.0
+    rew.s["/measure/level"]["value"] = -6.0
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 90
+    return rew
+
+
+def test_b156_aufgezeichneter_zustand_ist_ohne_handgriffe_bereit():
+    rew = FakeRew()
+    assert rew("GET", "/version", None)["message"] == "5.40 Beta 156 API 0.9.9"
+    punkte = sollzustand("Speakers (Realtek(R) Audio)",
+                        "Microphone Array (Intel® Smart Sound Technology for Digital Microphones)",
+                        None, schutz_db=85, messgrenze_db=110)
+    assert {p.pfad for p in punkte} <= rew.s.keys()
+    with RewWorkspace(rew, warte_s=0) as ws:
+        v = vorbereiten(ws, punkte, eingabe=lambda text: pytest.fail(text))
+        assert v.bereit and all(e.status == "ok" for e in v.ergebnisse)
+    assert set(rew.aufrufe) == {("GET", pfad) for pfad in rew.s}
+
+
+@pytest.mark.parametrize("pfad,feld", [
+    ("/audio/input-cal", "currentInputSelection"),
+    ("/audio/output-cal", "currentOutputSelection"),
+])
+def test_get_liefert_unabhaengige_kalibrierantworten(pfad, feld):
+    rew = FakeRew()
+    antwort = rew("GET", pfad, None)
+    assert antwort[feld]
+    antwort.clear()
+    assert rew("GET", pfad, None)[feld]
+
+
+def test_b156_abweichende_rate_und_ausgang_nur_per_handgriff():
+    rew = _testgeraete()
+    rew.s["/audio/samplerate"]["value"] = 44100.0
+    punkte = sollzustand("Lautsprecher B", "Mic X", None, schutz_db=85, messgrenze_db=110)
+    with RewWorkspace(rew, warte_s=0) as ws:
+        v = vorbereiten(ws, punkte, eingabe=lambda _: "", ausgabe=lambda _: None, max_versuche=1)
+        assert not v.bereit
+        assert {e.name for e in v.ergebnisse if e.status == "offen"} == {
+            "Abtastrate 48 kHz", "Ausgang Lautsprecher B",
+        }
+        assert rew.s["/audio/samplerate"]["value"] == 44100.0
+        assert rew.s["/audio/java/output-device"]["device"] == "Lautsprecher A"
+    assert all(method == "GET" for method, _ in rew.aufrufe)
+
+
+def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
+    rew = mit_schreibprofil_b154()
     angesagt = []
 
     def eingabe(_):  # Mensch fuehrt den zuletzt angesagten Handgriff aus
@@ -89,7 +124,9 @@ def test_setzt_belegtes_und_sagt_handgriffe_an_dann_wiederherstellen():
 
 
 def test_offen_wenn_handgriff_nicht_erfolgt():
-    rew = FakeRew()
+    rew = _testgeraete()
+    rew.s["/measure/level"]["value"] = -6.0
+    rew.s["/measure/protection-options"]["dBSPLLimit"] = 90
     with RewWorkspace(rew, warte_s=0) as ws:
         v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
                         ausgabe=lambda _: None, max_versuche=2)
@@ -98,10 +135,7 @@ def test_offen_wenn_handgriff_nicht_erfolgt():
 
 
 def _fake_mit_liste():
-    rew = FakeRew()
-    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
-    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
-    rew.s["/audio/samplerate"] = {"value": 48000.0, "unit": "Hz"}
+    rew = _testgeraete()
     rew.liste = {}
 
     def call(method, path, body, _alt=rew.__call__):
@@ -224,9 +258,7 @@ def test_fehlversuche_werden_entfernt_nur_gute_bleiben():
 
 
 def test_ohne_timing_referenz_nicht_bereit():
-    rew = FakeRew()
-    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
-    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    rew = _testgeraete()
     rew.s["/measure/timing/reference"] = "None"
     with RewWorkspace(rew, warte_s=0) as ws:
         v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
@@ -237,9 +269,7 @@ def test_ohne_timing_referenz_nicht_bereit():
 
 def test_verzerrungskompensation_muss_neutral_sein_und_checkliste_wird_protokolliert():
     from spatial_analyzer.messkampagne import windows_checkliste
-    rew = FakeRew()
-    rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
-    rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
+    rew = _testgeraete()
     rew.s["/audio/input-distortion-compensation-polynomial"] = {"compensations": {"2": {"polyCoefficients": [1.0, 0.01], "polyPhases": [0.0, 0.0]}}}
     with RewWorkspace(rew, warte_s=0) as ws:
         v = vorbereiten(ws, sollzustand("Lautsprecher A", "Mic X", None, schutz_db=85, messgrenze_db=110), eingabe=lambda _: "",
@@ -339,7 +369,7 @@ def test_strg_c_ohne_traceback(monkeypatch, capsys):
 
 def test_strg_c_im_arbeitsbereich_setzt_zurueck_und_meldet_belegt():
     from spatial_analyzer.messkampagne import abbruch_meldung
-    rew = FakeRew()
+    rew = mit_schreibprofil_b154()
     rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
     rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
     vorher = rew.s["/audio/samplerate"]
@@ -514,9 +544,9 @@ def test_rew_erreichbar_folgt_keiner_weiterleitung(allow_test_server):
 # --- Generalprobe 19.12.2026 an REW b156 (docs/belege/generalprobe_b156_20261219.json)
 
 def _rew_mit_eingangswahl():
-    rew = FakeRew()
-    # b156 liefert in /audio/input-cal zusaetzlich die aktuelle Eingangswahl (live 19.12.2026)
-    rew.s["/audio/input-cal"] = {"currentInputSelection": "Standardgerät Standardeingang", **rew.s["/audio/input-cal"]}
+    # Der Vergleich während des Zurücksetzens erfordert einen vorherigen Schreibschritt.
+    rew = mit_schreibprofil_b154()
+    rew.s["/audio/input-cal"]["currentInputSelection"] = "Standardgerät Standardeingang"
     rew.s["/measure/protection-options"]["dBSPLLimit"] = 85
     rew.s["/measure/level"] = {"value": -12.0, "unit": "dBFS"}
     return rew
