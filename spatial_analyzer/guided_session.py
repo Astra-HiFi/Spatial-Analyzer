@@ -92,6 +92,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from spatial_analyzer.session_audio import AudioBeobachtung, pruefe_eintrag
 from spatial_analyzer.sweep_plan import SWEEP_TEST as _SWEEP_TEST
 from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.rew_client import (
@@ -1778,6 +1779,7 @@ class SessionManifestEntry:
     # erfasst (aeltere Manifeste, Skip). Zaehlt nur innerhalb eines Laufs: Verwerfen
     # vor einer Pause (q) und spaeterem --resume ist nicht enthalten.
     discarded_attempts: int | None = None
+    audio: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -2115,6 +2117,12 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         for key in ("rew_chain", "rew_provenance"):
             if key in entry:
                 dict_or_none(where + key, entry[key])
+        if entry.get("audio") is not None:
+            dict_or_none(where + "audio", entry["audio"])
+            try:
+                pruefe_eintrag(entry["audio"])
+            except ValueError as exc:
+                bad(where + "audio", str(exc))
         if "discarded_attempts" in entry:
             value = entry["discarded_attempts"]
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
@@ -2160,6 +2168,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
             rew_chain=e.get("rew_chain"),
             rew_provenance=e.get("rew_provenance"),
             discarded_attempts=e.get("discarded_attempts"),
+            audio=e.get("audio"),
         )
         for e in data.get("entries", [])
     ]
@@ -2598,6 +2607,7 @@ def run_guided_session(
     rew_writer: Any = None,
     ask_device_settings: bool = False,
     device_dir: str | Path | None = None,
+    audio: AudioBeobachtung | None = None,
 ) -> SessionManifest:
     """Führt eine komplette geführte Session über alle Positionen des
     Profils aus (oder bis `[q]` gedrückt wird) und schreibt dabei laufend
@@ -2635,6 +2645,8 @@ def run_guided_session(
                 f"(erhalten: use_aba={use_aba}, port_state={port_state!r})"
             )
     plan = build_plan(profile, use_aba, block_spec)
+    if audio is not None and (dry_run or profile.name != "wohnzimmer"):
+        raise ValueError("Audiobeobachtung nur bei realer Wohnzimmer-Session")
 
     if resume_manifest is not None and resume_manifest.is_legacy:
         # Legacy: das Vorgaenger-Manifest bleibt unangetastet; die Fortsetzung
@@ -2766,6 +2778,37 @@ def run_guided_session(
             print_fn(f"Setup-Notiz: {manifest.setup_notes}")
         print_start_checklist(print_fn, profile.start_checklist or None)
 
+        def audio_abschluss(*, nachholen: bool = False) -> None:
+            if audio is None:
+                return
+            offen: dict[tuple[str, str], list[dict[str, Any]]] = {}
+            for eintrag in manifest.entries:
+                d = eintrag.audio
+                if d is None or eintrag.status != "completed":
+                    continue
+                if "astra" not in d or (nachholen and d["astra"] == {"urteil": "ausstehend"}):
+                    offen.setdefault((eintrag.position_id, d.get("auftrag", "")), []).append(d)
+            for (pos, _), daten in offen.items():
+                try:
+                    audio.position(pos, daten, input_fn, print_fn)
+                except (OSError, ValueError, EOFError) as exc:
+                    print_fn(f"Audioprüfung pausiert: {exc}")
+                    raise SessionInterrupted from exc
+                manifest.write(manifest_path)
+
+        if audio is not None:
+            # Offene Aufträge vor dem Umstellen auf P01 klären. Referenzmessungen
+            # müssen schon in der regulären UUID-Ausgangsliste enthalten sein.
+            audio_abschluss(nachholen=True)
+            if any((s.position_id, s.channel, s.aba_state) not in completed_keys for s in plan):
+                try:
+                    audio.vorbereiten(input_fn, print_fn)
+                except SessionInterrupted:
+                    raise
+                except Exception as exc:
+                    print_fn(f"Audiovorbereitung fehlgeschlagen: {exc}")
+                    raise SessionInterrupted from exc
+
         # Bereits aus dem Manifest bekannte UUIDs zusaetzlich zur frischen
         # REW-Abfrage beruecksichtigen (robust, falls eine fruehere Messung aus
         # der REW-Liste verschwunden sein sollte - sie bleibt dann trotzdem als
@@ -2776,6 +2819,9 @@ def run_guided_session(
                 known_uuids |= {m.uuid for m in client.list_measurements()}
             except RewApiError as exc:
                 print_fn(f"WARNUNG: REW-API nicht erreichbar ({exc}) - IDs werden nicht automatisch erkannt.")
+                if audio is not None:
+                    print_fn("Referenzmessungen nicht sicher abgrenzbar. Pause.")
+                    raise SessionInterrupted from exc
         # Ausgangsstand der REW-Meldungen: nur danach neu auftretende werden gemeldet.
         seen_messages: set[str] | None = None if dry_run else read_rew_message_keys(client)
         choose_fn = None if dry_run else make_rew_selection_chooser(client, input_fn, print_fn)
@@ -2787,10 +2833,14 @@ def run_guided_session(
         # ausgelassen statt eine Pruefung ohne Datengrundlage vorzutaeuschen.
         aba_a1_cache: dict[str, dict[str, np.ndarray]] = {}
 
+        letzte_position = None
         for step in plan:
             key = (step.position_id, step.channel, step.aba_state)
             if key in completed_keys:
                 continue
+            if letzte_position != step.position_id:
+                audio_abschluss()
+                letzte_position = step.position_id
 
             name = build_measurement_name(profile, step.position_id, step.channel, step.aba_state)
             print_fn(f"\n=== {name} ===")
@@ -2831,7 +2881,18 @@ def run_guided_session(
                     if profile.name in ("wohnzimmer", "sweep-vorabtest") and kef_host and not dry_run
                     else None
                 )
-                action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
+                beobachtung = None
+                if audio is None:
+                    action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
+                else:
+                    try:
+                        action, beobachtung = audio.aufnehmen(lambda: prompt_user_action(input_fn, print_fn), print_fn)
+                        beobachtung["messung"] = name
+                    except SessionInterrupted:
+                        raise
+                    except Exception as exc:
+                        print_fn(f"Audioaufnahme fehlgeschlagen, Schritt nicht übernommen: {exc}")
+                        raise SessionInterrupted from exc
                 if dry_run:
                     print_fn("(--dry-run: Bestaetigung wird simuliert)")
 
@@ -3057,14 +3118,18 @@ def run_guided_session(
                         rew_chain=rew_chain,
                         rew_provenance=rew_provenance,
                         discarded_attempts=discarded,
+                        audio=beobachtung,
                     )
                 )
                 manifest.write(manifest_path)
 
+        audio_abschluss()
         manifest.write(manifest_path)
         return manifest
     except SessionInterrupted:
         manifest.write(manifest_path)
+        if audio is not None:
+            print_fn("Für Audiobeobachtung beim Fortsetzen --audio-sweep und --audio-geraet erneut angeben.")
         print_resume_hint(manifest_path, print_fn, profile.name)
         return manifest
     finally:
@@ -3207,12 +3272,18 @@ def build_parser() -> argparse.ArgumentParser:
         default="session_notes",
         help="Verzeichnis fuer die Notes-Textbloecke (.txt; Kopie der in REW eingetragenen Notes)",
     )
+    parser.add_argument("--audio-sweep", type=Path, help="Audiobeobachtung mit dem gespielten Prüfsweep (WAV, mono, 48 kHz)")
+    parser.add_argument("--audio-geraet", type=int, help="Eingangsindex für den parallelen Mitschnitt (sounddevice)")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if (args.audio_sweep is None) != (args.audio_geraet is None):
+        parser.error("--audio-sweep und --audio-geraet nur zusammen verwenden")
+    if args.audio_sweep is not None and (args.dry_run or args.stabilitaetstest or args.audio_geraet < 0):
+        parser.error("Audiobeobachtung erfordert eine echte Sitzung und einen gültigen Eingangsindex")
     from . import rew_client
     print(f"REW-Modul: {rew_client.__file__}")
     try:
@@ -3319,6 +3390,11 @@ def main(argv: list[str] | None = None) -> int:
     if use_aba and profile_name != "wohnzimmer":
         parser.error("--aba ist derzeit nur fuer --profile wohnzimmer spezifiziert")
 
+    if args.audio_sweep is not None and profile_name != "wohnzimmer":
+        parser.error("Audiobeobachtung nur für wohnzimmer")
+    if args.audio_sweep is None and resume_manifest and any(e.audio for e in resume_manifest.entries):
+        print("Hinweis: Fortsetzung ohne Audiobeobachtung. Offene Astra-Urteile bleiben offen.")
+
     # Pflicht-Betriebszustand. Eine gespeicherte Session gibt ihn vor; CLI-Werte
     # duerfen ihn nur bestaetigen, nicht ueberschreiben.
     stored_state = None if resume_manifest is None or resume_manifest.is_legacy else _operating_from_dict(
@@ -3370,6 +3446,7 @@ def main(argv: list[str] | None = None) -> int:
         run_id=run_id,
         rew_writer=None if args.no_rew_write else RewNotesWriter(base_url=args.base_url),
         ask_device_settings=not args.dry_run,
+        audio=AudioBeobachtung(Path(manifest_path), args.audio_sweep, args.audio_geraet) if args.audio_sweep else None,
         device_dir=None if args.no_device_files else (args.device_dir or Path(manifest_path).parent / "Geraete"),
     )
     print(f"Manifest geschrieben nach: {manifest_path} ({len(manifest.entries)} Eintraege)")

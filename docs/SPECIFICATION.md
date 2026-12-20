@@ -192,6 +192,41 @@
   aus. Ohne Ruhe-Referenz ≥ 9 s oder mit weniger als 3 Referenz-Sweeps wird O1 gar nicht gebaut.
 - **Widersprechen sich O1 und Astra**, wird der Sweep wiederholt und der Widerspruch protokolliert.
 
+#### Audiobeobachtung in der geführten Sitzung (#147)
+
+Bis zum erneuten A0-a mit UMIK und echtem REW-Sweep läuft die Einbindung ausschließlich im Modus
+`beobachten`. Die oben beschriebenen Wiederholungsentscheidungen sind noch nicht aktiv. Auch ein Widerspruch
+verändert weder die Übernahme noch die Freigabe. Die bestehenden Prüfungen der Sitzung bleiben wirksam.
+
+1. Für `wohnzimmer` die bisherigen CLI-Argumente von `python -m spatial_analyzer.guided_session` um
+   `--audio-sweep <Prüfsweep.wav> --audio-geraet <Eingangsindex>` ergänzen. Der Messrechner braucht
+   `sounddevice` im Shared-Modus. Ohne diese Argumente bleibt das Mikrofon für die Begleitaufnahme aus.
+   Der Modus ist im Trockenlauf und beim Stabilitätstest gesperrt.
+2. Den tatsächlich gespielten logarithmischen Sweep (20 Hz bis 20 kHz, mono, 48 kHz) bereitstellen.
+   Dateiformat, Abtastrate und Signal werden geprüft, der Frequenzverlauf und die Übereinstimmung mit REW
+   müssen am Gerät bestätigt werden. Den Eingangsnamen prüfen. Erst nach geprüftem Pegelplan, SPL- und
+   Clipping-Abbruch mit `ja` bestätigen. Mindestens 10 s Ruhe aufnehmen, dann am P01 drei Referenzmessungen
+   links manuell starten. Jeweils auf die Aufforderung warten und erst nach dem Sweep Enter drücken.
+   Die Referenzen liegen vor dem anfänglichen Abruf der REW-Messungsliste. Bei fehlender Referenz,
+   unzureichendem Vor- oder Nachlauf oder fehlendem Ausgangsstand pausiert die Sitzung.
+3. Beim Messplan erst nach „Mitschnitt läuft“ messen. Jeder Versuch hat einen eigenen Empfänger und eine
+   eigene WAV mit JSON-Protokoll unter `<Manifeststamm>_audio/<Gruppe>/`. O1 prüft die Live-Stücke.
+   Nur übernommene Versuche erhalten einen optionalen Eintrag `entries[].audio` im V2-Manifest.
+4. Vor dem Positionswechsel und nach der letzten Position das Mikrofon stehen lassen. Astra den angezeigten
+   lokalen Ordner `Astra/<Auftrag>/` mit den WAV-Kopien geben. Die Übergabe erfolgt von Hand.
+   Für jede WAV genau eine Zeile in `A0_URTEILE_ASTRA.csv` (UTF-8, A0-a-Format) ablegen.
+
+   ```text
+   datei;urteil;art;start_s;ende_s;sicherheit;bemerkung
+   ```
+
+   Enter prüft die CSV und die WAV-Prüfsummen. Eine unvollständige, doppelte oder fremde Antwort wird
+   abgelehnt. `s` protokolliert eine ausstehende Antwort, `q` pausiert. Das Manifest enthält die Wartezeit
+   je Auftrag in Sekunden (derselbe Wert je zugehörigem Sweep, nur einmal je Auftrag zählen), beide Urteile,
+   den CSV-Hash und den Widerspruch zwischen sauber und gestört. Nicht beurteilbare Aufnahmen bleiben so markiert.
+5. Bei `--resume` beide Audioargumente erneut angeben. Offene Positionen zuerst abschließen, danach für
+   verbleibende Messungen eine neue Referenzreihe aufnehmen. Ohne Audioargumente erfolgt keine Nachprüfung.
+
 ### G. Offene Punkte (als GitHub-Issues im neuen Repo anlegen)
 1. Lesende Prüfung der REW-API-Metadaten auf aktive FDW-/Window-Kennzeichnung.
 2. Kalibrierung des Reflexions-Schwellenwerts (`ETC`) anhand realer Wohnzimmer-Messdaten.

@@ -1,0 +1,144 @@
+"""Lokaler Audiozweig ohne REW-Attrappe und ohne Mikrofon."""
+
+import hashlib
+from uuid import uuid4
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+from spatial_analyzer import guided_session as gs
+from spatial_analyzer import session_audio as sa
+from tests.test_o1 import FS, REFS, SW, Quelle, aufnahme
+
+HEAD = ";".join(sa.SPALTEN) + "\n"
+
+
+@pytest.mark.parametrize("rows", [
+    "", "b.wav;sauber;;;;hoch;", "a.wav;sauber;;;;hoch;\na.wav;sauber;;;;hoch;",
+    "a.wav;stoerung;Rascheln;nan;2;hoch;", "a.wav;stoerung;Brummen;0;8;hoch;",
+    "a.wav;sauber;Klopfen;1;2;mittel;", "a.wav;nicht_beurteilbar;;;;;",
+    "a.wav;stoerung;Sonstiges;1;1;hoch;", "a.wav;sauber;;;;hoch;;",
+])
+def test_csv_fremd_unvollstaendig_oder_widerspruechlich(rows):
+    with pytest.raises(ValueError):
+        sa.lese_urteile((HEAD + rows).encode(), {"a.wav": 7.5})
+
+
+def test_csv_nicht_beurteilbar():
+    raw = HEAD + "a.wav;nicht_beurteilbar;;;;;Überlauf"
+    assert sa.lese_urteile(raw.encode(), {"a.wav": 1})["a.wav"]["bemerkung"] == "Überlauf"
+
+
+class Reihe:
+    name = "Audio-Test"
+
+    def __init__(self, *daten):
+        self.daten = iter(daten)
+
+    def start(self, cb):
+        Quelle(next(self.daten)).start(cb)
+
+    def stop(self):
+        pass
+
+
+def setup_audio(tmp_path, monkeypatch, *daten):
+    signal = tmp_path / "signal.wav"
+    sf.write(signal, SW, FS, subtype="FLOAT")
+    quelle = Reihe(*daten)
+    monkeypatch.setattr(sa.time, "sleep", lambda s: None)
+    return sa.AudioBeobachtung(tmp_path / "m.json", signal, 2, quelle=lambda: quelle)
+
+
+def test_audio_uebernimmt_nur_bestaetigten_versuch(tmp_path, monkeypatch):
+    ruhe = np.random.default_rng(42).normal(0, 0.001, 10 * FS)
+    audio = setup_audio(tmp_path, monkeypatch, ruhe, *REFS, aufnahme(21), aufnahme(20))
+    audio.vorbereiten(lambda _: "ja", print)
+    _, erst = audio.aufnehmen(lambda: gs.UserAction.REPEAT, print)
+    aktion, d = audio.aufnehmen(lambda: gs.UserAction.CONFIRM, print)
+    assert aktion == gs.UserAction.CONFIRM and d["o1"]["urteil"] == "sauber"
+    d["messung"] = "P01_L"
+
+    def antwort(_):
+        ziel = audio.root / "Astra" / d["auftrag"]
+        assert [p.name for p in ziel.iterdir()] == [d["datei"]]
+        assert erst["datei"] != d["datei"]
+        (ziel / "A0_URTEILE_ASTRA.csv").write_text(
+            HEAD + d["datei"] + ";stoerung;Aussetzer;1;2;hoch;", encoding="utf-8")
+        return ""
+
+    audio.position("P01", [d], antwort, print)
+    assert d["widerspruch"] and d["astra"]["art"] == "Aussetzer" and d["wartezeit_s"] >= 0
+
+
+@pytest.mark.parametrize("kurz", [True, False])
+def test_referenzen_mit_zu_wenig_ruhe_oder_fehlendem_sweep(tmp_path, monkeypatch, kurz):
+    ruhe = np.full(10 * FS - int(kurz), 0.001)
+    audio = setup_audio(tmp_path, monkeypatch, ruhe, REFS[0], np.zeros(8 * FS))
+    with pytest.raises(ValueError, match="10 s Ruhe" if kurz else "P01_L_2"):
+        audio.vorbereiten(lambda _: "ja", print)
+    assert audio.live is None
+
+
+def test_offene_position_pause_und_fortsetzung(tmp_path, monkeypatch):
+    audio = setup_audio(tmp_path, monkeypatch)
+    audio.ordner.mkdir(parents=True)
+    name = uuid4().hex + ".wav"
+    pfad = audio.ordner / name
+    sf.write(pfad, REFS[0], FS, subtype="PCM_24")
+    d = dict(datei=name, gruppe=audio.gruppe, sha256=hashlib.sha256(pfad.read_bytes()).hexdigest(),
+             dauer_s=len(REFS[0])/FS, o1={"urteil": "sauber"}, messung="P01_L", modus="beobachten")
+    m = gs.SessionManifest("wohnzimmer", False, "heute", run_id="lauf",
+                           timing_qc=gs.determine_timing_qc(legacy=False).to_dict())
+    m.add(gs.SessionManifestEntry("P01_L", "P01", "L", None, "id", "ok", [], None, None, "", "heute", audio=d))
+    path = tmp_path / "m.json"
+
+    def fortsetzen(manifest, antwort):
+        gs.run_guided_session(gs.PROFILES["wohnzimmer"], use_aba=False, client=object(),
+                              manifest_path=path, notes_dir=tmp_path, kef_host=None, dry_run=False,
+                              resume_manifest=manifest, input_fn=antwort, audio=audio)
+        return gs.load_manifest(path)
+
+    pause = fortsetzen(m, lambda _: "q")
+    offen = pause.entries[0].audio
+    assert "astra" not in offen
+    fehlt = fortsetzen(pause, lambda _: "s" if "CSV" in _ else "q")
+    assert fehlt.entries[0].audio["astra"]["urteil"] == "ausstehend"
+    ziel = audio.root / "Astra" / offen["auftrag"]
+    (ziel / "A0_URTEILE_ASTRA.csv").write_text(HEAD + name + ";sauber;;;;hoch;", encoding="utf-8")
+    # Nach der Antwort bei der Vorbereitung für die nächste Reihe pausieren.
+    audio = setup_audio(tmp_path, monkeypatch)
+    antworten = iter(["", "q"])
+    fertig = fortsetzen(fehlt, lambda _: next(antworten))
+    assert fertig.entries[0].audio["astra"]["urteil"] == "sauber"
+    assert fertig.entries[0].audio["wartezeit_s"] >= offen["wartezeit_s"]
+    assert fertig.entries[0].status == "completed"
+    fertig.entries[0].audio["datei"] = "../fremd.wav"
+    fertig.write(path)
+    with pytest.raises(gs.ManifestReadError):
+        gs.load_manifest(path)
+
+
+def test_audio_nie_im_dry_run():
+    with pytest.raises(SystemExit):
+        gs.main(["--dry-run", "--audio-sweep", "s.wav", "--audio-geraet", "1"])
+
+
+def test_ohne_bestaetigten_schutz_keine_aufnahme(tmp_path, monkeypatch):
+    audio = setup_audio(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="nicht bestätigt"):
+        audio.vorbereiten(lambda _: "", print)
+    assert not list(audio.ordner.glob("*.wav"))
+
+
+def test_fremde_oder_geaenderte_wav_kein_urteil(tmp_path, monkeypatch):
+    audio = setup_audio(tmp_path, monkeypatch)
+    audio.ordner.mkdir(parents=True)
+    name = uuid4().hex + ".wav"
+    d = dict(datei=name, gruppe=audio.gruppe, sha256="1" * 64, dauer_s=7.5,
+             o1={"urteil": "sauber"}, messung="P01_L", modus="beobachten")
+    (audio.ordner / name).write_bytes(b"veraendert")
+    with pytest.raises(ValueError, match="Originalaufnahme"):
+        audio.position("P01", [d], lambda _: "", print)
+    assert "astra" not in d
