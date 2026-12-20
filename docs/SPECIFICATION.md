@@ -335,6 +335,41 @@ Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein 
 5. Schreibe vollständige Unit- und Regressionstests für alle Module von Phase 1, prüfe die CI und melde den Abschluss von Phase 1 zur Freigabe.
 
 
+### Mikrofonkalibrierung und Ausrichtung (#279)
+
+Die geführte CLI prüft vor jedem Sweep die vorhandene REW-Messkette. Beim
+ersten Einsatz den Dateinamen und ggf. die Seriennummer mit dem Mikrofon
+abgleichen. Die Ausrichtung angeben (0° zum Lautsprecher, 90° nach oben)
+und mit `JA` bestätigen. Der Dateiname allein beweist die Ausrichtung nicht.
+Eindeutige Kennungen wie `_90deg` müssen zur Bestätigung passen. Eine
+Datei ohne Kennung erfordert die manuelle Zuordnung. Die physische Lage
+und die Seriennummer des angeschlossenen Mikrofons bleiben Nutzerangaben.
+
+Die Bestätigung liegt je Treiber, Eingang, Kanal und Abtastrate lokal unter
+`~/Documents/Spatial-Kampagnen/Mikrofon/`. Eine neue Reihe kann mit
+`--mic-ausrichtung 0` bzw. `--mic-ausrichtung 90` die Richtung vorgeben.
+Bei Änderung erneut bestätigen. Bei Wechsel der Seriennummer oder zwischen
+mit und ohne Datei anhalten und nach Prüfung mit `--mic-neu` eine neue
+Reihe starten. Bei Fortsetzung gilt immer die ursprüngliche Bestätigung.
+Alte Manifeste mit abgeschlossenen Messungen behalten ihre bisherigen
+Prüfungen. Eine nachträgliche Bestätigung für diese Messungen ist ausgeschlossen.
+
+Ist keine Datei geladen, pausiert die CLI bei leerer Antwort. Nur ausdrücklich
+`OHNE` erlaubt eine unkalibrierte Diagnose. Der Import verlangt dann für jede
+Messung dieselbe bestätigte Kette, Ausrichtung und `micCalPath` gleich
+`No cal file`. Fehlende Metadaten genügen nicht. Das optionale V2-Feld
+`mic_calibration` enthält Eingangs- und Pfadfingerabdruck, Dateiname,
+Datei-SHA-256, Modus, Bestätigung, ggf. Seriennummer und Ausrichtung.
+Je Eintrag steht die Ausrichtung in `rew_provenance.mic_orientation_deg`.
+Der Datei-Hash erfasst den lokalen Stand, nicht den internen REW-Speicher.
+
+Ohne Kalibrierung bleiben Modenfrequenzen und Abklingzeiten nutzbar.
+Absoluter Klangverlauf, Zielkurve, Höhen und Tiefbasspegel sind nicht
+belastbar. Status je Messung und insgesamt `EINGESCHRAENKT`, keine
+Filterfreigabe. Der Vergleich warnt bei verschiedener oder unbelegter
+Ausrichtung oder Datei. Für Vorher/Nachher dasselbe Mikrofon am selben
+Ort verwenden. Die Prüfung der übrigen Startbedingungen folgt in #278.
+
 ### Pegelplan der Messkampagne ab 18.12.2026
 
 Eine persönliche feste dB-Obergrenze entfällt. Die Schutzgrenze ist kein Zielpegel.

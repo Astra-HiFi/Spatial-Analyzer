@@ -416,16 +416,19 @@ class TestImportMetadataCheck:
         assert rc == 0
         assert "Hinweis: P01_L: Metadaten sampleRate" in capsys.readouterr().out
 
-    def test_cli_reports_blocked_import(self, tmp_path, capsys, monkeypatch):
+    @pytest.mark.parametrize("cal", [None, "No cal file"])
+    def test_cli_reports_blocked_import(self, tmp_path, capsys, monkeypatch, cal):
+        # REW 5.40 b156 ohne Kalibrierung, siehe #279.
         client = FakeRewClient()
-        client.mic_cal_path = None
+        client.mic_cal_path = cal
         monkeypatch.setattr("spatial_analyzer.rew_client.ReadOnlyRewClient", lambda **kw: client)
         manifest_path = tmp_path / "m.json"
         manifest_path.write_text(json.dumps(_manifest(_lr_entries())), encoding="utf-8")
         out = tmp_path / "x.json"
         rc = cli.main(["import-rew", str(manifest_path), str(out)])
         assert rc == 1
-        assert "Import nicht moeglich" in capsys.readouterr().out
+        message = capsys.readouterr().out
+        assert "Import nicht moeglich" in message and "micCalPath" in message
         assert not out.exists()
 
     def test_other_umik_model_is_only_a_warning(self):
