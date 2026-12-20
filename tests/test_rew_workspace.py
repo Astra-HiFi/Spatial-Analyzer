@@ -1,4 +1,6 @@
 import base64
+import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -6,6 +8,9 @@ import pytest
 from spatial_analyzer.rew_client import RewOhneIR
 from spatial_analyzer.rew_workspace import RewStepError, RewWorkspace
 from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfileError, load_profile
+
+BELEG = Path(__file__).parents[1] / "docs/belege/rew_rohdaten_b156_20261219.json"
+RMS = json.loads(BELEG.read_bytes())["rms_average"]
 
 
 class FakeRew:
@@ -57,11 +62,15 @@ class FakeRew:
         if method == "GET" and path.startswith("/measurements/") and path.split("/")[2] in self.fr:
             uid = path.split("/")[2]
             if path.endswith(("/impulse-response?normalised=false", "/ir-windows")):
-                raise RewOhneIR(f"HTTP 400: uuid {uid} does not have an impulse response")
+                # b156 rms_average.ohne_ir, beide Endpunkte nach dem HTTP-Transport.
+                index, meta = next((i, m) for i, m in self.messungen.items() if m["uuid"] == uid)
+                raise RewOhneIR(
+                    f"HTTP 400: {meta['title']} at index {index} uuid {uid} does not have an impulse response"
+                )
             if path.endswith("/frequency-response?smoothing=None"):
                 return self.fr[uid]
         if method == "GET" and path.endswith("/impulse-response?normalised=false"):
-            # Wie das echte REW (live b156, 19.12.2026): Einheit "percent", Werte float32(h) * 100.
+            # BELEG: ir_rueckweg, Einheit "percent", Werte float32(h) * 100.
             ir = self.ir[path.split("/")[2]]
             h = np.frombuffer(base64.b64decode(ir["data"]), ">f4")
             return {**ir, "unit": "percent",
@@ -70,15 +79,19 @@ class FakeRew:
             uuid = path.rsplit("/", 1)[1]
             self.messungen = {k: v for k, v in self.messungen.items() if v["uuid"] != uuid}
             return None
-        if path == "/measurements/process-measurements":
+        if method == "POST" and path == "/measurements/process-measurements":
+            assert body["processName"] == "RMS average"
             self.n += 1
-            self.messungen[str(self.n)] = {"uuid": f"u{self.n}", "title": body["processName"]}
-            if body["processName"] == "RMS average":
-                self.fr[f"u{self.n}"] = {"startFreq": 20, "freqStep": 1, "smoothing": "None",
-                                        "magnitude": base64.b64encode(np.ones(3, ">f4").tobytes()).decode()}
-            self.result = {"processName": f"{body['processName']} ID 17", "message": "Completed",
-                           "results": {str(self.n): {}}}
-            return {"message": "Started ID 17"}
+            # b156 rms_average: Prozess und Raster aus dem Mitschnitt. Die Pegel
+            # dienen nur der Identitätsprüfung, keine Simulation der Mittelung.
+            uid = f"u{self.n}"
+            start, step, count = RMS["vergleich"]["mittel_raster"]
+            self.fr[uid] = {"startFreq": start, "freqStep": step, "smoothing": "None", "unit": "SPL",
+                            "magnitude": base64.b64encode(np.ones(count, ">f4").tobytes()).decode()}
+            entry = {**RMS["results"]["4"], "UUID": uid}
+            self.messungen[str(self.n)] = {"uuid": uid, "title": entry["New measurement"]}
+            self.result = {**RMS["process_result"], "results": {str(self.n): entry}}
+            return json.loads(RMS["post"][1])
         if method == "POST" and path.endswith("/command") and "/measurements/" in path:
             if body["command"] == "Smooth" and getattr(self, "fehler_beim_glaetten", False):
                 self.errors.append({"title": "x", "message": "kaputt"})
@@ -93,7 +106,12 @@ class FakeRew:
                 ir = self.ir.get(path.split("/")[2])
                 if ir is not None:
                     n = len(base64.b64decode(ir["data"])) // 4
-                    grenze = (n - 1) / ir["sampleRate"] * 1000 - wert.get("refTimems", 0.0)
+                    # REW_KONVENTIONEN, Fenster: Bezug auf ein ganzes Sample runden.
+                    fs = ir["sampleRate"]
+                    if "refTimems" in wert:
+                        sample = round(wert["refTimems"] * fs / 1000)
+                        wert = {**wert, "refTimems": sample * 1000 / fs}
+                    grenze = (n - 1) / fs * 1000 - wert.get("refTimems", 0.0)
                     wert = {**wert, "rightWindowWidthms": min(wert["rightWindowWidthms"], grenze)}
             self.settings[path] = wert
             return None
@@ -103,6 +121,32 @@ class FakeRew:
 
 
 H = np.r_[np.zeros(10), 1.0, 0.5, np.zeros(100)]
+
+
+@pytest.mark.parametrize("endpoint", ["impulse-response?normalised=false", "ir-windows"])
+def test_rms_ohne_ir_wie_b156(endpoint):
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil(), warte_s=0) as ws:
+        u = ws.import_ir("Sonde", H, 48000)
+        uid = ws.prozess(["fremd-1", u], "RMS average")
+        with pytest.raises(RewOhneIR) as error:
+            rew("GET", f"/measurements/{uid}/{endpoint}", None)
+        # Nach dem Umbenennen müssen Titel, aktueller Index und UUID zusammenpassen.
+        title = rew.messungen["3"]["title"]
+        assert str(error.value) == f"HTTP 400: {title} at index 3 uuid {uid} does not have an impulse response"
+        assert rew.result["results"]["3"] == {"New measurement": "RMS-Mittelwert 1", "UUID": uid}
+
+
+def test_fenster_rundet_referenz_vor_begrenzung():
+    rew = FakeRew()
+    with RewWorkspace(rew, profil=_testprofil()) as ws:
+        uid = ws.import_ir("Sonde", H, 48000)
+        path = f"/measurements/{uid}/ir-windows"
+        fenster = rew("GET", path, None)
+        rew("POST", path, {**fenster, "refTimems": 10.8 / 48, "rightWindowWidthms": 100})
+        gelesen = rew("GET", path, None)
+        assert gelesen["refTimems"] == pytest.approx(11 / 48)
+        assert gelesen["rightWindowWidthms"] == pytest.approx((len(H) - 1 - 11) / 48)
 
 
 def _testprofil():
@@ -212,7 +256,7 @@ def test_eigene_messungen_tragen_kennung_auch_abgeleitete():
         m = ws.prozess([u], "RMS average")
         titel = {x["uuid"]: x["title"] for x in rew.messungen.values()}
         assert titel[u] == "[SPATIAL T1] Sonde"
-        assert titel[m] == "[SPATIAL T1] RMS average"
+        assert titel[m] == "[SPATIAL T1] RMS-Mittelwert 1"
         assert titel["fremd-1"] == "Nutzer"
 
 
@@ -328,7 +372,7 @@ def test_ableitung_ohne_eindeutige_zuordnung(abweichung):
             if abweichung == "alt":
                 rew.result["processName"] = "RMS average ID 16"
             elif abweichung == "fremder_prozess":
-                rew.result["processName"] = "Anderer Prozess ID 17"
+                rew.result["processName"] = RMS["process_result"]["processName"].replace("RMS average", "Anderer Prozess")
             elif abweichung == "mehrere":
                 rew.result["results"]["3"] = {}
             else:

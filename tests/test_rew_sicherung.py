@@ -36,6 +36,7 @@ def http_setup(monkeypatch, tmp_path):
     zustand.ir = None
     zustand.fr = {"startFreq": 20.0, "freqStep": 0.5, "magnitude": _b64([80, 81, 82]),
                   "phase": _b64([0, 1, 2]), "smoothing": "None", "unit": "dB SPL"}
+    # LIVE.rms_average.ohne_ir.fr, angepasst an Titel, Index und UUID dieser Sitzung.
     zustand.fehler = (400, f"P01_L at index 1 uuid {UID} does not have an impulse response")
 
     def request(method, url, **kw):
@@ -223,7 +224,35 @@ def test_ohne_ir_sichern_und_phase_pruefen(http_setup, log):
     assert http_setup.posts == ["Save all"]
 
 
+@pytest.mark.parametrize("name", ["RMS-Mittelwert 1", "fr"])
+@pytest.mark.parametrize("endpoint", ["impulse-response?normalised=false", "ir-windows"])
+def test_ohne_ir_http_mitschnitt_b156(monkeypatch, name, endpoint):
+    antwort = LIVE["rms_average"]["ohne_ir"][name]
+    # Der Fenstermitschnitt des RMS-Mittels endet nach dem schließenden
+    # Anführungszeichen. Nur den mit der vollständigen IR-Antwort identischen
+    # Teil verwenden, keine abgeschnittene Antwort als gültiges JSON behandeln.
+    assert antwort["ir_kurz"].startswith(antwort["fenster"])
+    message = json.loads(antwort["ir_kurz"])["message"]
+    uid = message.split(" uuid ")[1].split()[0]
+    status = antwort["fenster_status" if endpoint == "ir-windows" else "ir_status"]
+    transport = http_transport(BASE)
+    path = f"/measurements/{uid}/{endpoint}"
+
+    def request(method, url, **kwargs):
+        assert method == "GET"
+        if url == BASE + "/version":
+            return SimpleNamespace(status_code=200, json=lambda: {"message": LIVE["rew_version"]})
+        assert url == BASE + path
+        return SimpleNamespace(status_code=status, json=lambda: json.loads(antwort["ir_kurz"]))
+
+    monkeypatch.setattr(transport.session, "request", request)
+    with pytest.raises(rc.RewOhneIR) as error:
+        transport("GET", path)
+    assert str(error.value) == f"HTTP 400: {message}"
+
+
 @pytest.mark.parametrize("code,message", [(400, "other error"), (500, None),
+                                          (400, f"uuid {UID} does not have an impulse response"),
                                           (400, "x at index 1 uuid other does not have an impulse response")])
 def test_kein_ir_ersatz_bei_anderem_fehler(http_setup, code, message):
     http_setup.liste = {"1": http_setup.meta}

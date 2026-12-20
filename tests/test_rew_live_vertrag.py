@@ -4,7 +4,7 @@ Prüft die Annahmen, die Attrappen und Code über REW treffen, am echten Program
 Läuft nur mit `SPATIAL_REW_LIVE=<basis-url>` (z. B. http://127.0.0.1:4735), sonst übersprungen
 (CI). Aufruf: `SPATIAL_REW_LIVE=http://127.0.0.1:4735 pytest -m live -q`.
 
-Schreibt nur über `RewWorkspace`: eine synthetische IR mit Präfix `[SPATIAL …]`, danach gelöscht.
+Schreibt nur über `RewWorkspace`: synthetische IRs und ihr RMS-Mittel mit Präfix `[SPATIAL …]`, danach gelöscht.
 Kein Ton, keine Anwendermessung wird geändert. Pflicht bei jedem REW-Update und vor dem Merge
 eines PRs, der einen REW-Weg ändert; Ergebnis als Live-Beleg mit REW-Version und Commit festhalten.
 """
@@ -26,7 +26,7 @@ if not BASIS:
     pytest.skip("SPATIAL_REW_LIVE nicht gesetzt (Live-Vertragstest nur am laufenden REW)",
                 allow_module_level=True)
 
-from spatial_analyzer.rew_client import ReadOnlyRewClient  # noqa: E402
+from spatial_analyzer.rew_client import ReadOnlyRewClient, RewOhneIR  # noqa: E402
 from spatial_analyzer.rew_schnittstelle import BEFEHLSLISTEN, pruefe_stand  # noqa: E402
 from spatial_analyzer.rew_workspace import RewWorkspace, http_transport  # noqa: E402
 from spatial_analyzer.tool_profile import profil_fuer_version  # noqa: E402
@@ -125,3 +125,20 @@ def test_fr_ungeglaettet_gleich_fft(import_ergebnis) -> None:
 
 def test_aufraeumen_vollstaendig(import_ergebnis) -> None:
     assert import_ergebnis["nachher"] == import_ergebnis["vorher"]
+
+
+def test_rms_mittel_ohne_ir(client: ReadOnlyRewClient) -> None:
+    """b156, rew_rohdaten_b156_20261219.json → rms_average.ohne_ir."""
+    vorher = {m.uuid for m in client.list_measurements()}
+    transport = http_transport(BASIS)
+    with RewWorkspace(transport, lauf="live-rms") as ws:
+        h = _ir()
+        a = ws.import_ir("A", h, FS)
+        b = ws.import_ir("B", h * 0.5, FS)
+        mittel = ws.prozess([a, b], "RMS average")
+        for endpoint in ("impulse-response?normalised=false", "ir-windows"):
+            assert transport("GET", f"/measurements/{a}/{endpoint}")
+            with pytest.raises(RewOhneIR):
+                transport("GET", f"/measurements/{mittel}/{endpoint}")
+        assert len(client.get_frequency_response(mittel)["spl_db"]) > 0
+    assert {m.uuid for m in client.list_measurements()} == vorher
