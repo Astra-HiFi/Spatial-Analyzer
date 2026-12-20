@@ -6,10 +6,14 @@ Aufnahmen belegt (todo.txt, A0-Abschnitt). Hier wird nur die Detektor-Logik und 
 
 from __future__ import annotations
 
+import dataclasses
+import threading
+import time
+
 import numpy as np
 import pytest
 
-from spatial_analyzer.mitschnitt import Stueck
+from spatial_analyzer.mitschnitt import Mitschnitt
 from spatial_analyzer.o1_live import ENTSCHEIDEND, O1Live, entscheidet
 from spatial_analyzer.o1_pruefung import Ereignis, O1Pruefer, Urteil
 
@@ -83,107 +87,188 @@ def test_ohne_sweep_nicht_beurteilbar(pruefer):
     assert urteil(pruefer, rauschen).urteil == "nicht_beurteilbar"
 
 
-# --- Übergabeweg (Mitschnitt-Stücke) ---------------------------------------------------------
+# --- Übergabeweg (echter Mitschnitt #258 mit Ersatzquelle) -------------------------------------
+# Astra-Gegenkontrolle 20.12. (F1-F4) und Review 20.12.: jeder Fehler im Übergabeweg -> nie 'sauber'.
 
 RUHE9 = np.random.default_rng(98).standard_normal(9 * FS) * 0.3 * 10 ** (-45 / 20)
+REFS = [aufnahme(100 + i) for i in range(3)]
+
+
+class Quelle:
+    name = "Ersatz (Test)"
+
+    def __init__(self, x: np.ndarray, ueberlauf_bei=(), leerer_endblock_mit_ueberlauf=False):
+        self.x, self.ue, self.leer = x.astype(np.float32), set(ueberlauf_bei), leerer_endblock_mit_ueberlauf
+
+    def start(self, rueckruf):
+        for j, i in enumerate(range(0, len(self.x), 4800)):
+            rueckruf(self.x[i:i + 4800], j in self.ue)
+        if self.leer:
+            rueckruf(np.zeros(0, dtype=np.float32), True)
+
+    def stop(self):
+        pass
 
 
 @pytest.fixture(scope="module")
 def live() -> O1Live:
-    return O1Live(SW, RUHE9, [aufnahme(100 + i) for i in range(5)])
+    return O1Live(SW, RUHE9, REFS)
 
 
-def stuecke(x: np.ndarray) -> list[Stueck]:
-    return [Stueck(i, i, x[i * FS:(i + 1) * FS].astype(np.float32), False, 0.0)
-            for i in range((len(x) + FS - 1) // FS)]
+def lauf(lv: O1Live, x: np.ndarray, ziel, kennung: str, *, bei_stueck=None, frist: float = 10.0, **q) -> Urteil:
+    emp = lv.empfaenger()
+    m = Mitschnitt(Quelle(x, **q), ziel, kennung, bei_stueck=bei_stueck or emp.bei_stueck, empfaenger_frist_s=frist)
+    with m:
+        pass
+    return lv.urteil(emp, m.ergebnis)
 
 
-def speise(lv: O1Live, st: list[Stueck], erwartet: int, vollstaendig: bool = True) -> Urteil:
-    for s in st:
-        lv.bei_stueck(s)
-    return lv.fertig(erwartet, vollstaendig)
+def test_live_sauber(live, tmp_path):
+    assert lauf(live, aufnahme(20), tmp_path, "a").urteil == "sauber"
 
 
-def test_live_vollstaendig_sauber(live):
-    st = stuecke(aufnahme(20))
-    assert speise(live, st, len(st)).urteil == "sauber"
+def test_live_ueberlauf_im_stueck(live, tmp_path):
+    u = lauf(live, aufnahme(21), tmp_path, "a", ueberlauf_bei={7})
+    assert u.urteil == "nicht_beurteilbar" and "Überlauf in Stück" in u.bemerkung
 
 
-def test_live_fehlendes_stueck_nie_sauber(live):
-    st = stuecke(aufnahme(21))
-    n = len(st)
-    del st[3]
-    assert speise(live, st, n).urteil == "nicht_beurteilbar"
+def test_live_ueberlauf_nur_im_stueck_ohne_gesamtzaehler(live, tmp_path):
+    """Stückflag allein (Gesamtzähler künstlich 0) muss reichen."""
+    emp = live.empfaenger()
+    m = Mitschnitt(Quelle(aufnahme(21), ueberlauf_bei={7}), tmp_path, "a", bei_stueck=emp.bei_stueck)
+    with m:
+        pass
+    assert m.ergebnis is not None
+    u = live.urteil(emp, dataclasses.replace(m.ergebnis, ueberlauf_gesamt=0))
+    assert u.urteil == "nicht_beurteilbar" and "Überlauf in Stück" in u.bemerkung
 
 
-def test_live_fehlende_anfangsstuecke_nie_sauber(live):
-    """Review 20.12.: fehlende Stücke 0/1 dürfen nicht als lückenlos gelten."""
-    st = stuecke(aufnahme(22))
-    assert speise(live, st[2:], len(st)).urteil == "nicht_beurteilbar"
+def test_live_f2_ueberlauf_nur_im_leeren_endblock(live, tmp_path):
+    """F2: Überlauf ohne Samples am Ende markiert kein Stück; der Gesamtzähler muss greifen."""
+    x = np.r_[aufnahme(22), np.zeros(8 * FS - len(aufnahme(22)))]
+    u = lauf(live, x, tmp_path, "a", leerer_endblock_mit_ueberlauf=True)
+    assert u.urteil == "nicht_beurteilbar" and "Überlauf gesamt" in u.bemerkung
 
 
-def test_live_fehlendes_endstueck_nie_sauber(live):
-    st = stuecke(aufnahme(23))
-    assert speise(live, st[:-1], len(st)).urteil == "nicht_beurteilbar"
+def test_live_f1_empfaengerfehler_nie_sauber(live, tmp_path):
+    """F1b: Empfänger wirft (Stücke kommen nicht an), Mitschnitt meldet Fehler -> nicht beurteilbar."""
+    emp = live.empfaenger()
+
+    def kaputt(_st):
+        raise RuntimeError("Injektion")
+
+    m = Mitschnitt(Quelle(aufnahme(23)), tmp_path, "a", bei_stueck=kaputt)
+    with m:
+        pass
+    u = live.urteil(emp, m.ergebnis)
+    assert u.urteil == "nicht_beurteilbar" and "Empfängerfehler" in u.bemerkung
 
 
-def test_live_doppeltes_oder_altes_stueck_nie_sauber(live):
-    st = stuecke(aufnahme(24))
-    alt = stuecke(aufnahme(25))[5:7]
-    assert speise(live, alt + st, len(st)).urteil == "nicht_beurteilbar"
-    assert speise(live, st[:4] + st[3:], len(st)).urteil == "nicht_beurteilbar"
+def test_live_f1_fehler_nach_weitergabe_nie_sauber(live, tmp_path):
+    """Alle Stücke kommen an, der Rückruf wirft danach: allein die Fehlerliste muss greifen."""
+    emp = live.empfaenger()
+
+    def weiter_dann_fehler(st):
+        emp.bei_stueck(st)
+        if st.index == 3:
+            raise RuntimeError("Injektion")
+
+    m = Mitschnitt(Quelle(aufnahme(24)), tmp_path, "a", bei_stueck=weiter_dann_fehler)
+    with m:
+        pass
+    u = live.urteil(emp, m.ergebnis)
+    assert u.urteil == "nicht_beurteilbar" and "Empfängerfehler" in u.bemerkung and "Stückfolge" not in u.bemerkung
 
 
-def test_live_ueberlauf_nie_sauber(live):
-    st = stuecke(aufnahme(26))
-    st[2] = Stueck(st[2].index, st[2].start_s, st[2].samples, True, 0.0)
-    u = speise(live, st, len(st))
-    assert u.urteil == "nicht_beurteilbar" and "Überlauf" in u.bemerkung
+def test_live_f1_fehler_nach_erstem_stueck_nie_sauber(live, tmp_path):
+    emp = live.empfaenger()
+
+    def ab_zwei(st):
+        if st.index >= 1:
+            raise RuntimeError("Injektion")
+        emp.bei_stueck(st)
+
+    m = Mitschnitt(Quelle(aufnahme(24)), tmp_path, "a", bei_stueck=ab_zwei)
+    with m:
+        pass
+    assert live.urteil(emp, m.ergebnis).urteil == "nicht_beurteilbar"
 
 
-def test_live_empfaenger_unvollstaendig_nie_sauber(live):
-    st = stuecke(aufnahme(27))
-    assert speise(live, st, len(st), vollstaendig=False).urteil == "nicht_beurteilbar"
+def test_live_f1_verspaetete_altstuecke_landen_nie_im_neuen_lauf(live, tmp_path):
+    """F1a: Lauf A überschreitet die Frist; seine Stücke treffen erst WÄHREND Lauf B ein."""
+    halt, zugestellt = threading.Event(), []
+    emp_a = live.empfaenger()
+
+    def blockiert(st):
+        halt.wait(10)
+        emp_a.bei_stueck(st)
+        zugestellt.append(st.index)
+
+    m_a = Mitschnitt(Quelle(aufnahme(25)), tmp_path, "A", bei_stueck=blockiert, empfaenger_frist_s=0.0)
+    with m_a:
+        pass
+    assert live.urteil(emp_a, m_a.ergebnis).urteil == "nicht_beurteilbar"
+    assert m_a.ergebnis is not None
+    emp_b = live.empfaenger()
+    m_b = Mitschnitt(Quelle(aufnahme(26)), tmp_path, "B", bei_stueck=emp_b.bei_stueck)
+    with m_b:
+        halt.set()  # Altstücke von A laufen jetzt aus, während B offen ist
+        ende = time.monotonic() + 10
+        while len(zugestellt) < len(m_a.ergebnis.stuecke) and time.monotonic() < ende:
+            time.sleep(0.01)
+    assert len(zugestellt) == len(m_a.ergebnis.stuecke)
+    assert live.urteil(emp_b, m_b.ergebnis).urteil == "sauber"
 
 
-def test_live_kurzer_vorlauf_nicht_beurteilbar(live):
-    """Review 20.12.: O1 ist nur mit >= 1 s Vorlauf geprüft (sonst falsches 'Rascheln' an der Nullkante)."""
-    x = aufnahme(28)[int(0.7 * FS):]
-    st = stuecke(x)
-    u = speise(live, st, len(st))
+def test_live_fremder_empfaenger_und_doppelurteil(live, tmp_path):
+    emp_a, emp_b = live.empfaenger(), live.empfaenger()
+    m_a = Mitschnitt(Quelle(aufnahme(30)), tmp_path, "A", bei_stueck=emp_a.bei_stueck)
+    with m_a:
+        pass
+    m_b = Mitschnitt(Quelle(aufnahme(31)), tmp_path, "B", bei_stueck=emp_b.bei_stueck)
+    with m_b:
+        pass
+    u = live.urteil(emp_a, m_b.ergebnis)  # vertauscht
+    assert u.urteil == "nicht_beurteilbar" and "Protokoll" in u.bemerkung
+    assert live.urteil(emp_b, m_b.ergebnis).urteil == "sauber"
+    assert live.urteil(emp_b, m_b.ergebnis).bemerkung == "Empfänger bereits beurteilt"
+
+
+def test_live_f3_keine_stuecke(live, tmp_path):
+    u = lauf(live, np.zeros(0), tmp_path, "a")
+    assert u.urteil == "nicht_beurteilbar"
+
+
+def test_live_kein_ergebnis(live):
+    assert live.urteil(live.empfaenger(), None).urteil == "nicht_beurteilbar"
+
+
+def test_live_kurzer_vorlauf(live, tmp_path):
+    u = lauf(live, aufnahme(27)[int(0.7 * FS):], tmp_path, "a")
     assert u.urteil == "nicht_beurteilbar" and "Vorlauf" in u.bemerkung
 
 
-def test_live_abgeschnittenes_ende_kein_absturz(live):
-    """Review 20.12.: kurzer Abschnitt ließ brumm_prominenz abstürzen; jetzt nie Abbruch, nie 'sauber'."""
-    x = aufnahme(29)[: FS + int(0.62 * N)]
-    st = stuecke(x)
-    assert speise(live, st, len(st)).urteil == "nicht_beurteilbar"
+def test_live_abgeschnittenes_ende_kein_absturz(live, tmp_path):
+    u = lauf(live, aufnahme(28)[: FS + int(0.62 * N)], tmp_path, "a")
+    assert u.urteil == "nicht_beurteilbar"
 
 
-def test_live_detektorfehler_wird_nicht_beurteilbar(monkeypatch):
-    lv = O1Live(SW, RUHE9, [aufnahme(100 + i) for i in range(3)])
-
-    def kaputt() -> Urteil:
+def test_live_detektorfehler(tmp_path, monkeypatch):
+    def kaputt(self) -> Urteil:
         raise ValueError("zero-size array")
 
-    monkeypatch.setattr(lv._pruefer, "fertig", kaputt)
-    st = stuecke(aufnahme(30))
-    u = speise(lv, st, len(st))
+    monkeypatch.setattr(O1Pruefer, "fertig", kaputt)
+    u = lauf(O1Live(SW, RUHE9, REFS), aufnahme(29), tmp_path, "a")
     assert u.urteil == "nicht_beurteilbar" and "O1-Fehler" in u.bemerkung
 
 
-def test_live_nach_fehler_wieder_sauber(live):
-    """Ein verworfener Sweep darf den nächsten nicht verfälschen (Puffer geleert)."""
-    st = stuecke(aufnahme(31))
-    speise(live, st[:2], len(st))
-    st2 = stuecke(aufnahme(32))
-    assert speise(live, st2, len(st2)).urteil == "sauber"
-
-
-def test_live_kurze_ruhe_referenz_abgelehnt():
+def test_live_f4_ohne_ruhe_oder_referenzen_abgelehnt():
     with pytest.raises(ValueError, match="Ruhe-Referenz"):
-        O1Live(SW, RUHE9[: 2 * FS])
+        O1Live(SW, None, REFS)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Ruhe-Referenz"):
+        O1Live(SW, RUHE9[: 2 * FS], REFS)
+    with pytest.raises(ValueError, match="Referenz-Sweeps"):
+        O1Live(SW, RUHE9, REFS[:2])
 
 
 def test_entscheidet_nur_bestandene_klassen():

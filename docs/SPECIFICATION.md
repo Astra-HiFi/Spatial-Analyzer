@@ -185,9 +185,11 @@
   - Klopfen bei beiden nicht bestanden, nur Beobachtung.
   Nur freigegebene Klassen lösen eine Wiederholung aus, die übrigen werden protokolliert. Die Wiederholung von A0-a
   mit dem UMIK vor Block 1 ist Pflicht.
-- **Pflichten des Übergabewegs:** Stückfolge genau 0..n-1, kein Überlauf, Empfänger vollständig, Vorlauf ≥ 1 s,
-  Nachlauf ≥ 1,2 s, Ruhe-Referenz ≥ 9 s. Sonst gilt `nicht_beurteilbar`, nie `sauber`. Auch das löst eine
-  Wiederholung aus.
+- **Pflichten des Übergabewegs** (Astra-Gegenkontrolle F1–F4, 20.12.2026): je Sweep ein eigener Empfänger
+  (`O1Live.empfaenger()`), Urteil aus dem vollständigen Mitschnitt-`Ergebnis` (`O1Live.urteil`). Stückfolge genau
+  0..n-1 mit n ≥ 1, kein Überlauf je Stück und gesamt, keine Empfänger- oder Quellfehler, Empfänger vollständig,
+  Vorlauf ≥ 1 s, Nachlauf ≥ 1,2 s. Sonst gilt `nicht_beurteilbar`, nie `sauber`. Auch das löst eine Wiederholung
+  aus. Ohne Ruhe-Referenz ≥ 9 s oder mit weniger als 3 Referenz-Sweeps wird O1 gar nicht gebaut.
 - **Widersprechen sich O1 und Astra**, wird der Sweep wiederholt und der Widerspruch protokolliert.
 
 ### G. Offene Punkte (als GitHub-Issues im neuen Repo anlegen)
