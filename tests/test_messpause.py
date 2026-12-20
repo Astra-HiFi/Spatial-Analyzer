@@ -79,6 +79,33 @@ def test_text_retry_only_permission_error(tmp_path, monkeypatch):
     assert len(calls) == 3 and old.read_text() == "new"
 
 
+def test_cancel_pause_does_not_discard_sweep(tmp_path):
+    from tests.test_guided_session import _run, _scripted_client
+
+    path = tmp_path / "abend.json"
+    client = _scripted_client([[], ["u1"], ["u1", "u2"]])
+    _run(PROFILES["wohnzimmer"], client, path, tmp_path,
+         ["", "", "q", "n", "", "", "q", ""], ask_pause=True)
+    entries = json.loads(path.read_text("utf8"))["entries"]
+    assert [(e["uuid"], e["discarded_attempts"]) for e in entries] == [("u1", 0), ("u2", 0)]
+
+
+@pytest.mark.parametrize("block", [1, 4])
+def test_stereo_keeps_sub_defaults_outside_manifest(tmp_path, block):
+    from spatial_analyzer.guided_session import _block_settings, _KEF_SUB, _KEF_VOLUME
+
+    cache = tmp_path / "kef.json"
+    profile = PROFILES["wohnzimmer"]
+    sub = dict(zip(_KEF_SUB, ["80", "90", "-3", "normal"]))
+    cache.write_text(json.dumps({_KEF_VOLUME: "42", **sub}), encoding="utf8")
+    stereo = _block_settings(profile, block, None, cache, lambda _: "", print)
+    assert not sub.keys() & stereo.keys()
+    again = _block_settings(profile, block, stereo, cache, lambda _: "", print)
+    assert not sub.keys() & again.keys()
+    restored = _block_settings(profile, 2, None, cache, lambda _: "", print)
+    assert sub.items() <= restored.items()
+
+
 def test_pause_and_reload_before_resume(tmp_path):
     from tests.test_guided_session import _run, _scripted_client
 

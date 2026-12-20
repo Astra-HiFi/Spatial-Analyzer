@@ -1408,14 +1408,16 @@ def _block_settings(profile: SessionProfile, block: int, previous: dict[str, str
                     ask: Callable[[str], str], show: Callable[[str], None]) -> dict[str, str]:
     """Nur ausdrücklich bestätigte Angaben übernehmen. Keine Gerätefreigabe daraus ableiten."""
     defaults = previous or {}
-    if not defaults and cache and cache.is_file():
+    stereo = block in (1, 4)
+    sub_defaults = {}
+    if cache and cache.is_file() and (stereo or not defaults):
         try:
             stored = json.loads(cache.read_text(encoding="utf-8"))
             if isinstance(stored, dict) and all(isinstance(v, str) for v in stored.values()):
-                defaults = stored
+                sub_defaults = {k: stored[k] for k in _KEF_SUB if k in stored}
+                defaults = defaults or stored
         except (OSError, ValueError):
             show("KEF-Vorbelegung nicht lesbar. Werte neu eingeben.")
-    stereo = block in (1, 4)
     mode = "2.0, Hochpass aus, Sub-Out aus" if stereo else "2.1, Hochpass an, Sub-Out an"
     show("KEF laut Eingabe. Vorbelegung mit Enter bestätigen, - löscht eine optionale Angabe. q pausiert.")
     if ask(f"Block {block}: {mode}. Am Gerät geprüft? Enter = ja, sonst Pause > ").strip():
@@ -1437,7 +1439,9 @@ def _block_settings(profile: SessionProfile, block: int, previous: dict[str, str
             show("KEF-Lautstärke ist eine Pflichtangabe.")
     if cache:
         try:
-            atomic_write_text(cache, json.dumps(result, ensure_ascii=False))
+            # Stereo bestaetigt keine Sub-Werte. Nur in der Vorbelegung behalten.
+            saved = {**sub_defaults, **result} if stereo else result
+            atomic_write_text(cache, json.dumps(saved, ensure_ascii=False))
         except OSError:
             show("KEF-Vorbelegung nicht gespeichert. Die Angaben stehen im Manifest.")
     return result
@@ -3296,6 +3300,7 @@ def run_guided_session(
                                    (s.position_id, s.channel, s.aba_state) not in completed_keys for s in plan[sequence:])
                         if input_fn(f"Noch {left} Sweep(s) an {step.position_id}. Jetzt pausieren? [Enter]=ja, n=weiter > ").strip().lower() == "n":
                             action = UserAction.REPEAT
+                            discarded -= 1  # Pausenfrage abgebrochen, kein Sweep verworfen.
                             continue
                     manifest.write(manifest_path)
                     print_fn(f"Session abgebrochen, Manifest gespeichert nach: {manifest_path}")
