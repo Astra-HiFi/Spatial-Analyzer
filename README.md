@@ -141,6 +141,32 @@ bzw. sotf). Alle Kernmodule sind eigene Implementierungen nach Spezifikation.
 Der `.mdat`-Parser folgt der `secs-mdat`-Datenmodell-Spezifikation
 (Feldnamen/-bedeutungen), enthaelt aber keinen aus SECS 2R uebernommenen Code.
 
+## Session 2 Teil b · Nachmessung mit EQ (#147)
+
+Das Profil `session2b` führt durch 15 Messungen mit KEF und Saxx bei offenen Ports.
+Der folgende Trockenlauf braucht kein Gerät. Für jeden Lauf einen neuen Manifestpfad wählen.
+
+```powershell
+python -m spatial_analyzer.guided_session --profile session2b --signal-path KEFplayer --dry-run --manifest S2b_Test_manifest.json --notes-dir notes_S2b_Test
+```
+
+Vor der realen Reihe G4, Nulltest, Kalibrierung, Pegelplan und Abbruchschutz prüfen.
+Den tatsächlichen Weg für die gesamte Reihe beibehalten. Bei `--signal-path KEFplayer`
+die REW-Sweep-Datei über den Player mit Prüfprofil abspielen. Der Ersatzweg
+`--signal-path APO` setzt einen eigenen G4-Nachweis und einen USB-Ausgang ohne
+Exklusivmodus voraus. Profil und Messweg werden protokolliert. Die Software prüft
+die tatsächliche Filterwirkung nicht automatisch. Die Sweeps startet der Anwender.
+
+- Wie in Block 3 von 15 Hz bis 2 kHz messen. K3 bis 10 kHz bleibt offen.
+- Je Position P01–P07 zuerst L, dann R. An P01 unmittelbar danach beide Kanäle
+  gleichzeitig für `S2_EQ_LR_P01`. Mikrofon und Pegel innerhalb der Gruppe unverändert lassen.
+- P08 und P09 anschließend von Hand jeweils über L messen. Holdouts separat halten.
+- Mit `--resume S2b_manifest.json` die reale Reihe fortsetzen. Bei einer Pause innerhalb
+  der P01-Gruppe bleibt die Summenprüfung offen. Trockenläufe nur mit `--dry-run` fortsetzen.
+
+Das eigene Manifest ist für die Nachmessung bestimmt. Der reguläre `import-rew`
+lehnt dieses Profil ab. Starter-Option 9 ruft weiterhin nur Teil a auf.
+
 ## Entwicklung
 
 ```bash

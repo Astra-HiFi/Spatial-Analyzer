@@ -166,6 +166,24 @@ def _wohnzimmer_profile() -> SessionProfile:
     )
 
 
+SESSION2B_PATHS = ("KEFplayer", "APO")
+
+# raum_akustik.md Rev. 52 (16.5), gilt fuer Block 3 und Session 2 Teil b.
+_TRIPEL_NEUVERSUCH = ("Neuversuch nur nach neuem Pegelplan und erneuter Schutzpruefung, "
+                      "dann L, R und L+R gemeinsam neu messen (Rev. 52).")
+
+
+def _session2b_profile() -> SessionProfile:
+    return SessionProfile(
+        name="session2b",
+        position_ids=_wohnzimmer_profile().position_ids,
+        channels=("L", "R"),
+        supports_aba=False,
+        device_files=("saxx",),
+        settings_fields=("EQ-Pruefprofil (Datei und Hash oder Datum)",),
+    )
+
+
 def _smart453_profile() -> SessionProfile:
     # Kopf-Würfel-Positionen (docs/SMART453_BASS_SPEC.md, "7-9 Kopf-Würfel-
     # Punkte"): hier bewusst generisch als C01..C09 benannt, da die
@@ -346,6 +364,7 @@ def _sweep_test_error(step: str, chain: dict[str, Any] | None,
 
 PROFILES: dict[str, SessionProfile] = {
     "wohnzimmer": _wohnzimmer_profile(),
+    "session2b": _session2b_profile(),
     "smart453": _smart453_profile(),
     "bassdiagnose": _bassdiagnose_profile(),
     "sweep-vorabtest": _sweep_test_profile(),
@@ -454,6 +473,12 @@ def build_measurement_name(
     """Benennungsschema: `P01..P07`/`C01..C09` als Basis, `_L`/`_R`-Suffix
     für Einzelkanal-Messungen, `ABA_`-Präfix für die A-B-A-Folge (siehe
     raum_akustik.md Abschnitt 10 Punkt 19: 'Dateinamen getrennt halten')."""
+    if profile.name == "session2b":
+        control = position_id == "P01" and channel == "LR"
+        if (position_id not in profile.position_ids or aba_state is not None
+                or (channel not in profile.channels and not control)):
+            raise ValueError("Session 2b: L/R an P01-P07, LR nur an P01, kein A-B-A")
+        return f"S2_EQ_{channel}_{position_id}"
     if aba_state is not None:
         if not profile.supports_aba:
             raise ValueError(f"Profil {profile.name!r} unterstuetzt keine A-B-A-Folge")
@@ -482,7 +507,7 @@ def aba_channel_hint(step: SessionStep) -> str | None:
         return (
             "L+R-Kontrollsweep: Testsignal auf L UND R gleichzeitig, gleicher Generatorpegel wie B_L/B_R "
             "(Rev. 49b), Mikrofon nicht bewegen. Bei drohender Ueberschreitung der Schutzgrenze: Sweep abbrechen, NICHT separat absenken - "
-            "L+R gilt dann als nicht bewertbar, im Notes-Feld vermerken (Rev. 49c)."
+            "L+R gilt dann als nicht bewertbar, im Notes-Feld vermerken (Rev. 49c). " + _TRIPEL_NEUVERSUCH
         )
     if step.channel == "R":
         return "Testsignal nur auf R, Mikrofon seit B_L nicht bewegt, gleicher Generatorpegel."
@@ -522,6 +547,8 @@ def build_plan(
         else:
             for channel in profile.channels:
                 steps.append(SessionStep(position_id, channel, None))
+            if profile.name == "session2b" and position_id == "P01":
+                steps.append(SessionStep(position_id, "LR", None))
     return steps
 
 
@@ -738,10 +765,14 @@ def relative_delay_s(reference: dict[str, Any], other: dict[str, Any]) -> float:
 STABILITY_SWEEPS = 3
 STABILITY_MAX_SPREAD_S = 1e-4
 
+_DEFAULT_OUTPUT_HINT = (
+    "Windows: Dolby Atmos / raeumlicher Sound / Audioverbesserungen auf jedem Geraet AUS; "
+    "in REW den Ausgang mit 'EXCL:' waehlen (nicht bei Bluetooth)."
+)
+
 START_CHECKLIST: tuple[str, ...] = (
     "Schutzgrenze der Messreihe vorab pruefen (SPL am Mikrofon und Clipping-Abbruch).",
-    "Windows: Dolby Atmos / raeumlicher Sound / Audioverbesserungen auf jedem Geraet AUS; "
-    "in REW den Ausgang mit 'EXCL:' waehlen (nicht bei Bluetooth).",
+    _DEFAULT_OUTPUT_HINT,
     "UMIK-1-Mikrofonpegel in Windows 100 % (alte Messungen liefen mit 52 %).",
     "UMIK-1 direkt am PC-USB-Port, kein Hub, keine Verlaengerung.",
     "REW: Kalibrierdatei 7029991_90deg.txt, Mikrofon senkrecht nach oben.",
@@ -1933,7 +1964,12 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
     if required("port_state", data):
         text("port_state", data["port_state"], nullable=True, allowed=("stopfen_ein", "teilstopfen", "offen"))
     if required("signal_path", data):
-        text("signal_path", data["signal_path"], nullable=True, allowed=("USB", "Bluetooth"))
+        if data["profile"] == "session2b":
+            text("signal_path", data["signal_path"], allowed=SESSION2B_PATHS)
+        else:
+            text("signal_path", data["signal_path"], nullable=True, allowed=("USB", "Bluetooth"))
+    if data["profile"] == "session2b" and (not strict or data.get("port_state") != "offen"):
+        bad("profile", "Session 2b erfordert Manifest V2 und offene Ports")
     if required("setup_notes", data):
         text("setup_notes", data["setup_notes"], nullable=True)
     if required("block", data):
@@ -2092,6 +2128,16 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         for key in ("channel", "aba_state", "uuid", "detection_status", "smart453_preset"):
             if required(key, entry):
                 text(where + key, entry[key], nullable=True)
+        if data["profile"] == "session2b":
+            try:
+                expected_name = build_measurement_name(
+                    PROFILES["session2b"], entry["position_id"], entry.get("channel"), entry.get("aba_state")
+                )
+            except ValueError as exc:
+                bad(where + "channel", str(exc))
+            else:
+                if entry["measurement_name"] != expected_name:
+                    bad(where + "measurement_name", "widerspricht Session 2b")
         for key in ("notes_text", "timestamp"):
             if required(key, entry):
                 text(where + key, entry[key])
@@ -2644,6 +2690,16 @@ def run_guided_session(
                 f"Block {block} verlangt use_aba={block_spec.use_aba} und port_state={block_spec.port_state!r} "
                 f"(erhalten: use_aba={use_aba}, port_state={port_state!r})"
             )
+    if profile.name == "session2b":
+        if port_state != "offen" or signal_path not in SESSION2B_PATHS:
+            raise ValueError("Session 2b erfordert offene Ports und KEFplayer oder APO")
+    elif signal_path in SESSION2B_PATHS:
+        raise ValueError("KEFplayer und APO sind nur fuer Session 2b vorgesehen")
+    if resume_manifest is not None and "session2b" in (resume_manifest.profile, profile.name):
+        if resume_manifest.dry_run != dry_run:
+            raise ValueError("Session 2b: Trockenlauf und reale Messung getrennt halten")
+        if resume_manifest.profile != profile.name or resume_manifest.signal_path != signal_path:
+            raise ValueError("Session 2b nur mit gleichem Profil und Messweg fortsetzen")
     plan = build_plan(profile, use_aba, block_spec)
     if audio is not None and (dry_run or profile.name != "wohnzimmer"):
         raise ValueError("Audiobeobachtung nur bei realer Wohnzimmer-Session")
@@ -2776,7 +2832,19 @@ def run_guided_session(
                 print_fn(line)
         if manifest.setup_notes:
             print_fn(f"Setup-Notiz: {manifest.setup_notes}")
-        print_start_checklist(print_fn, profile.start_checklist or None)
+        checklist = profile.start_checklist or None
+        if profile.name == "session2b":
+            output_hint = (
+                "KEFplayer: REW-Sweep-Datei mit geladenem EQ-Profil abspielen. Direkte USB-Sweeps umgehen den Player."
+                if signal_path == "KEFplayer" else
+                "Ersatzweg Equalizer APO: USB-Ausgang ohne EXCL: verwenden und Wegwechsel dokumentieren."
+            )
+            checklist = tuple(output_hint if item == _DEFAULT_OUTPUT_HINT else item for item in START_CHECKLIST)
+            print_fn("Session 2 Teil b: KEF + Saxx 2.1 mit EQ, Ports offen. G4 und Nulltest vorab pruefen.")
+            print_fn("Wie Block 3 messen (15 Hz bis 2 kHz). K3 bis 10 kHz bleibt damit offen.")
+            print_fn("Pegelplan einhalten. Gleicher Preamp wie ohne EQ. Messweg und EQ-Profil pruefen.")
+            print_fn("Bei Unterbrechung zwischen L/R/L+R an P01 die Summe nicht als belegt werten.")
+        print_start_checklist(print_fn, checklist)
 
         def audio_abschluss(*, nachholen: bool = False) -> None:
             if audio is None:
@@ -2847,6 +2915,14 @@ def run_guided_session(
             hint = profile.hint_for(step.position_id)
             if hint:
                 print_fn(hint)
+            if profile.name == "session2b":
+                if step.channel == "LR":
+                    print_fn("L+R-Kontrollsweep nur an P01, beide Kanaele gleichzeitig. Mikrofon nicht bewegen. "
+                             "Gleicher Pegel wie L und R. Bei drohender Ueberschreitung der Schutzgrenze "
+                             "abbrechen, NICHT separat absenken. L+R dann nicht bewertbar. " + _TRIPEL_NEUVERSUCH)
+                else:
+                    print_fn(f"Testsignal nur auf {step.channel}. Mikrofon je Position bis zum Kanalwechsel "
+                             "und fuer alle zugehoerigen Sweeps unveraendert lassen.")
             channel_hint = aba_channel_hint(step)
             if channel_hint:
                 print_fn(channel_hint)
@@ -2878,7 +2954,7 @@ def run_guided_session(
                 # KEF-Zustand auch VOR dem Sweep (#147): Unterschied vorher/nachher = Messung ungueltig.
                 kef_before = (
                     read_kef_snapshot(kef_host, kef_client_factory, print_fn)
-                    if profile.name in ("wohnzimmer", "sweep-vorabtest") and kef_host and not dry_run
+                    if profile.name in ("wohnzimmer", "sweep-vorabtest", "session2b") and kef_host and not dry_run
                     else None
                 )
                 beobachtung = None
@@ -2991,11 +3067,11 @@ def run_guided_session(
                         print_fn(f"METADATEN {finding.problem.upper()}: {finding.message}")
 
                 kef_snapshot = None
-                if profile.name in ("wohnzimmer", "sweep-vorabtest") and kef_host and not dry_run:
+                if profile.name in ("wohnzimmer", "sweep-vorabtest", "session2b") and kef_host and not dry_run:
                     kef_snapshot = read_kef_snapshot(kef_host, kef_client_factory, print_fn)
                 state_reasons = state_change_reasons(
                     changed_during, kef_before, kef_snapshot, kef_expected=bool(
-                        profile.name in ("wohnzimmer", "sweep-vorabtest") and kef_host and not dry_run
+                        profile.name in ("wohnzimmer", "sweep-vorabtest", "session2b") and kef_host and not dry_run
                     ),
                     chain_before=chain_before,
                     chain_after=rew_chain,
@@ -3125,6 +3201,8 @@ def run_guided_session(
 
         audio_abschluss()
         manifest.write(manifest_path)
+        if profile.name == "session2b":
+            print_fn("P08 und P09 separat von Hand je einmal nur L messen. Danach R3 separat halten.")
         return manifest
     except SessionInterrupted:
         manifest.write(manifest_path)
@@ -3205,8 +3283,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--signal-path",
         default="USB",
-        choices=["USB", "Bluetooth"],
-        help="Messweg fuer das Notes-Protokoll (Standard: USB, siehe raum_akustik.md Abschnitt 15.1)",
+        choices=["USB", "Bluetooth", *SESSION2B_PATHS],
+        help="Messweg (Standard USB). Session 2b: KEFplayer oder APO ausdruecklich angeben.",
     )
     parser.add_argument(
         "--door-state",
@@ -3387,6 +3465,18 @@ def main(argv: list[str] | None = None) -> int:
             use_aba = spec.use_aba
             port_state = spec.port_state
 
+    if profile_name == "session2b":
+        if resume_manifest is not None and resume_manifest.dry_run != args.dry_run:
+            parser.error("Session 2b: Trockenlauf und reale Messung getrennt halten")
+        if signal_path not in SESSION2B_PATHS:
+            parser.error("Session 2b erfordert --signal-path KEFplayer oder APO")
+        if any(t == "--port-state" or t.startswith("--port-state=") for t in tokens) and args.port_state != "offen":
+            parser.error("Session 2b erfordert offene Ports")
+        if any(t == "--signal-path" or t.startswith("--signal-path=") for t in tokens) and args.signal_path != signal_path:
+            parser.error("Messweg widerspricht gespeicherter Session 2b")
+        port_state = "offen"
+    elif signal_path in SESSION2B_PATHS:
+        parser.error("KEFplayer und APO sind nur fuer --profile session2b vorgesehen")
     if use_aba and profile_name != "wohnzimmer":
         parser.error("--aba ist derzeit nur fuer --profile wohnzimmer spezifiziert")
 
