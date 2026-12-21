@@ -429,6 +429,21 @@ Eingang und Kanal, Ausgang, Kalibrierung, Ausrichtung und Pegel bestätigt.
 Bei Abweichung anhalten und prüfen. Eine neue Kette darf keinen begonnenen
 Durchgang umdeuten. Keine REW-Einstellung wird gesetzt.
 
+Bei direkten Java-Sweeps der Wohnzimmerblöcke 1–4 gilt für jeden Versuch
+der Ausgang des aktuellen Schritts (L, R bzw. L+R für LR). Die akustische
+Timing-Referenz bleibt links. Vor dem Sweep bei Abweichung die Einstellung
+in REW korrigieren und erneut prüfen. Nach dem Sweep verhindern fehlende,
+widersprüchliche oder geänderte Angaben die Übernahme. In Manifest V2 hält
+`rew_channel_before` Treiber, Ausgang, Referenzkanal und Timing-Modus vor
+dem Sweep fest. `rew_chain` enthält die Werte danach.
+
+Import und Summenprüfung gleichen jeden Eintrag mit seiner Rolle ab.
+Nur zwischen belegten Schritten darf der Ausgang planmäßig wechseln.
+Ohne Nachweis bleibt der Import eingeschränkt und die Summe unbewertbar.
+Das gilt auch für ältere Einträge ohne Vorabwerte. Die Abfragen belegen
+zwei Zeitpunkte. Änderungen dazwischen mit anschließender Rückstellung
+und die physische Kanalzuordnung lassen sich so nicht erkennen.
+
 Die optionale Liste `start_checks` in Manifest V2 protokolliert die
 Startprüfung. Bei älteren Manifesten ohne bestätigtes Mikrofon bleibt die
 bisherige Prüfung bestehen. Windows-Pegel werden nur bei eindeutigem,

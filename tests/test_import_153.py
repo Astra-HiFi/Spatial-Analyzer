@@ -11,17 +11,10 @@ from spatial_analyzer.guided_session import KEF_EXPECTED_KEYS, write_integrity_s
 from spatial_analyzer.provenance import measurement_identity
 from spatial_analyzer.rew_import import RewImportError, build_pipeline_input, import_from_manifest
 
+from tests.rew_sweep_fixture import sweep_fields
 from tests.test_rew_import import FakeRewClient, _lr_entries, _manifest
 
 SERIAL = "7029991"
-
-
-def _chain():
-    return {
-        "driver": "JAVA", "sample_rate": 48000, "java_input_device": "UMIK-1", "java_output_device": "KEF",
-        "java_input_channel": "L", "java_output_channel": "L+R", "input_cal": "7029991_90deg.txt",
-        "sweep": {"length": "1M"}, "level": -12.0, "timing_reference": "Keine Timing-Referenz",
-    }
 
 
 def _kef():
@@ -31,7 +24,7 @@ def _kef():
 def _proven_entries():
     entries = _lr_entries()
     for e in entries:
-        e["rew_chain"] = _chain()
+        e.update(sweep_fields(e["channel"]))
         e["kef_snapshot"] = _kef()
         e["rew_write"] = "ok"
     return entries
@@ -89,6 +82,29 @@ def test_fully_proven_import_is_valid_without_warnings(tmp_path, cal_file):
     assert {r["cal_identitaet"] for r in prov["measurements"]} == {"BESTAETIGT"}
     assert {r["zuordnung"] for r in prov["measurements"]} == {"BESTAETIGT"}
     assert prov["manifest_integritaet"]["status"] == "UNVERAENDERT"
+
+
+@pytest.mark.parametrize("bad", ["L", "L+R", "vertauscht", "alt", "unbekannt", "Referenz", "Modus", "vorher"])
+def test_output_evidence_per_entry(tmp_path, cal_file, bad):
+    entries = _proven_entries()
+    for e in entries:
+        chain = e["rew_chain"]
+        if bad == "alt":
+            del e["rew_channel_before"]
+        elif bad == "Referenz":
+            del chain["java_ref"]
+        elif bad == "Modus":
+            chain["timing_reference"] = "None"
+        elif bad == "vorher":
+            e["rew_channel_before"]["java_ref"]["channel"] = "R"
+        else:
+            value = {"L": "R", "R": "L"}[e["channel"]] if bad == "vertauscht" else bad
+            for snapshot in (e["rew_channel_before"], chain):
+                snapshot["java_output_channel"]["channel"] = value
+    result = _import(tmp_path, _manifest(entries, run_id="r1"), _client(cal_file))
+    assert result["provenance"]["import_status"] == "EINGESCHRAENKT"
+    assert _status(result)["P01_R"] == "EINGESCHRAENKT"
+    assert any("P01_R:" in w for w in result["provenance"]["metadata_warnings"])
 
 
 def test_missing_state_restricts_only_that_measurement(tmp_path, cal_file):

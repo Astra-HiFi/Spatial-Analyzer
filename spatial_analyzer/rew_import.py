@@ -254,6 +254,26 @@ def _is_session_timestamp(value: Any) -> bool:
     return True
 
 
+def _role_error(entry: dict[str, Any], expected: str, block: int | None) -> str | None:
+    """Nur eine belegte Planrolle ersetzt den Vergleich auf gleichen Ausgang."""
+    from spatial_analyzer.guided_session import (
+        BLOCKS, PROFILES, SessionStep, build_measurement_name, build_plan, java_role_error,
+    )
+
+    profile = PROFILES[SUPPORTED_PROFILE]
+    position, state = entry.get("position_id", ""), entry.get("aba_state")
+    if entry.get("channel") != expected or position not in profile.position_ids:
+        return "Kanalnachweis widerspricht der Schrittrolle."
+    if block is not None:
+        spec = BLOCKS.get(block) if type(block) is int else None
+        if not spec or SessionStep(position, expected, state) not in build_plan(profile, spec.use_aba, spec):
+            return f"Kanalnachweis für diesen Schritt in Block {block} nicht möglich."
+    name = build_measurement_name(profile, position, expected, state)
+    if entry.get("measurement_name") != name:
+        return f"Kanalnachweis widerspricht dem Messplan ({name})."
+    return java_role_error(entry.get("rew_channel_before"), entry.get("rew_chain"), expected)
+
+
 def lr_state_gate(
     manifest: dict[str, Any],
     selected: dict[str, dict[str, dict[str, Any]]],
@@ -286,6 +306,11 @@ def lr_state_gate(
     if len(chains) != len(raw_chains):
         reasons.append("REW-Messkette nicht bei allen drei Messungen gespeichert")
     else:
+        channel_errors = [
+            f"{name}: {error}" for name, entry in named
+            if entry is not None and (error := _role_error(entry, name.removeprefix("B_"), manifest.get("block")))
+        ]
+        reasons.extend(channel_errors)
         statuses = [chain_field_status(c) for c in chains]
         for (name, _), st in zip(named, statuses):
             # Erwartete Angabe fehlt: nie als Uebereinstimmung werten, auch nicht wenn sie ueberall fehlt.
@@ -296,6 +321,8 @@ def lr_state_gate(
         not_applicable = sorted(set.intersection(*na_sets)) if na_sets else []
         for key in _CHAIN_COMPARE_KEYS:
             if key in not_applicable:
+                continue
+            if key == "java_output_channel" and not channel_errors and len(triple) == 3:
                 continue
             reasons += _state_differences(f"REW {key}", [c.get(key) for c in chains])
 
@@ -649,7 +676,7 @@ def _check_data_coverage(fr: dict[str, Any], name: str, warnings: list[str]) -> 
         warnings.append(f"{name}: Frequenzgang deckt {low:g} Hz-{high:g} Hz nicht ab (Daten: {span})")
 
 
-def _state_warnings(used: list[tuple[str, dict[str, Any]]]) -> list[str]:
+def _state_warnings(used: list[tuple[str, dict[str, Any]]], block: int | None) -> list[str]:
     """R1/R2: Zustand je Messung belegt und zwischen den Messungen gleich (#147-Logik
     fuer alle Messungen: fehlend ist nie Uebereinstimmung)."""
     from spatial_analyzer.guided_session import _CHAIN_COMPARE_KEYS, KEF_EXPECTED_KEYS, chain_field_status
@@ -657,7 +684,17 @@ def _state_warnings(used: list[tuple[str, dict[str, Any]]]) -> list[str]:
     warnings: list[str] = []
     chains: list[tuple[str, dict[str, Any]]] = []
     kefs: list[tuple[str, dict[str, Any]]] = []
+    roles_proven = True
     for name, entry in used:
+        channel = entry.get("channel")
+        if isinstance(channel, str) and channel.upper() in ("L", "R", "LR"):
+            error = _role_error(entry, channel.upper(), block)
+            if error:
+                roles_proven = False
+                warnings.append(f"{name}: {error}")
+        else:
+            # Separate Subwoofer-Einträge haben keine belegte Java-Rolle.
+            roles_proven = False
         chain = entry.get("rew_chain")
         status = chain_field_status(chain if isinstance(chain, dict) else None)
         if status["fehlend"]:
@@ -677,7 +714,8 @@ def _state_warnings(used: list[tuple[str, dict[str, Any]]]) -> list[str]:
             if len(values) > 1:
                 warnings.append(f"Zustand zwischen den Messungen verschieden: {label} {key}")
 
-    differing("REW", chains, _CHAIN_COMPARE_KEYS)
+    compared = tuple(k for k in _CHAIN_COMPARE_KEYS if k != "java_output_channel" or not roles_proven)
+    differing("REW", chains, compared)
     differing("KEF", kefs, tuple(sorted({k for _, r in kefs for k in r})))
     return warnings
 
@@ -807,7 +845,7 @@ def build_pipeline_input(
             )
         positions.append(position)
 
-    state_warnings = _state_warnings(used_entries)
+    state_warnings = _state_warnings(used_entries, manifest.get("block"))
     metadata_warnings += state_warnings
     integrity = manifest_integrity(manifest_path, manifest)
     global_reasons: list[str] = []

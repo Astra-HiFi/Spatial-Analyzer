@@ -120,6 +120,29 @@ aus Commit f4836d3, übernommen mit #286.
 - `/measurements/max-measurements` liefert direkt eine Zahl (hier 100).
   Das Limit kann nicht aus der Zahl der Einträge in `/measurements` abgeleitet werden.
 
+### Java-Ausgang und Timing je Sweep
+
+Die [Aufnahme vom 20.12.](belege/rew_messkampagne_b156_20261220.json)
+enthält für REW 5.40 Beta 156 auf 4735 folgende GETs ohne Parameter.
+
+- `/audio/java/output-channel` liefert `{"channel":"L+R"}`.
+- `/audio/java/ref-output-channel` liefert `{"channel":"L"}`.
+- `/measure/timing/reference` liefert `"Acoustic"`.
+
+Die [Kanallisten vom 21.12.](belege/rew_java_kanallisten_b156_20261221.json)
+bestätigen diese Einstellungen und die zulässigen Kanalnamen. Bei REW
+5.40 Beta 156 API 0.9.9 auf Port 4735 ergaben die GETs ohne Parameter
+auf Stand `0de3f63` bei leerem Bestand vor und nach dem Abruf folgende Werte.
+
+- `/audio/java/output-channels` liefert `["L","R","L+R"]`. Der Planschritt
+  `LR` verlangt in REW den Ausgang `L+R`.
+- `/audio/java/ref-output-channels` liefert `["L","R"]`. Im Wohnzimmer
+  bleibt der Referenzkanal bei allen drei Ausgängen auf `L`.
+
+Aktiv waren L+R, Referenz L und Acoustic. Die Wechsel auf einzelne Kanäle
+wurden offline geprüft. Die Einstellung allein bestätigt weder die physische
+Kanalzuordnung noch die erfolgreiche Zeitreferenz einer Messung.
+
 ## Instanzen und Schnittstelle
 
 | Verhalten | Version | Beleg |

@@ -6,6 +6,8 @@ import json
 import numpy as np
 import pytest
 
+from tests.rew_sweep_fixture import java_chain
+
 from spatial_analyzer.guided_session import (
     BLOCKS,
     MANIFEST_VERSION,
@@ -1186,8 +1188,11 @@ class TestSetupNotes:
         path = tmp_path / "m.json"
         profile = PROFILES["wohnzimmer"]
         # Session 1: Block 1, zwei Schritte bestaetigt, dann Quit.
+        client = _scripted_client([[], ["u1"], ["u1", "u2"]])
+        chains = iter(java_chain(ch) for ch in ("L", "L", "R", "R", "L"))
+        client.get_chain_settings = lambda: next(chains)
         _run(
-            profile, _scripted_client([[], ["u1"], ["u1", "u2"]]), path, tmp_path, ["", "", "q"],
+            profile, client, path, tmp_path, ["", "", "q"],
             port_state="stopfen_ein", block=1, setup_notes="Phasenkorrektur EIN",
         )
         assert [e.measurement_name for e in load_manifest(path).entries] == ["P01_L", "P01_R"]
@@ -2928,7 +2933,8 @@ _CHAIN = {
     "java_input_device": {"device": "UMIK-1"},
     "java_output_device": {"device": "Lautsprecher"},
     "java_input_channel": {"channel": 2},
-    "java_output_channel": {"channel": "L+R"},
+    "java_output_channel": {"channel": "L"},
+    "java_ref": {"channel": "L"},
     "asio_device": None,
     "asio_input": None,
     "asio_output": None,
@@ -2937,7 +2943,7 @@ _CHAIN = {
     "output_cal": {"calData": {"calFilePath": ""}},
     "sweep": {"startFrequency": 0, "endFrequency": 20000, "length": "256k", "fillSilenceWithDither": False},
     "level": {"value": -12.0, "unit": "dBFS"},
-    "timing_reference": "None",
+    "timing_reference": "Acoustic",
     "timing_offset": 0.0,
     "measure_protection": {"splLimitAbort": True, "dBSPLLimit": 90},
     "generator_protection": {"splLimitAbort": True, "dBSPLLimit": 90},
@@ -2990,7 +2996,8 @@ class TestRewChain:
         prov = {"micCalPath": "C:\\Users\\X\\7029991_90deg.txt", "soundcardCalPath": "", "timingReference": "Akustische Referenz"}
         text = "\n".join(chain_notes_lines(_CHAIN, prov))
         assert "Treiber: Java, Samplerate: 48000 Hz" in text
-        assert "Eingang: UMIK-1 Kanal 2; Ausgang: Lautsprecher Kanal L+R" in text
+        assert "Eingang: UMIK-1 Kanal 2; Ausgang: Lautsprecher Kanal L" in text and "Kanal L+R" not in text
+        assert "Referenzkanal: L" in text
         assert "Sweep: 0-20000 Hz, Laenge 256k, Pegel -12 dBFS" in text
         assert "SPL-Schutz Messung: an, 90 dB" in text
         assert "Mic-Kal: 7029991_90deg.txt, Soundkarten-Kal: keine" in text
@@ -3004,10 +3011,84 @@ class TestRewChain:
 
 
 class TestRewChainInSession:
+    @pytest.mark.parametrize("fault", ["L+R", "R", "x", "ref", "leer", "modus", "HTTP 400", "Timeout", "treiber"])
+    def test_wrong_before_never_starts(self, tmp_path, fault):
+        chain = java_chain()
+        if fault in ("L+R", "R", "x"):
+            chain["java_output_channel"]["channel"] = fault
+        else:
+            chain["java_output_channel"]["channel"] = "L"
+            if fault == "ref":
+                chain["java_ref"]["channel"] = "R"
+            elif fault == "leer":
+                chain["java_ref"] = {}
+            elif fault == "modus":
+                chain["timing_reference"] = "None"
+            elif fault == "treiber":
+                chain["driver"]["driver"] = "unbekannt"
+            else:
+                chain["nicht_abrufbar"] = ["java_output_channel" if fault == "HTTP 400" else "java_ref"]
+        client = _scripted_client([[], ["u1"]])
+        client.get_chain_settings = lambda: chain
+        messages = []
+        result = _run(PROFILES["wohnzimmer"], client, tmp_path / "m.json", tmp_path,
+                      ["", "q"], block=1, messages=messages)
+        assert not result.entries
+        assert any("Noch nicht messen" in m for m in messages)
+
+    @pytest.mark.parametrize("fault", ["output", "reference", "driver", "failed", "missing", "mode"])
+    def test_wrong_after_requires_new_sweep(self, tmp_path, fault):
+        after = java_chain("L")
+        if fault == "output":
+            after["java_output_channel"]["channel"] = "R"
+        elif fault == "reference":
+            after["java_ref"]["channel"] = "R"
+        elif fault == "driver":
+            after["driver"]["driver"] = "ASIO"
+        elif fault == "failed":
+            after["nicht_abrufbar"] = ["java_ref"]
+        elif fault == "missing":
+            del after["java_ref"]
+        else:
+            after["timing_reference"] = "None"
+        client = _scripted_client([[], ["u1"], ["u1", "u2"]])
+        chains = itertools.chain([java_chain("L"), after, java_chain("L"), java_chain("L")],
+                                 itertools.repeat(java_chain("R")))
+        client.get_chain_settings = lambda: next(chains)
+        messages = []
+        saved = _run(PROFILES["wohnzimmer"], client, tmp_path / "m.json", tmp_path,
+                     ["", "", "q"], block=1, messages=messages)
+        assert [(e.uuid, e.discarded_attempts) for e in saved.entries] == [("u2", 1)]
+        assert any("kann nicht uebernommen werden" in m for m in messages)
+
+    def test_recheck_then_correct_change_is_quiet(self, tmp_path):
+        client = _scripted_client([[], ["u1"], ["u1", "u2"]])
+        chains = iter(java_chain(ch) for ch in ["L+R", "L", "L", "R", "R", "L"])
+        client.get_chain_settings = lambda: next(chains)
+        messages = []
+        path = tmp_path / "m.json"
+        _run(PROFILES["wohnzimmer"], client, path, tmp_path,
+             ["", "", "", "q"], block=1, messages=messages)
+        entries = load_manifest(path).entries
+        assert [(e.measurement_name, e.uuid, e.discarded_attempts) for e in entries] == [
+            ("P01_L", "u1", 0), ("P01_R", "u2", 0)]
+        assert [e.rew_channel_before["java_output_channel"]["channel"] for e in entries] == ["L", "R"]
+        assert not any("GEAENDERT" in e.notes_text for e in entries)
+        assert not any("Messkette gegenueber" in m for m in messages)
+
+    def test_repeat_without_channel_change_is_quiet(self, tmp_path):
+        client = _scripted_client([[], ["u1"], ["u1", "u2"]])
+        client.get_chain_settings = lambda: java_chain("L")
+        messages = []
+        session = _run(PROFILES["wohnzimmer"], client, tmp_path / "m.json", tmp_path,
+                       ["", "", "q"], block=2, use_aba=True, messages=messages)
+        assert [(e.aba_state, e.channel) for e in session.entries] == [("A1", "L"), ("B", "L")]
+        assert not any("Noch nicht messen" in m or "Messkette gegenueber" in m for m in messages)
+
     def test_chain_stored_per_entry_change_warned_and_in_notes(self, tmp_path):
         path = tmp_path / "manifest.json"
         client = _scripted_client([[], ["u1"], ["u1", "u2"]])
-        changed = {**_CHAIN, "level": {"value": -6.0, "unit": "dBFS"}}
+        changed = {**_CHAIN, "java_output_channel": {"channel": "R"}, "level": {"value": -6.0, "unit": "dBFS"}}
         # Je Schritt wird die Kette vor und nach dem Sweep gelesen (seit 09.12.2026);
         # die Aenderung liegt zwischen den Schritten, nicht waehrend eines Schritts.
         chains = itertools.chain([_CHAIN, _CHAIN], itertools.repeat(changed))
@@ -3175,6 +3256,9 @@ class TestKanalkonfigurationRev49:
         )
         lists = iter([[_meta(uid) for uid in ids[:n]] for n in range(4)])
         client.list_measurements = lambda: next(lists)
+        # A1_L, A1_R, drei übersprungene B-Schritte, A2_L und Pause an P02.
+        chains = iter(java_chain(ch) for ch in ("L", "L", "R", "R", "L", "R", "L+R", "L", "L", "L"))
+        client.get_chain_settings = lambda: next(chains)
         inputs = iter(["", "", "s", "s", "s", "", "q"])
         messages = []
         result = run_guided_session(
@@ -3184,7 +3268,7 @@ class TestKanalkonfigurationRev49:
         )
         a2 = next(e for e in result.entries if e.aba_state == "A2")
         assert [f["severity"] for f in a2.qc_findings if f["check"] == "aba_drift"] == ["ok"]
-        assert any("REW-Laenge unbekannt" in text and "512k" in text for text in messages)
+        assert any("REW-Laenge 256k" in text and "512k" in text for text in messages)
 
     def test_lr_only_in_state_b(self):
         profile = PROFILES["wohnzimmer"]
@@ -3197,6 +3281,19 @@ class TestKanalkonfigurationRev49:
         profile = PROFILES["wohnzimmer"]
         plan = build_plan(profile, use_aba=True)
         assert build_measurement_name(profile, plan[0].position_id, plan[0].channel, plan[0].aba_state) == "ABA_A1_P01"
+
+    def test_block2_level_plan_in_dry_run(self, tmp_path):
+        messages = []
+        run_guided_session(
+            PROFILES["wohnzimmer"], use_aba=True, client=None, dry_run=True,
+            port_state="stopfen_ein", block=2, manifest_path=tmp_path / "m.json",
+            notes_dir=tmp_path / "notes", kef_host=None, input_fn=lambda _: "",
+            print_fn=messages.append,
+        )
+        text = "\n".join(messages)
+        assert "82 dB" not in text
+        assert "P01 mit L+R in B" in text and "Reserve" in text and "Schutzgrenze" in text
+        assert "Block 3 und Session 2 Teil b" in text
 
     def test_run_block3_prints_level_and_lr_hints(self, tmp_path):
         messages = []
