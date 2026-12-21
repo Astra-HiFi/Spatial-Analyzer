@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from spatial_analyzer import rew_konventionen as rk
 from spatial_analyzer.rew_client import RewOhneIR
 from spatial_analyzer.rew_workspace import RewStepError, RewWorkspace
 from spatial_analyzer.tool_profile import REW_PROFIL, ToolProfileError, load_profile
@@ -61,20 +62,20 @@ class FakeRew:
             return None
         if method == "GET" and path.startswith("/measurements/") and path.split("/")[2] in self.fr:
             uid = path.split("/")[2]
-            if path.endswith(("/impulse-response?normalised=false", "/ir-windows")):
+            if path.endswith((rk.IR_ROH, "/ir-windows")):
                 # b156 rms_average.ohne_ir, beide Endpunkte nach dem HTTP-Transport.
                 index, meta = next((i, m) for i, m in self.messungen.items() if m["uuid"] == uid)
                 raise RewOhneIR(
-                    f"HTTP 400: {meta['title']} at index {index} uuid {uid} does not have an impulse response"
+                    f"HTTP {rk.OHNE_IR_STATUS}: {meta['title']} at index {index} uuid {uid} {rk.OHNE_IR_ENDE}"
                 )
-            if path.endswith("/frequency-response?smoothing=None"):
+            if path.endswith(rk.FR_LINEAR):
                 return self.fr[uid]
-        if method == "GET" and path.endswith("/impulse-response?normalised=false"):
+        if method == "GET" and path.endswith(rk.IR_ROH):
             # BELEG: ir_rueckweg, Einheit "percent", Werte float32(h) * 100.
             ir = self.ir[path.split("/")[2]]
             h = np.frombuffer(base64.b64decode(ir["data"]), ">f4")
-            return {**ir, "unit": "percent",
-                    "data": base64.b64encode((h * np.float32(100)).astype(">f4").tobytes()).decode()}
+            return {**ir, "unit": rk.IR_EINHEIT,
+                    "data": base64.b64encode((h * rk.IR_FAKTOR).astype(">f4").tobytes()).decode()}
         if method == "DELETE":
             uuid = path.rsplit("/", 1)[1]
             self.messungen = {k: v for k, v in self.messungen.items() if v["uuid"] != uuid}
@@ -86,7 +87,7 @@ class FakeRew:
             # dienen nur der Identitätsprüfung, keine Simulation der Mittelung.
             uid = f"u{self.n}"
             start, step, count = RMS["vergleich"]["mittel_raster"]
-            self.fr[uid] = {"startFreq": start, "freqStep": step, "smoothing": "None", "unit": "SPL",
+            self.fr[uid] = {"startFreq": start, "freqStep": step, "smoothing": rk.UNGEGLAETTET, "unit": "SPL",
                             "magnitude": base64.b64encode(np.ones(count, ">f4").tobytes()).decode()}
             entry = {**RMS["results"]["4"], "UUID": uid}
             self.messungen[str(self.n)] = {"uuid": uid, "title": entry["New measurement"]}

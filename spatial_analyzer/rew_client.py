@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 import numpy as np
 import requests
 
+from spatial_analyzer import rew_konventionen as rk
 from spatial_analyzer.tool_profile import (
     ToolProfile,
     ToolProfileError,
@@ -337,10 +338,10 @@ class _WorkspaceHttp:
 
     def _call(self, method: str, path: str, body: Any, release: _Release | None) -> Any:
         r = _send(self.session, self.base, self.timeout, method, path, body, release)
-        if path == "/measurements/command" and r.status_code != {"Save all": 200, "Load": 202}[body["command"]]:
+        if path == "/measurements/command" and r.status_code != {"Save all": rk.SAVE_ALL_STATUS, "Load": rk.LOAD_STATUS}[body["command"]]:
             raise RewApiError(f"Unerwarteter Status beim Dateibefehl: {r.status_code}")
-        if (method == "GET" and r.status_code == 400
-                and path.endswith(("/impulse-response?normalised=false", "/ir-windows"))):
+        if (method == "GET" and r.status_code == rk.OHNE_IR_STATUS
+                and path.endswith((rk.IR_ROH, "/ir-windows"))):
             try:
                 error = r.json()
             except ValueError:
@@ -348,8 +349,8 @@ class _WorkspaceHttp:
             message = error.get("message") if isinstance(error, dict) else None
             uid = path.split("/")[2]
             if isinstance(message, str) and re.search(
-                    rf" at index [0-9]+ uuid {re.escape(uid)} does not have an impulse response\Z", message):
-                raise RewOhneIR(f"HTTP 400: {message}")
+                    rf" at index [0-9]+ uuid {re.escape(uid)} {re.escape(rk.OHNE_IR_ENDE)}\Z", message):
+                raise RewOhneIR(f"HTTP {r.status_code}: {message}")
         if r.status_code not in (200, 201, 202):
             raise RewApiError(f"{method} {path} -> HTTP {r.status_code}: {r.text[:200]}")
         return r.json() if r.content else None
@@ -651,7 +652,7 @@ class ReadOnlyRewClient:
         `unit`.
         """
         _check_uuid(uuid)
-        data = self._request(f"/measurements/{uuid}/frequency-response?smoothing=None")
+        data = self._request(f"/measurements/{uuid}{rk.FR_LINEAR}")
         _require_unsmoothed(data, "Frequenzgang")
         return decode_frequency_response(data)
 
@@ -667,7 +668,7 @@ class ReadOnlyRewClient:
         Rueckgabe: `freq_hz`, `group_delay_s`, `smoothing`, `unit`.
         """
         _check_uuid(uuid)
-        data = self._request(f"/measurements/{uuid}/group-delay?smoothing=None")
+        data = self._request(f"/measurements/{uuid}/group-delay?smoothing={rk.UNGEGLAETTET}")
         _require_unsmoothed(data, "Gruppenlaufzeit")
         if not isinstance(data, dict) or data.get("unit") != "s":
             raise RewApiError(f"Gruppenlaufzeit: Einheit {data.get('unit') if isinstance(data, dict) else None!r} statt 's'")
@@ -709,8 +710,8 @@ class ReadOnlyRewClient:
         `sample_rate_hz`, `timing_reference`, `unit`, `normalised`.
         """
         _check_uuid(uuid)
-        flag = "true" if normalised else "false"
-        data = self._request(f"/measurements/{uuid}/impulse-response?normalised={flag}")
+        suffix = rk.IR_NORMIERT if normalised else rk.IR_ROH
+        data = self._request(f"/measurements/{uuid}{suffix}")
         result = decode_impulse_response(data)
         result["normalised"] = bool(normalised)
         return result
@@ -759,7 +760,7 @@ def _require_unsmoothed(data: Any, was: str) -> None:
     """
     if not isinstance(data, dict):
         raise RewApiError(f"{was}-Antwort ist kein JSON-Objekt")
-    if data.get("smoothing") != "None":
+    if data.get("smoothing") != rk.UNGEGLAETTET:
         raise RewApiError(f"{was}: REW meldet Glaettung {data.get('smoothing')!r} statt 'None'")
     if data.get("ppo") is not None or data.get("freqStep") is None:
         raise RewApiError(f"{was}: kein lineares Raster (ppo={data.get('ppo')!r}) - ungeglaettet erwartet")
