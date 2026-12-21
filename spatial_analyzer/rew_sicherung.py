@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from . import rew_konventionen as rk
 from .mdat import MdatParser
 from .rew_client import RewApiError, decode_frequency_response
 
@@ -75,7 +76,7 @@ def pruefe_datei(pfad: Path, erwartet: dict[str, Any]) -> str:
         if "ir" not in soll:
             raise RewApiError(f"Sicherung: unerwartete IR bei {uid}")
         # REW b156, docs/belege/rew_rohdaten_b156_20261219.json, ir_rueckweg.
-        percent = ir.samples.astype(np.float32) * np.float32(100)
+        percent = ir.samples.astype(np.float32) * rk.IR_FAKTOR
         if (ir_digest(percent) != soll["ir"] or ir.start_time_s != soll["start"]
                 or abs(ir.sample_interval_s * soll["rate"] - 1.0) > 1e-6):
             raise RewApiError(f"Sicherung: IR oder Zeitbezug abweichend bei {uid}")

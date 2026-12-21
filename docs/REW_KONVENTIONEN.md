@@ -1,6 +1,6 @@
 # REW-API: belegte Konventionen
 
-Stand: 20.12.2026, REW 5.40 Beta 156 (API 0.9.9). Bezug: docs/SPECIFICATION.md Abschnitt 3.H.
+Stand: 21.12.2026, REW 5.40 Beta 156 (API 0.9.9). Bezug: docs/SPECIFICATION.md Abschnitt 3.H.
 
 Diese Datei ist die eine Stelle, an der festgehalten wird, wie sich REW über die API tatsächlich verhält.
 Neuer REW-Code, Test-Attrappen und Reviews prüfen dagegen (Regeln E1–E4, todo 19.12.2026).
@@ -17,6 +17,30 @@ in einem Code-Kommentar. Am selben Tag fielen zwei weitere solche Fälle auf.
 - **E4:** Jedes Review fragt: „Verhält sich die Attrappe wie das echte REW? Woher wissen wir das?“
 
 Ein Eintrag gilt nur für die genannte Version. Nach einem REW-Update ist jeder Punkt erneut zu prüfen (Profilprinzip, `tool_profile.py`).
+
+## Abnahme für G1 bis G7
+
+Bei jedem betroffenen Schritt den alten Prüfstand, frühere Gegenbeispiele und Änderungen
+an den Aufrufern nennen. Für E2 wird der geänderte Weg mit bekannter Eingabe am echten
+REW geprüft. Version, Port, Commit, Soll, Ist und verbleibende Unsicherheit gehören
+zum Beleg. Bei unverändertem Verhalten den passenden früheren Lauf samt Grenzen nennen.
+Ein Verweis in der PR-Beschreibung prüft nur, dass die Datei existiert.
+
+| Schritt | E2 und E4 im betroffenen Weg prüfen |
+|---|---|
+| G1 Zugriff | Profil, Version und Eingang müssen passen. Einen gesperrten Fall vor dem Senden erkennen. |
+| G2 Sicherung | Inhalt vor und nach dem Laden vergleichen. Eine falsche Sicherung erkennen. |
+| G3 Herkunft | Daten aus der Quelle nachweisen. Abweichende oder fehlende Herkunft darf keine Freigabe liefern. |
+| G4 Schnittstelle | Auch geänderte Voreinstellungen erkennen. Portbezug der Beschreibung dokumentieren. |
+| G5 API-Abgleich | Einheit und Antwortform belegen. Fehlende Felder offen ausweisen. |
+| G6 Lesen | Raster, Bezug und Verarbeitung gegen bekannte Werte prüfen. Eine falsche Skalierung muss auffallen. |
+| G7 Schreiben | Nur freigegebene Wege prüfen. Besitz, Rücklesen und Wiederherstellung belegen. Schall erfordert gesonderte Zustimmung. |
+
+E4 fragt, welche Aufnahme die Attrappe stützt und welchen konkreten Fehler der Test
+entdecken würde. `rew_konventionen.py` bündelt Abrufpfade, IR-Skalierung, Fehlermeldung
+und Statuscodes. Die Gegenprobe in `tests/test_rew_konventionen.py` liest die Aufnahme
+von b156 unabhängig davon. Gemeinsame Konstanten allein würden einen gemeinsamen Fehler
+verdecken. Neue Erkenntnisse hier ergänzen (E3). Die Profilfreigabe bleibt separat.
 
 ## Impulsantwort
 

@@ -230,7 +230,7 @@ def _interpolate_channel_to_common_grid(
 
 
 # #175: Rohphasenschritte ueber 45 Grad zwischen Nachbarpunkten gelten als grob
-# (siehe grid.coarse_phase_energy_fraction). 1 % ist nur eine Warnschwelle.
+# (siehe grid.coarse_phase_energy_fraction). Über 1 % oder unbekannt sperrt SAFE bei Umrasterung (#228).
 # Auch bei 0 % koennen ganze Phasenumlaeufe zwischen Stuetzstellen fehlen.
 # Der Anteil liefert keinen Freigabenachweis.
 MAX_COARSE_PHASE_FRACTION = 0.01

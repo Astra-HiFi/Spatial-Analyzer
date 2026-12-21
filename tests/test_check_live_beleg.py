@@ -31,6 +31,13 @@ def test_profil_und_windowspfad_zaehlen():
                             "spatial_analyzer/tool_profiles/rew_5_40_b156_schnittstelle.json"])
 
 
+def test_ausgefuellte_pr_vorlage_erfuellt_ci():
+    vorlage = (_PFAD.parents[1] / ".github/pull_request_template.md").read_text(encoding="utf-8")
+    body = vorlage.replace("docs/belege/<datei>.json", BELEG)
+    ok, msg = clb.pruefe(["spatial_analyzer/rew_konventionen.py"], body, _da(BELEG))
+    assert ok, msg
+
+
 def test_vorhandener_beleg_gruen():
     ok, _ = clb.pruefe(["spatial_analyzer/rew_client.py"], f"Text\nLive-Beleg: {BELEG}\n", _da(BELEG))
     assert ok

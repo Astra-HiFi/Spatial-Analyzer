@@ -38,7 +38,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from spatial_analyzer import rew_sicherung as rs
+from spatial_analyzer import rew_konventionen as rk, rew_sicherung as rs
 from spatial_analyzer.atomic_io import atomic_write_text
 from spatial_analyzer.rew_client import (
     RewOhneIR, _Level, _Release, _WorkspaceHttp, _check_uuid, _permission, decode_impulse_response,
@@ -50,8 +50,6 @@ Transport = Callable[[str, str, Any], Any]
 
 
 
-#: REW-Einheit 'percent' der unnormierten IR (GET ...?normalised=false), Faktor exakt in float32.
-_IR_PROZENT = np.float32(100)
 
 class RewStepError(RuntimeError):
     """Ein Schritt ist ungueltig (REW-Fehler, Ruecklesen weicht ab, Ergebnis nicht eindeutig)."""
@@ -115,7 +113,7 @@ class RewWorkspace:
         ws.protokoll  # alle Schritte, Meldungen, Wiederherstellung
     """
 
-    IR_ABRUF = "path:GET /measurements/{uuid}/impulse-response?normalised=false"
+    IR_ABRUF = "path:GET /measurements/{uuid}" + rk.IR_ROH
     KENNUNG = "[SPATIAL "
 
     def __init__(self, transport: Transport, profil: ToolProfile | None = None,
@@ -332,12 +330,12 @@ class RewWorkspace:
             if meta.get("uuid") != uid:
                 raise RewStepError(f"Messung {uid} nicht sicher identifizierbar")
             try:
-                ir = decode_impulse_response(self._t("GET", pfad + "/impulse-response?normalised=false", None))
+                ir = decode_impulse_response(self._t("GET", pfad + rk.IR_ROH, None))
             except RewOhneIR:
-                fr = self._t("GET", pfad + "/frequency-response?smoothing=None", None)
+                fr = self._t("GET", pfad + rk.FR_LINEAR, None)
                 daten[uid] = rs.fr_fingerabdruck(fr, meta)
                 continue
-            if ir["unit"] != "percent" or not ir["sample_rate_hz"]:
+            if ir["unit"] != rk.IR_EINHEIT or not ir["sample_rate_hz"]:
                 raise RewStepError(f"Messung {uid} nicht sicher identifizierbar")
             daten[uid] = {
                 "ir": rs.ir_digest(ir["samples"]), "start": ir["start_time_s"], "rate": ir["sample_rate_hz"],
@@ -737,7 +735,7 @@ class RewWorkspace:
 
     def _pruefe_ir(self, uuid: str, quelle: tuple[bytes, int]) -> None:
         self._erlaube_kennung(self.IR_ABRUF)
-        ir = decode_impulse_response(self._t("GET", f"/measurements/{uuid}/impulse-response?normalised=false", None))
+        ir = decode_impulse_response(self._t("GET", f"/measurements/{uuid}{rk.IR_ROH}", None))
         self._pruefe_meldungen(f"IR-Identitaet {uuid}")
         digest = hashlib.sha256(ir["samples"].astype(">f4").tobytes()).digest()
         if (digest, ir["sample_rate_hz"]) != quelle or ir["start_time_s"] != 0:
@@ -926,7 +924,7 @@ class RewWorkspace:
         # REW liefert die IR bei normalised=false in "percent": bitgenau float32(h) * 100
         # (live belegt an b156, 48/44,1 kHz, docs/belege/rew_rohdaten_b156_20261219.json).
         # Der Identitaetsvergleich erwartet deshalb diese Werte, weiter exakt per SHA-256.
-        erwartet = (h.astype(np.float32) * _IR_PROZENT).astype(">f4").tobytes()
+        erwartet = (h.astype(np.float32) * rk.IR_FAKTOR).astype(">f4").tobytes()
         uuid = self._neue_messung(vorher, f"import {name}", erwarteter_titel=self.praefix + name,
                                   quelle=(hashlib.sha256(erwartet).digest(), int(fs)))
         self._pruefe_meldungen(f"import {name}")

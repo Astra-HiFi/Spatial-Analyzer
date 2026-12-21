@@ -1,6 +1,11 @@
 # Projekt-Verfassung & KI-Arbeitsteilung (`AGENTS.md`)
 
-## 0. Aktueller Stand (nur hier pflegen)
+## 0. Projektstand und historische Entscheidungen
+
+Datierte Einträge geben den Stand der jeweiligen Prüfung wieder. Spätere Entscheidungen
+zum selben Verfahren gehen vor. So ersetzt #142 die frühere 30-%-Regel B2. Die
+Einzelpositionsprüfung ist umgesetzt, die Fehlalarmquote bleibt über Ziel. Frühere
+Gegenbeispiele und ihre Grenzen vor jeder Änderung mit dem aktuellen Code abgleichen.
 - **Arbeits-Branch:** `main`. Der Branch `fix/package-a-measurement-qc-20261124` ist mit PR #31 gemergt und abgeschlossen.
 - **Arbeitspakete für Claude Code:** `Paket A` (Mess-QC, Commits `90473f4`, `354bfbe`), `Paket B` (guided session QC, Commit `ce2bbb3`) und `Paket C` (Filter-Export, Saxx/Mosconi-Adapter) sind implementiert und Bestandteil von PR #31 (gemergt am 27.11.2026, laut GitHub `MERGED`).
 - **Bezeichnung (Festlegung):** „Paket A/B/C“ bezieht sich auf die Pakete aus PR #31. Die Labels in Commit `b0abfb3` sind davon zu trennen: „Package A (release integrity)“ meint die Release-Bindung in `filter_export`, „Package B (Saxx mapping integrity)“ meint die Saxx-Mapping-Integrität. Für das zweite Label gilt künftig „Mapping-Integrität“.
@@ -68,19 +73,22 @@
 
 ## 1. Rollen & Zuständigkeiten
 
-Gültig seit 18.12.2026 (Arbeitsvereinbarung des Nutzers für alle Projekte). Ersetzt die Fassung vom 28.11.2026 (Sonnet-Review-Sitzung als Pflicht, Mensch als einziger Merger), die als historisch gilt.
+Arbeitsvereinbarung vom 21.12.2026. Frühere Projektleiterangaben in Abschnitt 0
+bezeichnen den damaligen Stand. Aktuelle Zuständigkeiten stehen auch in der gemeinsamen Aufgabenliste.
 
 | Rolle | Aufgaben | Grenze |
 |---|---|---|
 | **Nutzer (Klaus)** | Ziele, Prioritäten, Kosten, akzeptable Risiken; Hardware, Messungen am Gerät, Käufe | Ist kein technischer Vermittler zwischen Astra und Opus |
-| **Opus 5.5 (Claude Code), Projektleiter und Prüfer** | Unabhängige kritische Prüfung von Astras Arbeit, Code bereinigen, Schnittstellen/Doku prüfen, Projektstruktur, GitHub und Versionen; entscheidet Freigabefragen und dokumentiert sie (Issue/PR) | Eigene Codeänderungen gehen vor dem Merge an Astra zur Gegenkontrolle |
-| **Astra 6.3 (Codex), Entwicklung** | Analyse, Planung, Umsetzung, Fehlerbehebung, Tests, technische Doku in eigenen lokalen Klonen | Kein GitHub-Schreibzugang: Opus pusht Astras Branches und stellt PRs ein |
+| **Astra (Codex), Projektleitung und Entwicklung** | Prioritäten, technische Entscheidungen, Entwicklung, Tests und Dokumentation in eigenen Arbeitskopien, Gegenprüfung von Opus-Code | Keine Selbstfreigabe, kein Merge, keine Änderung am Branch-Schutz |
+| **Opus (Claude Code), Kontrolle** | Unabhängige Prüfung von Code, Entscheidungen und Belegen, GitHub, Freigabe und Merge | Eigene Änderungen vor dem Merge an Astra zur Gegenkontrolle |
 | **Claude Sonnet (Subagent)** | Optionales zusätzliches unabhängiges Review | Ersetzt nicht die gegenseitige Kontrolle Astra/Opus |
+
+GitHub-Schreibvorgänge liegen bei Opus. Eine gesonderte Erlaubnis für Astra ist auf ein geprüftes eigenes Konto und den erlaubten Fork begrenzt. Bei unklarer Kontozuordnung bleiben Änderungen lokal.
 
 Gemeinsame Aufgabenliste: `todo.txt` auf dem Desktop des Nutzers (lokal, nicht im Repo) mit Übergabefach für Nachrichten zwischen Astra und Opus.
 
 ## 2. Ablauf je Arbeitspaket (Vier-Augen-Prinzip)
-1. **Plan & Check (nur lesend):** tatsächlichen Repository-Zustand prüfen, Ansatzpunkte benennen. Fachliche Freigabefragen (Kriterien, Gate, Schwellen) entscheidet der Projektleiter (Opus) mit Begründung und vorab festgelegtem Abnahmetest.
+1. **Plan & Check (nur lesend):** tatsächlichen Repository-Zustand prüfen, Ansatzpunkte benennen. Astra legt fachliche Vorschläge zu Kriterien, Gate oder Schwellen mit Begründung und Abnahmetest vorab fest. Opus prüft unabhängig und entscheidet über die Freigabe. Nutzerentscheidungen bleiben Klaus vorbehalten.
 2. **Umsetzung & Test:** auf einem Arbeits-Branch ohne stilles Refactoring geprüfter Funktionen/Tests; betroffene Tests und vor dem PR die gesamte Suite, `ruff check`, `python -m pyright`.
 3. **Gegenkontrolle:** Wer nicht Autor ist, prüft. Astra-Arbeit prüft Opus; Opus-Codeänderungen prüft Astra. Bei Sicherheitsänderungen die Gegenprobe (Test schlägt ohne Fix fehl) im PR nennen.
 4. **Abschluss:** Merge in `main` nur per PR, nach grünen Checks (beide CI-Jobs, siehe Branch-Schutz) und nach der Gegenkontrolle; PRs mit „NICHT MERGEN“ oder „wartet auf Echtdaten“ nie.
@@ -88,7 +96,7 @@ Gemeinsame Aufgabenliste: `todo.txt` auf dem Desktop des Nutzers (lokal, nicht i
 6. **Änderungsorientiert prüfen (19.12.2026, gilt für Astra und Opus):** Nach jeder Review Commit-SHA, geprüfte Dateien, Befunde und offene Punkte festhalten (Doku-Repo `Kontrollinstanz/PRUEFSTAND.md`). Folge-Reviews prüfen nur Änderungen seit dem bestätigten Prüfstand und deren Auswirkungen. Belegtes REW-Verhalten wird nur bei Codeänderung, REW-Versionswechsel oder konkretem Zweifel erneut live getestet; Belege nennen REW-Version und Commit. Volle Testsuite nur bei Abgabe und in der CI. Die unabhängige Review bleibt.
 
 ## 3. Git- & Sicherheitsregeln (verbindlich)
-1. **Branch-Schutz:** Entwicklung ausschließlich auf Arbeits-Branches. Kein direkter Push in `main` (technisch erzwungen seit 18.12.2026: PR und beide CI-Checks Pflicht, auch für Admins, kein Force-Push). Merge durch den Projektleiter nach Abschnitt 2.
+1. **Branch-Schutz:** Entwicklung ausschließlich auf Arbeits-Branches. Kein direkter Push in `main` (technisch erzwungen seit 18.12.2026: PR und beide CI-Checks Pflicht, auch für Admins, kein Force-Push). Merge durch Opus nach Abschnitt 2.
 2. **Lesen und Schreiben getrennt:** `ReadOnlyRewClient` führt ausschließlich `GET`-Anfragen aus. Schreibzugriffe auf REW gibt es nur auf genau zwei Wegen: (a) `rew_workspace.RewWorkspace` (Werkzeugprofil, Sichern/Rücklesen/Wiederherstellen, Eigentumsnachweis per UUID und Quelldaten-Hash, siehe unten), (b) die Notes-Ausnahme. Sweeps löst Spatial derzeit nicht aus: Die Funktion `messung_starten_api` ist im Werkzeugprofil gesperrt, der Mensch startet jede Messung (erlaubt ist es grundsätzlich nach der Entscheidung vom 13.12.2026, sobald der Weg belegt und freigegeben ist). **Ausnahme (b) (05.12.2026, Nutzerentscheidung):** `rew_notes_writer.RewNotesWriter` setzt in der geführten Session Name und Notes der gerade erkannten Messung (`PUT /measurements/<uuid>`, nur `title`/`notes`, mit Rücklese-Prüfung). Grund: alle Mess- und Geräteeinstellungen (KEF, Saxx) müssen an der Messung in der `.mdat` stehen. Weitere Schreibzugriffe nur mit neuer Entscheidung.
    **Neue Entscheidung (13.12.2026, Nutzer): Spatial darf REW vollständig bedienen** (importieren, einrichten, Befehle ausführen, messen; Messen per API ist derzeit im Werkzeugprofil gesperrt, siehe Regel 2). Damit gelten verbindlich:
    - **Werkzeugprofil:** Jede REW-Funktion wird nur über `tool_profile.require(funktion, laufende_version)` genutzt. Erlaubt ist nur Status `belegt` bei gleicher REW-Version. Ein `belegt` entsteht nur durch unabhängige Validierung außerhalb von Spatial. Spatial setzt es nie selbst.
@@ -100,7 +108,7 @@ Gemeinsame Aufgabenliste: `todo.txt` auf dem Desktop des Nutzers (lokal, nicht i
    - **Keine Veränderung der Originalmessungen (Nutzer 13.12.2026):** Spatial arbeitet mit eigenen Kopien und eigenen Testdaten. Anwendermessungen sind nur Eingang von Verarbeitungen, die laut Profil ihre Eingänge unverändert lassen. Am Ende eines Laufs wird geprüft, ob alle Anwendermessungen unverändert vorhanden sind.
    - **Globale Voreinstellungen:** Laden einer `.mdat` übernimmt Einstellungen der Datei global, z. B. die Raumkurve (belegt 13.12.2026). Der Workspace liest die EQ-, Ziel- und Kalibrier-Voreinstellungen beim Start. Unerklärte Änderungen am Ende sind ein Fehler und werden nicht automatisch zurückgesetzt, weil sie vom Nutzer stammen können.
    - **Keine Vermischung der Arbeitsbereiche:** Jede Spatial-Messung trägt im Namen `[SPATIAL <lauf>] `, auch abgeleitete, die nach dem Entstehen umbenannt und zurückgelesen werden. Messungen mit dieser Kennung aus früheren Läufen werden als Reste gemeldet und nicht angefasst. Das Protokoll trennt Anwenderdaten (nur gelesen) und Spatial-Daten.
-3. **Do-No-Harm-Gate:** Die Prüflogik (`SAFE`, `UNSAFE`, `INCONCLUSIVE`) in `eq_solver.py` und `pipeline.py` bleibt unverändert; nicht freigegebene Zustände müssen Exporte blockieren. Änderungen an den Kriterien nur mit Entscheidung des Projektleiters und vorab festgelegtem Abnahmetest (zuletzt #142, Stufe 5).
+3. **Do-No-Harm-Gate:** Die Prüflogik (`SAFE`, `UNSAFE`, `INCONCLUSIVE`) in `eq_solver.py` und `pipeline.py` bleibt unverändert; nicht freigegebene Zustände müssen Exporte blockieren. Änderungen an den Kriterien nur mit begründeter Entscheidung, unabhängiger Freigabe und vorab festgelegtem Abnahmetest (zuletzt #142, Stufe 5).
 4. **Datenschutz & `.gitignore`:** Niemals Original-Executables (`.exe`), Firmware-Dumps oder echte Subwoofer-Backups (`.datdsp`, `.datgrp`) committen oder in öffentliche Repositories laden. Tests nutzen ausschließlich synthetische Testvektoren.
 
 ## 4. Fachliche Architektur-Grenzen
@@ -158,4 +166,4 @@ Vor jedem Arbeitsschritt und vor dem Erstellen jedes Übergabeprotokolls alle si
 
 Jedes Übergabeprotokoll enthält für alle sieben Punkte eine kurze Antwort mit Beleg oder Begründung. Noch fehlende Ergebnisse als **offen** kennzeichnen und den nächsten Prüfschritt nennen. **Nicht anwendbar** jeweils begründen. Offene Befunde, die die Aussagekraft einschränken, im Urteil ausweisen.
 
-Erforderliche Freigabefragen ausdrücklich an den Projektleiter richten und die Freigabe vor dem betroffenen Schritt abwarten. Eingefrorene Kriterien oder Prüfskripte niemals eigenmächtig ändern. Die Eigenprüfung ersetzt das unabhängige Review gemäß Abschnitt 2 der `AGENTS.md` nicht.
+Erforderliche Freigabefragen ausdrücklich an die zuständige unabhängige Prüfinstanz oder an Klaus richten und die Freigabe vor dem betroffenen Schritt abwarten. Eingefrorene Kriterien oder Prüfskripte niemals eigenmächtig ändern. Die Eigenprüfung ersetzt das unabhängige Review gemäß Abschnitt 2 der `AGENTS.md` nicht.

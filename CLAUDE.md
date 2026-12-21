@@ -16,4 +16,4 @@ Vor jedem Arbeitsschritt und vor dem Erstellen jedes Übergabeprotokolls alle si
 
 Jedes Übergabeprotokoll enthält für alle sieben Punkte eine kurze Antwort mit Beleg oder Begründung. Noch fehlende Ergebnisse als **offen** kennzeichnen und den nächsten Prüfschritt nennen. **Nicht anwendbar** jeweils begründen. Offene Befunde, die die Aussagekraft einschränken, im Urteil ausweisen.
 
-Erforderliche Freigabefragen ausdrücklich an den Projektleiter richten und die Freigabe vor dem betroffenen Schritt abwarten. Eingefrorene Kriterien oder Prüfskripte niemals eigenmächtig ändern. Die Eigenprüfung ersetzt das unabhängige Review gemäß Abschnitt 2 der `AGENTS.md` nicht.
+Erforderliche Freigabefragen ausdrücklich an die zuständige unabhängige Prüfinstanz oder an Klaus richten und die Freigabe vor dem betroffenen Schritt abwarten. Eingefrorene Kriterien oder Prüfskripte niemals eigenmächtig ändern. Die Eigenprüfung ersetzt das unabhängige Review gemäß Abschnitt 2 der `AGENTS.md` nicht.

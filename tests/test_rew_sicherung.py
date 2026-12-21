@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from spatial_analyzer import rew_client as rc
+from spatial_analyzer import rew_konventionen as rk
 from spatial_analyzer import rew_sicherung as rs
 from spatial_analyzer.rew_schnittstelle import BEFEHLSLISTEN
 from spatial_analyzer.rew_workspace import RewStepError, RewWorkspace, http_transport
@@ -37,7 +38,7 @@ def http_setup(monkeypatch, tmp_path):
     zustand.fr = {"startFreq": 20.0, "freqStep": 0.5, "magnitude": _b64([80, 81, 82]),
                   "phase": _b64([0, 1, 2]), "smoothing": "None", "unit": "dB SPL"}
     # LIVE.rms_average.ohne_ir.fr, angepasst an Titel, Index und UUID dieser Sitzung.
-    zustand.fehler = (400, f"P01_L at index 1 uuid {UID} does not have an impulse response")
+    zustand.fehler = (rk.OHNE_IR_STATUS, f"P01_L at index 1 uuid {UID} {rk.OHNE_IR_ENDE}")
 
     def request(method, url, **kw):
         pfad = url.removeprefix(BASE)
@@ -59,13 +60,13 @@ def http_setup(monkeypatch, tmp_path):
             data = {}
         elif pfad == f"/measurements/{UID}":
             data = zustand.meta
-        elif pfad in (f"/measurements/{UID}/impulse-response?normalised=false", f"/measurements/{UID}/ir-windows"):
+        elif pfad in (f"/measurements/{UID}{rk.IR_ROH}", f"/measurements/{UID}/ir-windows"):
             if zustand.ir is None:
                 code, message = zustand.fehler
                 data = {"message": message}
             else:
                 data = zustand.ir if "impulse-response" in pfad else {}
-        elif pfad == f"/measurements/{UID}/frequency-response?smoothing=None":
+        elif pfad == f"/measurements/{UID}{rk.FR_LINEAR}":
             data = zustand.fr
         elif pfad == "/version":
             data = {"message": LIVE["rew_version"]}
@@ -278,7 +279,7 @@ def test_aufraeumen_nach_save_fehler_nur_mit_eigentum(http_setup, abweichung):
     with pytest.raises(RewStepError, match="Sicherung"), http_setup.ws as ws:
         http_setup.meta["title"] = ws.praefix + "Sonde"
         http_setup.liste = {"1": http_setup.meta}
-        http_setup.ir = {"data": _b64([0, 100]), "unit": "percent", "startTime": 0,
+        http_setup.ir = {"data": _b64([0, rk.IR_FAKTOR]), "unit": rk.IR_EINHEIT, "startTime": 0,
                     "sampleRate": 48000, "sampleInterval": 1 / 48000}
         ws.eigene[UID] = http_setup.meta["title"]
         ws._quellen[UID] = (bytes.fromhex(rs.ir_digest(np.array([0, 100]))), 48000)
