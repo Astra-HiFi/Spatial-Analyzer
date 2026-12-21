@@ -13,14 +13,13 @@ import pytest
 
 from spatial_analyzer.pipeline import run_pipeline
 from spatial_analyzer.rew_import import RewImportError, build_pipeline_input, import_from_manifest
-from tests.test_guided_session import _CHAIN as _FULL_CHAIN
+from tests.rew_sweep_fixture import sweep_fields
 from tests.test_rew_import import TIMING_OK, FakeRewClient, _manifest
 
 POSITIONS = ("P01", "P02", "P03", "P04")
 T_E0_DB = 0.5  # Arbeitswert nur fuer die Simulation
 
 
-CHAIN = dict(_FULL_CHAIN)  # vollstaendige Java-Kette, ASIO-Felder None = nicht anwendbar
 KEF = {"volume": 0.4, "desk_mode": "0dB", "wall_mode": "0dB", "phase_correction": True, "high_pass": "90Hz",
        "sub_polarity": "+", "bass_extension": "Standard"}
 _CLOCK = iter(range(10_000))
@@ -36,7 +35,7 @@ def _aba_entry(position, state, channel):
         "status": "completed",
         "notes_text": f"Block: 3\nKanal: {channel}",
         "timestamp": f"2027-03-10T10:{next(_CLOCK) % 60:02d}:00+00:00",
-        "rew_chain": dict(CHAIN),
+        **sweep_fields(channel),
         "kef_snapshot": dict(KEF),
     }
 
@@ -101,7 +100,7 @@ def _write_manifest(tmp_path, manifest, sidecar=True):
 
 
 def _run(tmp_path, client, timing_ok=True, t_e0=T_E0_DB, mutate=None, sidecar=True, after_write=None):
-    manifest = _manifest(_block3_entries(), run_id="sim-run", **(TIMING_OK if timing_ok else {}))
+    manifest = _manifest(_block3_entries(), run_id="sim-run", block=3, **(TIMING_OK if timing_ok else {}))
     if mutate is not None:
         mutate(manifest)
     mpath = _write_manifest(tmp_path, manifest, sidecar)
@@ -241,6 +240,39 @@ def _assert_lr_blocked(report, fragment):
     assert "NICHT BEWERTBAR" in check["grund"] and fragment in check["grund"], check["grund"]
     # L und R bleiben einzeln verwendbar: Analyse laeuft, Bassdiagnose/Moden vorhanden.
     assert report.mode_confirmations_l is not None and report.mode_confirmations_r is not None
+
+
+@pytest.mark.parametrize("error", ["konstant", "getauscht", "Referenz", "fehlt", "vorher", "Treiber", "Modus"])
+def test_lr_requires_channels_and_left_reference(tmp_path, error):
+    def mutate(m):
+        for role in ("L", "R", "LR"):
+            entry = _p01(m, role)
+            if error == "vorher":
+                del entry["rew_channel_before"]
+                continue
+            for key in ("rew_channel_before", "rew_chain"):
+                chain = entry[key]
+                if error == "konstant":
+                    chain["java_output_channel"]["channel"] = "L+R"
+                elif error == "getauscht" and role != "LR":
+                    chain["java_output_channel"]["channel"] = "R" if role == "L" else "L"
+                elif error == "Referenz":
+                    chain["java_ref"]["channel"] = "R"
+                elif error == "fehlt":
+                    del chain["java_ref"]
+                elif error == "Treiber" and key == "rew_channel_before":
+                    chain["driver"]["driver"] = "ASIO"
+                elif error == "Modus":
+                    chain["timing_reference"] = "None"
+
+    data, report = _run(tmp_path, Block3Client(), mutate=mutate)
+    assert data["lr_check_gate"]["manifest_integritaet"]["status"] == "UNVERAENDERT"
+    _assert_lr_blocked(report, "Kanalnachweis")
+
+
+def test_lr_rejects_triplet_in_wrong_block(tmp_path):
+    _, report = _run(tmp_path, Block3Client(), mutate=lambda m: m.update(block=2))
+    _assert_lr_blocked(report, "Block 2")
 
 
 def test_state_gate_open_for_consistent_states(tmp_path):

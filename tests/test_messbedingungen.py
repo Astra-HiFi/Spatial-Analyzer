@@ -135,7 +135,7 @@ class TestChainQueryFailure:  # #147 Nachtrag: ausgefallene/unvollstaendige Abfr
     @pytest.mark.parametrize(
         "before, fragment",
         [
-            (None, "REW-Messkette vor dem Sweep nicht abrufbar"),
+            (None, "Noch nicht messen. REW-Messkette nicht abrufbar"),
             ({**_CHAIN, "level": None}, "REW-Messkette vor dem Sweep unvollstaendig (fehlt: level)"),
             ({**_CHAIN, "nicht_abrufbar": ["sample_rate"]}, "unvollstaendig (fehlt: sample_rate)"),
         ],
@@ -152,11 +152,13 @@ class TestChainQueryFailure:  # #147 Nachtrag: ausgefallene/unvollstaendige Abfr
             return value
 
         client.get_chain_settings = getter
-        # Eingaben: Sweep 1 bestaetigen (verworfen), Sweep 2 bestaetigen, Auffaelligkeit behalten, Pause.
+        # Totalausfall wird bereits vor einem Sweep erkannt. Erneut prüfen,
+        # dann erst messen. Bei anderen Lücken bleibt der Verwerfungsweg aktiv.
         messages: list[str] = []
         manifest = _run(PROFILES["wohnzimmer"], client, tmp_path / "m.json", tmp_path, ["", "", "", "q"], messages=messages)
         assert any(fragment in m for m in messages), messages
-        assert manifest.entries[0].discarded_attempts == 1
+        assert manifest.entries[0].discarded_attempts == (0 if before is None else 1)
+        assert manifest.entries[0].uuid == ("u1" if before is None else "u2")
 
     def test_asio_fields_are_not_applicable_for_java(self):
         from spatial_analyzer.guided_session import chain_field_status

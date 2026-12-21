@@ -103,6 +103,80 @@ def test_start_through_profile_and_transport(answers, monkeypatch):
         client.get_measurement_meta("max-measurements")
 
 
+@pytest.mark.parametrize("fault", [None, "HTTP 400", "Timeout"])
+def test_sweep_evidence_through_http(answers, monkeypatch, fault):
+    from urllib.parse import urlsplit
+    from requests import Timeout
+
+    client = ReadOnlyRewClient()
+    calls = []
+
+    def request(method, url, **kwargs):
+        path = urlsplit(url).path
+        assert method == "GET" and not urlsplit(url).query
+        calls.append(path)
+        if fault == "Timeout" and path == "/audio/java/ref-output-channel":
+            raise Timeout()
+        if fault == "HTTP 400" and path == "/audio/java/output-channel":
+            return SimpleNamespace(status_code=400)
+        if path not in answers:
+            raise gs.RewApiError("Nicht in der Aufnahme")
+        return SimpleNamespace(status_code=200, json=lambda: answers[path])
+
+    monkeypatch.setattr(client._session, "request", request)
+    chain = gs.read_rew_chain(client)
+    for endpoint in ("/audio/java/output-channel", "/audio/java/ref-output-channel",
+                     "/measure/timing/reference"):
+        assert calls.count(endpoint) == 1
+    # Unveränderte GETs belegen L+R mit linker Referenz, niemals P01_L.
+    assert gs.java_channel_error(chain, "L")
+    assert bool(gs.java_channel_error(chain, "LR")) == bool(fault)
+    if fault:
+        key = "java_ref" if fault == "Timeout" else "java_output_channel"
+        assert key in gs.chain_field_status(chain)["fehlend"]
+
+
+def test_measurement_during_setup_never_gets_the_new_channel(monkeypatch):
+    # Bestand auf Ebene der bereits dekodierten UUIDs variieren.
+    client = ReadOnlyRewClient()
+    known = {"alt"}
+    monkeypatch.setattr(client, "measurement_ids", lambda: {"zu-früh"})
+    gs._begin_measurement(client, None, known, True, pytest.fail)
+    assert known == {"alt", "zu-früh"}
+    measurements = [SimpleNamespace(uuid=u) for u in ("alt", "zu-früh")]
+    assert gs.detect_new_measurement(known, measurements).status == "none_found"
+    measurements.append(SimpleNamespace(uuid="neu"))
+    result = gs.detect_new_measurement(known, measurements)
+    assert result.status == "ok" and result.new_measurements[0].uuid == "neu"
+
+    def unreadable():
+        raise gs.RewApiError("Bestand fehlt")
+
+    monkeypatch.setattr(client, "measurement_ids", unreadable)
+    with pytest.raises(gs.SessionInterrupted):
+        gs._begin_measurement(client, None, known, True, lambda _: None)
+
+
+def test_driver_switch_does_not_bypass_channel_check(chain):
+    manifest = SimpleNamespace(start_checks=[{"rew": {"driver": "Java"}}], entries=[])
+    step = gs.SessionStep("P01", "L", None)
+    chain["driver"]["driver"] = "ASIO"
+    problem, evidence = gs._step_channel(manifest, chain, step)
+    assert "Treiber" in problem and evidence is None
+    # Unveränderter ASIO-Weg bleibt von Hand zu prüfen, ohne Java-Nachweis.
+    manifest.start_checks = [{"driver": "ASIO"}]
+    assert gs._step_channel(manifest, chain, step) == (None, None)
+
+
+def test_preliminary_sweep_requires_left_reference(chain):
+    _, end, length = gs._SWEEP_TEST["V01"]
+    chain["sweep"].update(startFrequency=15, endFrequency=end, length=length)
+    chain["java_output_channel"]["channel"] = "L"
+    assert gs._sweep_test_error("V01", chain, None) is None
+    chain["java_ref"]["channel"] = "R"
+    assert "Referenz" in gs._sweep_test_error("V01", chain, None)
+
+
 def test_unchanged_and_routes(chain, options):
     saved = start.check(chain, **options)
     assert saved["rew"]["mic"]["orientation_deg"] == 90

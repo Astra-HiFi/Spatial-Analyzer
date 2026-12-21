@@ -355,9 +355,10 @@ def _sweep_test_error(step: str, chain: dict[str, Any] | None,
     rate = chain.get("sample_rate")
     if not isinstance(rate, dict) or rate.get("value") != 48000:
         return "48 kHz nicht belegt."
-    output = chain.get("java_output_channel")
-    if _chain_driver(chain) == "JAVA" and (not isinstance(output, dict) or output.get("channel") != "L"):
-        return "Java-Ausgang L nicht belegt."
+    if _chain_driver(chain) != "ASIO":
+        problem = java_channel_error(chain, "L")
+        if problem:
+            return problem
     if chain.get("level") is None:
         return "Generatorpegel nicht belegt."
     if reference is not None:
@@ -418,9 +419,10 @@ BLOCKS: dict[int, BlockSpec] = {
         aba_channels=("L",),
         start_notes=(
             "Kanalkonfiguration (Rev. 49): A-B-A mit Testsignal nur auf L.",
-            "Pegelfindung (Rev. 49b) VOR dem ersten Sweep: an P01 im Zustand B einen L+R-Testsweep so "
-            "einstellen, dass hoechstens 82 dB SPL am Mikrofon anliegen. Dieser Generatorpegel gilt "
-            "unveraendert fuer Block 2, Block 3 und Session 2 Teil b.",
+            "Pegelfindung vor Block 2 an P01 mit L+R in B. Reihenspezifische Schutzgrenze und "
+            "Reserve für offene Ports, andere Positionen und Messunsicherheit vorab prüfen. "
+            "Bei fehlender Reserve die Reihe neu planen. Gleiche Ansteuerung für Block 2, "
+            "Block 3 und Session 2 Teil b.",
         ),
     ),
     3: BlockSpec(
@@ -895,7 +897,7 @@ PROVENANCE_SUMMARY_KEYS = (
 # Bloecke, deren Aenderung zwischen zwei Messungen gemeldet wird (Vergleichbarkeit).
 _CHAIN_COMPARE_KEYS = (
     "driver", "sample_rate", "java_input_device", "java_output_device", "java_input_channel",
-    "java_output_channel", "asio_device", "asio_input", "asio_output", "asio_ref_input",
+    "java_output_channel", "java_ref", "asio_device", "asio_input", "asio_output", "asio_ref_input",
     "input_cal", "output_cal", "sweep", "level", "timing_reference", "timing_offset",
     # Schutz-Einstellungen bewusst nicht: sie aendern die Messdaten nicht (stehen aber je Messung im Manifest).
     "sweep_repetitions", "timing_tzero_without_reference",
@@ -950,7 +952,7 @@ def chain_changes(previous: dict[str, Any] | None, current: dict[str, Any] | Non
 # "nicht anwendbar" (REW liefert dort HTTP 400), keine fehlende Angabe.
 CHAIN_REQUIRED_KEYS: tuple[str, ...] = ("driver", "sample_rate", "input_cal", "sweep", "level", "timing_reference")
 _CHAIN_DRIVER_KEYS: dict[str, tuple[str, ...]] = {
-    "JAVA": ("java_input_device", "java_output_device", "java_input_channel", "java_output_channel"),
+    "JAVA": ("java_input_device", "java_output_device", "java_input_channel", "java_output_channel", "java_ref"),
     "ASIO": ("asio_device", "asio_input", "asio_output"),
 }
 _CHAIN_DRIVER_OPTIONAL: dict[str, tuple[str, ...]] = {"ASIO": ("asio_ref_input",)}
@@ -963,6 +965,42 @@ def _chain_driver(chain: dict[str, Any]) -> str | None:
     return value.strip().upper() if isinstance(value, str) and value.strip() else None
 
 
+# #147/#278: Die Referenz bleibt links, auch wenn REW für den nächsten
+# Sweep auf R oder L+R umgestellt wird. Nur diese vier Felder müssen für
+# den späteren Rollennachweis zusätzlich VOR dem Sweep ins Manifest.
+_JAVA_ROLE_KEYS = ("driver", "java_output_channel", "java_ref", "timing_reference")
+_JAVA_OUTPUT = {"L": "L", "R": "R", "LR": "L+R"}
+
+
+def java_channel_error(chain: dict[str, Any] | None, channel: str | None) -> str | None:
+    """Prüft die Einstellung. Ob der Lautsprecher wirklich spielt, bleibt offen."""
+    expected = _JAVA_OUTPUT.get(channel) if isinstance(channel, str) else None
+    if not expected:
+        return "Kein eindeutiger Sollkanal im Messplan."
+    if not isinstance(chain, dict):
+        return "REW-Messkette nicht abrufbar."
+    failed = chain.get("nicht_abrufbar", [])
+    if not isinstance(failed, list) or any(k in failed for k in _JAVA_ROLE_KEYS):
+        return "Treiber, Ausgang oder Timing-Referenz nicht abrufbar."
+    if chain.get("driver") != {"driver": "Java"}:
+        return "Java-Treiber nicht belegt."
+    if chain.get("java_output_channel") != {"channel": expected}:
+        return f"REW > Messen: Ausgang {expected} wählen."
+    if chain.get("timing_reference") != "Acoustic" or chain.get("java_ref") != {"channel": "L"}:
+        return "REW > Messen: akustische Timing-Referenz links wählen."
+    return None
+
+
+def java_role_error(before: dict[str, Any] | None, after: dict[str, Any] | None,
+                    channel: str | None) -> str | None:
+    """Beide Zeitpunkte unabhängig gegen den geplanten Kanal prüfen."""
+    for when, chain in (("vor", before), ("nach", after)):
+        error = java_channel_error(chain, channel)
+        if error:
+            return f"Kanalnachweis {when} dem Sweep fehlt. {error}"
+    return None
+
+
 def chain_field_status(chain: dict[str, Any] | None) -> dict[str, list[str]]:
     """Ordnet die verglichenen Messketten-Felder ein (#147):
     `fehlend` = erwartet, aber nicht belegt (sperrt), `nicht_anwendbar` = gehoert zum
@@ -970,7 +1008,10 @@ def chain_field_status(chain: dict[str, Any] | None) -> dict[str, list[str]]:
     nicht). Ohne Kette ist alles Erwartete fehlend."""
     if not isinstance(chain, dict):
         return {"fehlend": list(CHAIN_REQUIRED_KEYS), "nicht_anwendbar": [], "ungeprueft": []}
-    failed = set(chain.get("nicht_abrufbar") or [])
+    unavailable = chain.get("nicht_abrufbar") or []
+    if not isinstance(unavailable, list) or not all(isinstance(k, str) for k in unavailable):
+        return {"fehlend": ["nicht_abrufbar"], "nicht_anwendbar": [], "ungeprueft": []}
+    failed = set(unavailable)
 
     def present(key: str) -> bool:
         value = chain.get(key)
@@ -1028,6 +1069,8 @@ def chain_notes_lines(chain: dict[str, Any] | None, provenance: dict[str, Any] |
                 f"  Eingang: {_short(chain.get('java_input_device'))} Kanal {_short(chain.get('java_input_channel'))}; "
                 f"Ausgang: {_short(chain.get('java_output_device'))} Kanal {_short(chain.get('java_output_channel'))}"
             )
+            if chain.get("java_ref") is not None:
+                lines.append(f"  Referenzkanal: {_short(chain['java_ref'])}")
             if any(_short(chain.get(k)) in _DEFAULT_DEVICE_NAMES for k in ("java_input_device", "java_output_device")):
                 lines.append("  HINWEIS: Windows-Standardgeraet gewaehlt - echtes Geraet ist nicht dokumentiert, in REW explizit waehlen")
         sweep = chain.get("sweep")
@@ -1943,6 +1986,7 @@ class SessionManifestEntry:
     # Provenienzfelder aus dem MeasurementSummary (PROVENANCE_SUMMARY_KEYS).
     # Optional (07.12.2026), aeltere Manifeste haben sie nicht.
     rew_chain: dict[str, Any] | None = None
+    rew_channel_before: dict[str, Any] | None = None
     rew_provenance: dict[str, Any] | None = None
     # Anzahl der vor dieser Messung verworfenen Sweeps ([r] oder Verwerfen nach QC/
     # Metadatenpruefung), Wiederholungsstatus. Optional (07.12.2026), None = nicht
@@ -2348,7 +2392,7 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # vorher geschriebene Manifeste lesbar bleiben.
         if "rew_write" in entry:
             text(where + "rew_write", entry["rew_write"], nullable=True)
-        for key in ("rew_chain", "rew_provenance"):
+        for key in ("rew_chain", "rew_channel_before", "rew_provenance"):
             if key in entry:
                 dict_or_none(where + key, entry[key])
         if entry.get("audio") is not None:
@@ -2400,6 +2444,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
             metadata_findings=e.get("metadata_findings", []),
             rew_write=e.get("rew_write"),
             rew_chain=e.get("rew_chain"),
+            rew_channel_before=e.get("rew_channel_before"),
             rew_provenance=e.get("rew_provenance"),
             discarded_attempts=e.get("discarded_attempts"),
             audio=e.get("audio"),
@@ -2937,6 +2982,80 @@ def _check_before_sweep(
     return mic_announced
 
 
+def _step_channel(
+    manifest: SessionManifest, chain: dict[str, Any] | None, step: SessionStep,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """ASIO bleibt manuell. Ein Treiberwechsel darf die Java-Prüfung nicht umgehen."""
+    driver = _chain_driver(chain or {})
+    start = manifest.start_checks[-1] if manifest.start_checks else {}
+    previous = next((e for e in reversed(manifest.entries) if e.status == "completed"), None)
+    known = (start.get("rew") or {}).get("driver") or start.get("driver")
+    if not known and previous and previous.rew_chain:
+        known = _chain_driver(previous.rew_chain)
+    if known and str(known).upper() != driver:
+        return "Treiber seit Beginn geändert oder nicht lesbar. Messkette wiederherstellen.", None
+    if driver == "ASIO":
+        return None, None
+    if step.channel is None:
+        return "Kein Sollkanal. Mit q pausieren und für A-B-A den passenden Block wählen.", None
+    error = java_channel_error(chain, step.channel)
+    if error or chain is None:
+        return error, None
+    return None, {key: chain[key] for key in _JAVA_ROLE_KEYS}
+
+
+def _begin_measurement(
+    client: ReadOnlyRewClient, writer: Any, known_uuids: set[str],
+    check_ids: bool, print_fn: Callable[[str], None],
+) -> None:
+    # Ein Sweep aus der Einstellphase darf nicht nachträglich dem nun
+    # passenden Ausgang zugeordnet werden. Bei unklarem Bestand pausieren.
+    if check_ids and isinstance(client, ReadOnlyRewClient):
+        try:
+            known_uuids.update(client.measurement_ids())
+        except RewApiError as exc:
+            print_fn(f"Pause vor dem Sweep. REW-Bestand nicht prüfbar ({exc}).")
+            raise SessionInterrupted from exc
+    if isinstance(writer, RewNotesWriter):
+        try:
+            writer.begin_step()
+        except (RewApiError, ValueError) as exc:
+            print_fn(f"REW-Notes fuer diesen Schritt gesperrt: {exc}")
+
+
+def _sweep_changes(
+    manifest: SessionManifest, step: SessionStep, chain_before: dict[str, Any] | None,
+    channel_before: dict[str, Any] | None, rew_chain: dict[str, Any] | None,
+    print_fn: Callable[[str], None],
+) -> tuple[list[str], list[str], str | None]:
+    """Innerhalb eines Sweeps immer roh vergleichen. Nur zwischen zwei
+    belegten Schritten ist der Ausgang laut Messplan variabel."""
+    previous = next((e for e in reversed(manifest.entries) if e.status == "completed"), None)
+    previous_chain = previous.rew_chain if previous else None
+    role_error = (java_role_error(channel_before, rew_chain, step.channel)
+                  if channel_before is not None else None)
+    changed_during = chain_changes(chain_before, rew_chain)
+    if changed_during:
+        finding = QcFinding(
+            "warning",
+            "chain_during_step",
+            "REW-Messkette hat sich waehrend des Schritts geaendert "
+            f"({', '.join(changed_during)}) - lief der Sweep mit den gespeicherten Einstellungen?",
+        )
+        print_fn(str(finding))  # harter Verwerfungsgrund ueber state_change_reasons (#147)
+    changed_blocks = chain_changes(previous_chain, rew_chain)
+    if ("java_output_channel" in changed_blocks and channel_before is not None
+            and not role_error and previous is not None
+            and not java_role_error(previous.rew_channel_before, previous_chain, previous.channel)):
+        changed_blocks.remove("java_output_channel")
+    if changed_blocks:
+        print_fn(
+            "WARNUNG: REW-Messkette gegenueber der vorigen Messung geaendert: "
+            f"{', '.join(changed_blocks)}. Vergleichbarkeit pruefen."
+        )
+    return changed_during, changed_blocks, role_error
+
+
 def run_guided_session(
     profile: SessionProfile,
     *,
@@ -3101,6 +3220,8 @@ def run_guided_session(
         completed_keys = set()
     check_start = (not dry_run and start_cache is not None
                    and (block_spec is not None or profile.name == "session2b"))
+    direct = (not dry_run and profile.name == "wohnzimmer"
+              and (block_spec is not None or callable(getattr(client, "get_chain_settings", None))))
     input_fn = quit_aware(input_fn)
     try:
         # Erstabfrage; bei einer Fortsetzung nur bestaetigen lassen (Geraete
@@ -3315,11 +3436,6 @@ def run_guided_session(
                 if sweep_test:
                     print_fn(hint or name)
                     input_fn("REW einstellen, Ausgang L pruefen. Noch NICHT messen. Enter zur Kontrolle, q Pause > ")
-                if isinstance(rew_writer, RewNotesWriter) and not dry_run:
-                    try:
-                        rew_writer.begin_step()
-                    except (RewApiError, ValueError) as exc:
-                        print_fn(f"REW-Notes fuer diesen Schritt gesperrt: {exc}")
                 chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None, start=check_start and not legacy_mic)
                 if not dry_run:
                     mic_announced = _check_before_sweep(
@@ -3335,7 +3451,18 @@ def run_guided_session(
                         print_fn(problem)
                         discarded -= 1  # Kein Messversuch vor der Konfigurationspruefung.
                         continue
-                    print_fn("Jetzt genau einen Sweep in REW manuell starten. Erst danach Enter.")
+                channel_before = None
+                if direct:
+                    problem, channel_before = _step_channel(manifest, chain_before, step)
+                    if problem:
+                        print_fn(f"Noch nicht messen. {problem}")
+                        input_fn("REW einstellen. [Enter] erneut prüfen, [q] Pause > ")
+                        discarded -= 1  # Noch kein Sweep, auch beim Kanalwechsel.
+                        continue
+                if not dry_run:
+                    _begin_measurement(client, rew_writer, known_uuids, channel_before is not None, print_fn)
+                    if sweep_test:
+                        print_fn("Jetzt genau einen Sweep in REW manuell starten. Erst danach Enter.")
                 # KEF-Zustand auch VOR dem Sweep (#147): Unterschied vorher/nachher = Messung ungueltig.
                 kef_before = (
                     read_kef_snapshot(kef_host, kef_client_factory, print_fn)
@@ -3344,6 +3471,9 @@ def run_guided_session(
                 )
                 beobachtung = None
                 if audio is None:
+                    if channel_before is not None:
+                        print_fn(f"REW-Ausgang {_short(channel_before['java_output_channel'])}, "
+                                 "akustische Referenz links. Jetzt genau einen Sweep messen.")
                     action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
                 else:
                     try:
@@ -3443,25 +3573,9 @@ def run_guided_session(
                     rew_provenance = {**(rew_provenance or {}), "a1_fr_sha256": _fr_digest(qc_data)}
                 if rew_provenance is not None and "rew_eq" in qc_data:
                     rew_provenance["rew_eq"] = qc_data["rew_eq"]
-                previous_chain = next(
-                    (e.rew_chain for e in reversed(manifest.entries) if e.status == "completed" and e.rew_chain),
-                    None,
+                changed_during, changed_blocks, role_error = _sweep_changes(
+                    manifest, step, chain_before, channel_before, rew_chain, print_fn,
                 )
-                changed_during = chain_changes(chain_before, rew_chain)
-                if changed_during:
-                    finding = QcFinding(
-                        "warning",
-                        "chain_during_step",
-                        "REW-Messkette hat sich waehrend des Schritts geaendert "
-                        f"({', '.join(changed_during)}) - lief der Sweep mit den gespeicherten Einstellungen?",
-                    )
-                    print_fn(str(finding))  # harter Verwerfungsgrund ueber state_change_reasons (#147)
-                changed_blocks = chain_changes(previous_chain, rew_chain)
-                if changed_blocks:
-                    print_fn(
-                        "WARNUNG: REW-Messkette gegenueber der vorigen Messung geaendert: "
-                        f"{', '.join(changed_blocks)}. Vergleichbarkeit pruefen."
-                    )
 
                 mic_error = None
                 if not dry_run and manifest.mic_calibration is not None:
@@ -3496,6 +3610,8 @@ def run_guided_session(
                         problem = _sweep_test_error(step.position_id, rew_chain, chain_before)
                         if problem:
                             state_reasons.append(problem)
+                    if role_error:
+                        state_reasons.append(role_error)
                     if mic_error:
                         state_reasons.append(mic_error)
                     reasons = state_reasons + discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
@@ -3614,6 +3730,7 @@ def run_guided_session(
                         ],
                         rew_write=rew_write,
                         rew_chain=rew_chain,
+                        rew_channel_before=channel_before,
                         rew_provenance=rew_provenance,
                         discarded_attempts=discarded,
                         audio=beobachtung,

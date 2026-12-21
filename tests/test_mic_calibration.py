@@ -1,12 +1,11 @@
 """#279 – b156-Eingang mit gezielten Variationen, keine Live-Aussage über Varianten."""
 
 import json
-from pathlib import Path
 
 import pytest
 
 from spatial_analyzer import mic_calibration as mic
-from spatial_analyzer.rew_client import CHAIN_SETTINGS_PATHS
+from tests.rew_sweep_fixture import java_chain, sweep_fields
 from spatial_analyzer.compare import run_compare
 from spatial_analyzer.pipeline import run_pipeline
 from spatial_analyzer.rew_import import RewImportError, build_pipeline_input
@@ -14,9 +13,7 @@ from tests.test_rew_import import FakeRewClient, _manifest, _lr_entries
 
 
 def recorded_chain():
-    path = Path(__file__).parents[1] / "docs/belege/rew_messkampagne_b156_20261220.json"
-    answers = json.loads(path.read_text(encoding="utf-8-sig"))["antworten"]
-    return {key: answers[url] for key, url in CHAIN_SETTINGS_PATHS.items() if url in answers}
+    return java_chain("L")
 
 
 def with_file(chain, path):
@@ -97,7 +94,8 @@ def imported(tmp_path, degree, path=None):
     rec = mic.confirm(chain, None, tmp_path, lambda _: "JA" if path else "OHNE", print, degree)
     entries = _lr_entries()
     for e in entries:
-        e.update(rew_chain=chain, rew_provenance={"mic_orientation_deg": degree})
+        e.update(**sweep_fields(e["channel"]), rew_provenance={"mic_orientation_deg": degree})
+        e["rew_chain"]["input_cal"] = chain["input_cal"]
     return _manifest(entries, mic_calibration=rec), client
 
 
