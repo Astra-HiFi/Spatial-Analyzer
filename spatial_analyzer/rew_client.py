@@ -525,9 +525,11 @@ class ReadOnlyRewClient:
             result[key] = data if isinstance(data, dict) else None
         return result
 
-    def get_chain_settings(self) -> dict[str, Any]:
+    def get_chain_settings(self, *, active_only: bool = False) -> dict[str, Any]:
         """Messketten-Einstellungen (nur GET) fuer die Provenienz je Messung.
 
+        Mit active_only nur Geräte des erkannten Treibers, bei Java zusätzlich
+        der Referenzkanal. Keine Treiberabfragen auf Verdacht.
         Schluessel siehe `CHAIN_SETTINGS_PATHS`. Werte sind die Rohantworten
         (Objekt, Text oder Zahl, z. B. `/measure/timing/reference` -> "None",
         `/measure/timing/offset` -> 0.0). Ein nicht abrufbarer Endpunkt ergibt
@@ -540,7 +542,18 @@ class ReadOnlyRewClient:
         """
         result: dict[str, Any] = {}
         reasons: dict[str, str] = {}
-        for key, path in CHAIN_SETTINGS_PATHS.items():
+        # Im Sitzungsablauf nur den aktiven Treiber abfragen. Die vollständige
+        # Diagnose bleibt für bestehende Nutzer dieser Methode verfügbar.
+        paths = dict(CHAIN_SETTINGS_PATHS)
+        if active_only:
+            paths["java_ref"] = "/audio/java/ref-output-channel"
+        for key, path in paths.items():
+            if active_only and key.startswith(("java_", "asio_")):
+                driver = result.get("driver")
+                if isinstance(driver, dict):
+                    driver = driver.get("driver")
+                if str(driver).strip().lower() != key.split("_")[0]:
+                    continue
             try:
                 result[key] = self._request(path)
             except RewApiError as exc:

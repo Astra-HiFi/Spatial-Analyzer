@@ -90,8 +90,13 @@ def _input(chain: Any) -> tuple[str, str]:
     if separate is False:
         data = cal.get("calDataAllInputs")
     elif separate is True:
-        per_input = cal.get("perInputCalData")
-        data = per_input.get(selection) if isinstance(per_input, dict) else None
+        # b156 meldet L/R. Die Zuordnung numerischer Eingänge zu L/R
+        # ist nicht belegt, daher keine Zuordnung über den Gerätenamen.
+        raise ValueError(
+            "Kalibrierdatei des gewählten Eingangs nicht feststellbar. REW > Einstellungen > "
+            "Kal.-Dateien: separate Dateien je Eingang prüfen. Nur bei gleicher Kalibrierung "
+            "für alle Kanäle gemeinsame Datei wählen und erneut prüfen."
+        )
     else:
         data = None
     if not isinstance(data, dict) or not isinstance(data.get("calFilePath"), str):
