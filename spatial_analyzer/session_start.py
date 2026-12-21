@@ -92,6 +92,62 @@ def _capacity(chain: dict, needed: int) -> dict[str, int]:
     return dict(maximum=maximum, stock=stock, needed=needed)
 
 
+def sweep_limits(block: int | None) -> tuple[int, int]:
+    return (20, 20000) if block in (1, 4) else (15, 2000)
+
+
+def sweep_points(block: int | None) -> dict[str, Pruefpunkt]:
+    """Getrennte Anzeigen für zwei Vorgaben aus derselben GET-Antwort."""
+    start, end = sweep_limits(block)
+    return {
+        "sweep_length": Pruefpunkt(
+            "Sweep-Länge", "sweep",
+            lambda v: isinstance(v, dict) and v.get("length") == WOHNZIMMER_SWEEP_LAENGE,
+            f"REW > Messen: Länge {WOHNZIMMER_SWEEP_LAENGE} wählen.",
+        ),
+        "sweep": Pruefpunkt(
+            "Frequenzbereich", "sweep",
+            lambda v: (isinstance(v, dict) and v.get("startFrequency") == start
+                       and v.get("endFrequency") == end),
+            f"REW > Messen: {start}–{end} Hz wählen.",
+        ),
+    }
+
+
+def _level(chain: dict) -> float:
+    raw = chain.get("level")
+    level = raw.get("value") if isinstance(raw, dict) else None
+    if ("level" in (chain.get("nicht_abrufbar") or []) or not isinstance(raw, dict)
+            or raw.get("unit") != "dBFS" or level is None or type(level) not in (int, float)
+            or not math.isfinite(level) or level > 0):
+        raise ValueError("REW > Messen: Sweep-Pegel in dBFS prüfen.")
+    return level
+
+
+def check_protection(chain: dict, plan: list[int]) -> None:
+    protection = _schutzpunkt(*plan)
+    if ("measure_protection" in (chain.get("nicht_abrufbar") or [])
+            or protection.auswerten(chain.get("measure_protection")).status != "ok"):
+        raise ValueError(protection.anweisung)
+
+
+def check_attempt(chain: dict | None, block: int | None, report: dict) -> None:
+    """Vor und nach jedem Versuch nur gegen den bestätigten Startstand prüfen."""
+    if report.get("status") != "bestätigt":
+        return  # ASIO und Altbestand ohne Startprüfung bleiben manuell.
+    plan, saved = report.get("plan"), report.get("rew")
+    if not isinstance(plan, list) or len(plan) != 2 or not isinstance(saved, dict):
+        raise ValueError("Startprüfung unvollständig. Messkette erneut prüfen.")
+    if not chain or "sweep" in (chain.get("nicht_abrufbar") or []):
+        raise ValueError("REW-Messkette oder Sweep nicht lesbar. Einstellungen prüfen.")
+    check_protection(chain, plan)
+    if _level(chain) != saved.get("level"):
+        raise ValueError("Sweep-Pegel weicht vom bestätigten Pegelplan ab. Messreihe prüfen.")
+    for point in sweep_points(block).values():
+        if point.auswerten(chain.get(point.pfad)).status != "ok":
+            raise ValueError(point.anweisung)
+
+
 def _snapshot(chain: dict, block: int | None, mic: dict) -> dict:
     def field(key, part=None):
         value = chain.get(key)
@@ -107,7 +163,6 @@ def _snapshot(chain: dict, block: int | None, mic: dict) -> dict:
             raise ValueError(f"REW: {key} fehlt. Einstellungen > Soundkarte prüfen.")
         return name.strip()
 
-    start, end = (20, 20000) if block in (1, 4) else (15, 2000)
     output_channel = field("java_output_channel", "channel")
     if not isinstance(output_channel, str) or not output_channel.strip():
         raise ValueError("REW > Messen: Ausgangskanal prüfen.")
@@ -115,10 +170,7 @@ def _snapshot(chain: dict, block: int | None, mic: dict) -> dict:
     points = [
         Pruefpunkt("Abtastrate", "sample_rate", lambda v: v == {"value": 48000, "unit": "Hz"},
                    "REW > Einstellungen > Soundkarte: 48 kHz wählen."),
-        Pruefpunkt("Sweep", "sweep", lambda v: isinstance(v, dict)
-                   and v.get("length") == WOHNZIMMER_SWEEP_LAENGE
-                   and v.get("startFrequency") == start and v.get("endFrequency") == end,
-                   f"REW > Messen: {start}–{end} Hz, Länge {WOHNZIMMER_SWEEP_LAENGE}."),
+        *sweep_points(block).values(),
         Pruefpunkt("Zeitbezug", "timing_reference", lambda v: v == "Acoustic",
                    "REW > Messen: akustische Timing-Referenz wählen."),
         Pruefpunkt("Referenzkanal", "java_ref", lambda v: v == {"channel": "L"},
@@ -127,10 +179,7 @@ def _snapshot(chain: dict, block: int | None, mic: dict) -> dict:
     failures = [p.anweisung for p in points if p.auswerten(field(p.pfad)).status == "offen"]
     if failures:
         raise ValueError(" ".join(failures))
-    level = field("level", "value")
-    if (field("level", "unit") != "dBFS" or type(level) not in (int, float)
-            or not math.isfinite(level) or level > 0):
-        raise ValueError("REW > Messen: Sweep-Pegel in dBFS prüfen.")
+    level = _level(chain)
     channel = field("java_input_channel", "channel")
     if type(channel) is not int or channel < 1:
         raise ValueError("REW > Soundkarte: Eingangskanal prüfen.")
@@ -184,10 +233,7 @@ def check(chain: dict | None, *, route: str, block: int | None, mic: dict,
         if len(raw.split()) != 2 or not all(n.isdecimal() for n in raw.split()):
             raise ValueError("Beide Grenzen aus dem Pegelplan erforderlich.")
         plan = list(map(int, raw.split()))
-    protection = _schutzpunkt(*plan)
-    if ("measure_protection" in (chain.get("nicht_abrufbar") or [])
-            or protection.auswerten(chain.get("measure_protection")).status != "ok"):
-        raise ValueError(protection.anweisung)
+    check_protection(chain, plan)
     volumes = windows_levels(current)
     confirmed = (old or {}).get("confirmed_windows", {})
     if not isinstance(confirmed, dict):

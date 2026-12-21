@@ -400,3 +400,101 @@ def test_session_pauses_then_rechecks(tmp_path, chain, options):
     chain["level"]["value"] = -18
     _run(gs.PROFILES["wohnzimmer"], client, path, tmp_path, [], resume=ready, **settings)
     assert gs.load_manifest(path).start_checks[-1]["status"] == "offen"
+
+
+def _abweichung(chain, fault):
+    if fault in ("splLimitAbort", "clippingAbort"):
+        chain["measure_protection"][fault] = False
+    elif fault == "grenze":
+        chain["measure_protection"]["dBSPLLimit"] += 1
+    elif fault == "laenge":
+        chain["sweep"]["length"] = "256k"
+    elif fault == "band":
+        chain["sweep"]["startFrequency"] = 10
+    elif fault == "pegel":
+        chain["level"]["value"] += 3
+    elif fault == "einheit":
+        chain["level"]["unit"] = "dB"
+    elif fault == "fehlt":
+        chain["measure_protection"] = None
+    elif fault == "ausfall":
+        # Auch ein zurückgebliebener Wert ist dann kein Nachweis.
+        chain["nicht_abrufbar"] = ["level"]
+    else:
+        assert fault is None
+
+
+@pytest.mark.parametrize("fault", [
+    None, "splLimitAbort", "clippingAbort", "grenze", "fehlt", "ausfall", "pegel", "einheit", "laenge", "band",
+])
+@pytest.mark.parametrize("when", ["kanal", "wiederholung", "naechster", "nachher", "2b-vorher", "2b-nachher"])
+def test_protection_each_attempt(tmp_path, chain, options, fault, when):
+    from copy import deepcopy
+    from spatial_analyzer.mic_calibration import NO_CAL
+    from tests.test_guided_session import _meta
+
+    # Gleiche GET-Vorlage wie beim Starttest. Die bewusst falschen Zustände
+    # werden erst nach der Bestätigung eingespielt. Soll steht im Startbericht.
+    eq = when.startswith("2b")
+    if eq:
+        chain["sweep"].update(startFrequency=15, endFrequency=2000)
+    chain["java_output_channel"] = {"channel": "L"}
+    first, changed = deepcopy(chain), deepcopy(chain)
+    after = when.endswith("nachher")
+    if when == "kanal":
+        first["java_output_channel"]["channel"] = "L+R"
+    if when == "naechster":
+        changed["java_output_channel"]["channel"] = "R"
+    _abweichung(changed, fault)
+    readings = [first, first, changed] if when == "naechster" else [first, changed]
+    # Nach einer Übernahme oder Verwerfung Pause bei der nächsten Frage.
+    following = deepcopy(chain)
+    if not eq and not fault:
+        following["java_output_channel"]["channel"] = "R"
+    if after:
+        readings.append(following)
+    client = _scripted_client([[]])
+    measurement = _meta("u1")
+    measurement.raw["micCalPath"] = NO_CAL
+    requests = []
+    recorded = []
+    client.list_measurements = lambda: recorded.copy()
+    client.get_chain_settings = lambda: readings.pop(0)
+
+    def reply(prompt):
+        if "Pegelplan:" in prompt:
+            return "85 100"
+        if "laut Pegelplan" in prompt:
+            return "JA"
+        if "erneut prüfen" in prompt or prompt == gs.KEEP_OR_DISCARD_PROMPT:
+            return ""
+        assert prompt == gs.PROMPT_TEXT, prompt
+        requests.append(prompt)
+        if len(requests) == 1:
+            if after or when == "naechster":
+                recorded.append(measurement)
+                return ""
+            if when != "kanal":
+                return "r"
+        return "q"
+
+    path = tmp_path / "m.json"
+    messages = []
+    settings = dict(port_state="offen", signal_path="APO") if eq else dict(block=1)
+    gs.run_guided_session(
+        gs.PROFILES["session2b" if eq else "wohnzimmer"], use_aba=False, client=client,
+        manifest_path=path, notes_dir=tmp_path / "notes", kef_host=None, dry_run=False,
+        input_fn=reply, print_fn=messages.append, mic_cache=tmp_path / "mic",
+        start_cache=options["folder"], **settings,
+    )
+    result = gs.load_manifest(path)
+    assert not readings
+    if after:
+        assert len(result.entries) == (0 if fault else 1)
+        assert any("Messung verworfen" in s for s in messages) == bool(fault)
+    else:
+        assert len(requests) == int(when != "kanal") + int(not fault)
+        assert any("Pause vor dem Sweep" in s for s in messages) == bool(fault)
+        assert len(result.entries) == int(when == "naechster")
+    if not fault:
+        assert not any("WARNUNG vor dem Sweep" in s for s in messages)

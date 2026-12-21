@@ -464,8 +464,14 @@ Platz erneut von Hand zu prüfen.
 
 Für den normalen Wohnzimmerablauf gilt die Soll-Länge 512k aus `sweep_plan.py`
 (Raumdoku 15.9). Die Messkampagne verlangt diese Länge bei der Vorbereitung.
-Nach der Startprüfung warnt die Sitzung bei abweichender oder unbekannter
-Länge. Der Variantenversuch behält seinen eigenen Plan.
+Mit bestätigtem Java-Start prüft die Sitzung vor und nach **jedem** Versuch
+Schutzgrenze und Schutzoptionen, den bestätigten Sweep-Pegel in dBFS sowie
+Länge und Frequenzbereich des Blocks. Das gilt auch für Sitzung 2b, bei
+Wiederholung und nach einer Kanalkorrektur. Maßstab ist der bestätigte
+Start der Reihe. Fehlende oder abweichende Werte führen vor dem Sweep
+zur Pause und danach zum Verwerfen. Die Abfragen belegen zwei Zeitpunkte.
+Bei ASIO oder ohne Startprüfung bleibt die Längenwarnung bestehen.
+Der Variantenversuch behält seinen eigenen Plan.
 
 In Block 3 folgt an P01 auf `ABA_A1_L_P01` die Kontrolle `ABA_A1_R_P01`
 bei weiterhin stummem Saxx. Nur A1_L dient als Referenz für A2_L.
