@@ -392,3 +392,35 @@ def test_bands_identical_after_quantisation_are_reported():
     _, rep = patch_peq(_template(), {1: [{"fc_hz": 100.0, "q": 2.0, "gain_db": -3.0},
                                         {"fc_hz": 101.0, "q": 2.0, "gain_db": -3.0}]})
     assert not any("identisch" in n for n in rep.adjustments)
+
+
+def test_sd4_race_preserves_new_file(tmp_path, monkeypatch):
+    import os
+
+    target = tmp_path / "new.SD4"
+    operation = "rename" if os.name == "nt" else "link"
+    install = getattr(os, operation)
+
+    def concurrent_create(src, dst):
+        target.write_bytes(b"other")
+        return install(src, dst)
+
+    monkeypatch.setattr(os, operation, concurrent_create)
+    with pytest.raises(Sd4Error, match="existiert bereits"):
+        write_sd4(target, _template())
+    assert target.read_bytes() == b"other"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_windows_sd4_does_not_require_hardlinks(tmp_path, monkeypatch):
+    import os
+
+    if os.name != "nt":
+        pytest.skip("nur Windows")
+    def refuse(*args):
+        raise PermissionError("no hardlinks")
+
+    monkeypatch.setattr(os, "link", refuse)
+    target = tmp_path / "test.SD4"
+    write_sd4(target, _template())
+    assert read_sd4(target) == _template()

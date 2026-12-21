@@ -14,6 +14,20 @@ import time
 from pathlib import Path
 
 
+def publish_new_file(source: str, target: Path) -> None:
+    """Fertige temporäre Datei im Zielordner ohne Überschreiben veröffentlichen.
+
+    Windows rename verweigert ein vorhandenes Ziel auch bei einem Rennen und
+    braucht keine Hardlinks. POSIX rename würde überschreiben. Dort bleibt
+    das atomare Anlegen eines Links nötig. Der Aufrufer räumt den ggf. noch
+    vorhandenen temporären Namen auf.
+    """
+    if os.name == "nt":
+        os.rename(source, target)
+    else:
+        os.link(source, target)
+
+
 def replace_with_retry(source: Path, target: Path) -> None:
     """Überbrückt eine kurze Windows-Dateisperre (#273), höchstens 2 s Wartezeit."""
     for delay in (0.05, 0.1, 0.2, 0.4, 0.5, 0.75):

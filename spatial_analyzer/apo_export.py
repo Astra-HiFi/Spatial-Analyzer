@@ -43,6 +43,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from spatial_analyzer.atomic_io import publish_new_file
+
 from spatial_analyzer.biquad_preview import PeakingFilter
 from spatial_analyzer.exporters import auto_preamp_db
 from spatial_analyzer.filter_export import SATELLITE_TARGETS, is_device_released, validate_filter_export
@@ -130,7 +132,7 @@ def export_apo_txt(path: str | Path, doc: Any, *, allow_unreleased: bool = False
     if p.exists() and not overwrite:
         raise ApoExportError(f"{p} existiert bereits (overwrite=False).")
     # Atomar wie write_sd4: erst Temp-Datei im Zielordner, dann an den Zielort. Ein Schreibfehler hinterlaesst
-    # keine halbe Datei und laesst eine vorhandene Datei unveraendert. Ohne overwrite per os.link (scheitert,
+    # keine halbe Datei und laesst eine vorhandene Datei unveraendert. Ohne overwrite per publish_new_file (scheitert,
     # wenn das Ziel inzwischen entstanden ist: kein Ueberschreiben per Race).
     fd, tmp = tempfile.mkstemp(prefix=".apo_", suffix=".tmp", dir=str(p.parent))
     try:
@@ -142,7 +144,7 @@ def export_apo_txt(path: str | Path, doc: Any, *, allow_unreleased: bool = False
             os.replace(tmp, p)
         else:
             try:
-                os.link(tmp, p)
+                publish_new_file(tmp, p)
             except FileExistsError as exc:
                 raise ApoExportError(f"{p} existiert bereits (overwrite=False).") from exc
     finally:

@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeGuard
 
+from spatial_analyzer.atomic_io import publish_new_file
+
 SD4_LINES = 65536
 RECORDS_START = 9312
 SLOT_STRIDE = 320
@@ -306,15 +308,12 @@ def write_sd4(path: str | Path, lines: list[str], *, template: str | Path | None
             os.replace(tmp, p)
         else:
             try:
-                os.link(tmp, p)  # scheitert, wenn das Ziel inzwischen existiert
+                publish_new_file(tmp, p)  # scheitert, wenn das Ziel inzwischen existiert
             except FileExistsError as exc:
                 raise Sd4Error(f"{p} existiert bereits (overwrite=False).") from exc
-            finally:
-                os.unlink(tmp)
-    except BaseException:
+    finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-        raise
     return p
 
 
