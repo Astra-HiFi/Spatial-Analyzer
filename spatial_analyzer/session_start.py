@@ -1,4 +1,7 @@
-﻿"""Startprüfung der geführten Sitzung. Liest einen vorhandenen REW-Schnappschuss."""
+"""Startprüfung der geführten Sitzung. Liest einen vorhandenen REW-Schnappschuss.
+
+Siehe docs/SPECIFICATION.md, Startprüfung der geführten Sitzung (#278).
+"""
 from __future__ import annotations
 
 from collections.abc import Callable

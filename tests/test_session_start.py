@@ -1,4 +1,4 @@
-﻿"""#278: Aufnahme GET b156 ohne Parameter, gezielte Änderungen nach dem Einlesen.
+"""#278: Aufnahme GET b156 ohne Parameter, gezielte Änderungen nach dem Einlesen.
 
 Quelle und Herkunft im Beleg. Kein Live-Nachweis für geänderte Werte oder ASIO.
 """

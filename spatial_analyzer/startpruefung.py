@@ -1,4 +1,7 @@
-"""Gemeinsame, rein lesende Bewertung von Messkampagne und geführter Sitzung."""
+"""Gemeinsame, rein lesende Bewertung von Messkampagne und geführter Sitzung.
+
+Siehe docs/SPECIFICATION.md, Startprüfung der geführten Sitzung (#278).
+"""
 from __future__ import annotations
 
 import math
