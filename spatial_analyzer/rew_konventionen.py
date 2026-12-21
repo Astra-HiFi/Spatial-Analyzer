@@ -1,6 +1,7 @@
 """Belegte REW-Konventionen für Produktion und Testattrappen.
 
-Siehe docs/REW_KONVENTIONEN.md. Die Werte ersetzen keine Profilfreigabe.
+Siehe docs/SPECIFICATION.md Abschnitt 3.H und docs/REW_KONVENTIONEN.md.
+Die Werte ersetzen keine Profilfreigabe.
 Quelle für b156 ist docs/belege/rew_rohdaten_b156_20261219.json.
 """
 from __future__ import annotations
