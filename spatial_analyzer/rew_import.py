@@ -599,14 +599,22 @@ def _check_assignment(meta: dict[str, Any], entry: dict[str, Any], name: str, wa
     """Herkunft (#153): Gehoert die REW-Messung hinter der UUID zu diesem Manifest-Eintrag?
     Die Session setzt den REW-Namen auf den Messungsnamen (`rew_write == "ok"`). Ein
     Pruefsummen-Nachweis des Manifests belegt das nicht."""
+    returned = meta.get("uuid")
+    missing = returned is None or (isinstance(returned, str) and not returned.strip())
+    if not missing and returned != entry["uuid"]:
+        raise RewImportError(f"{name}: UUID der REW-Metadaten widerspricht der angefragten Messung")
+
     title = meta.get("title")
-    if isinstance(title, str) and title == name:
-        return "BESTAETIGT"
-    if isinstance(title, str) and title and entry.get("rew_write") == "ok":
+    if isinstance(title, str) and title and title != name and entry.get("rew_write") == "ok":
         raise RewImportError(
             f"{name}: REW-Messung hinter der UUID heisst {title!r} - Zuordnung zum Manifest widerspruechlich"
         )
-    warnings.append(f"{name}: Zuordnung REW-Messung/Manifest nicht verifizierbar (REW-Name {title!r})")
+    if missing:
+        warnings.append(f"{name}: UUID der REW-Metadaten fehlt - Zuordnung nicht verifizierbar")
+    if not isinstance(title, str) or title != name:
+        warnings.append(f"{name}: Zuordnung REW-Messung/Manifest nicht verifizierbar (REW-Name {title!r})")
+    elif not missing:
+        return "BESTAETIGT"
     return "NICHT_VERIFIZIERBAR"
 
 
@@ -810,6 +818,10 @@ def build_pipeline_input(
                         + listed
                     )
                 fr = client.get_frequency_response(entry["uuid"])
+                # Der gemeinsame Decoder verarbeitet auch Gruppenlaufzeiten in s.
+                # SPL ist hier erforderlich. Die Kalibrierung wird separat geprüft.
+                if fr.get("unit") != "SPL":
+                    raise RewImportError(f"{name}: Frequenzgang meldet Einheit {fr.get('unit')!r}, erwartet SPL")
                 _check_data_coverage(fr, name, metadata_warnings)
                 data = _resample_channel(fr, name, with_phase)
                 ir_normalised = None

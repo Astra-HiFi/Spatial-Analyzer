@@ -395,3 +395,66 @@ class TestIdentityRevalidation:
         assert {r["identitaet"] for r in result["provenance"]["measurements"]} == {"NICHT_REVALIDIERBAR"}
         assert any("nicht revalidierbar" in w for w in result["provenance"]["metadata_warnings"])
 
+
+@pytest.mark.parametrize("ident", ["fehlend", "leer", "abweichend", "falscher Typ", "korrekt"])
+def test_import_matches_metadata_uuid(tmp_path, cal_file, ident, monkeypatch):
+    # #153: Richtiger Titel, gültige Kalibrierung und passende IR schließen
+    # eine widersprüchliche GET-Antwort zur abgefragten UUID nicht aus.
+    client = _client(cal_file)
+    original = client.get_measurement_meta
+
+    def get(uuid):
+        data = original(uuid)
+        if uuid == "P03-R":
+            if ident == "fehlend":
+                del data["uuid"]
+            elif ident == "abweichend":
+                data["uuid"] = "P03-L"
+            elif ident == "leer":
+                data["uuid"] = " "
+            elif ident == "falscher Typ":
+                data["uuid"] = 123
+        return data
+
+    monkeypatch.setattr(client, "get_measurement_meta", get)
+    manifest = _manifest(_proven_entries(), run_id="r1")
+    if ident in ("abweichend", "falscher Typ"):
+        with pytest.raises(RewImportError, match="P03_R.*UUID"):
+            _import(tmp_path, manifest, client)
+        assert not (tmp_path / "out.json").exists()
+        return
+    result = _import(tmp_path, manifest, client)
+    status = "GUELTIG" if ident == "korrekt" else "EINGESCHRAENKT"
+    assert result["provenance"]["import_status"] == status
+    names = [k for k, value in _status(result).items() if value != "GUELTIG"]
+    assert names == ([] if ident == "korrekt" else ["P03_R"])
+    if names:
+        row = next(r for r in result["provenance"]["measurements"] if r["measurement_name"] == "P03_R")
+        assert row["zuordnung"] == "NICHT_VERIFIZIERBAR"
+        assert any("UUID" in reason for reason in row["import_gruende"])
+
+
+@pytest.mark.parametrize("unit", [None, "", "dBFS", "s", "SPL"])
+def test_import_requires_spl_before_resampling(tmp_path, cal_file, unit, monkeypatch):
+    # REW 5.40 b156: docs/belege/rew_rohdaten_b156_20261219.json, fr.meta_none.
+    # Nur die Einheit der letzten Messung ändern. Die Kurve selbst bleibt plausibel.
+    client = _client(cal_file)
+    original = client.get_frequency_response
+
+    def get(uuid):
+        data = original(uuid)
+        if uuid == "P03-R":
+            if unit is None:
+                del data["unit"]
+            else:
+                data["unit"] = unit
+        return data
+
+    monkeypatch.setattr(client, "get_frequency_response", get)
+    manifest = _manifest(_proven_entries(), run_id="r1")
+    if unit == "SPL":
+        assert _import(tmp_path, manifest, client)["provenance"]["import_status"] == "GUELTIG"
+        return
+    with pytest.raises(RewImportError, match="P03_R.*SPL"):
+        _import(tmp_path, manifest, client)
+    assert not (tmp_path / "out.json").exists()
