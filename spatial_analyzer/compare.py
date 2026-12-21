@@ -28,7 +28,7 @@ from __future__ import annotations
 import csv
 import html
 import json
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -59,6 +59,7 @@ class ModeComparison:
     classification_after: str | None
     decay_confirmed_before: bool | None
     decay_confirmed_after: bool | None
+    freq_after_hz: float | None = None
 
 
 @dataclass
@@ -79,6 +80,12 @@ class CompareReport:
     eq_proposal_count_after_r: int = 0
     notes: list[str] = field(default_factory=list)
     align_band_hz: tuple[float, float] | None = DEFAULT_ALIGN_BAND_HZ
+
+    mode_comparisons_r: list[ModeComparison] = field(default_factory=list)
+
+    @property
+    def mode_comparisons_l(self) -> list[ModeComparison]:
+        return self.mode_comparisons  # bisheriger Name bezeichnet ausschließlich L
 
     def _delta_summary(self, delta: CurveDelta | None) -> dict[str, Any] | None:
         if delta is None:
@@ -107,20 +114,12 @@ class CompareReport:
             "delta_kurven": {
                 "l": self._delta_summary(self.delta_l),
                 "r": self._delta_summary(self.delta_r),
-                "hinweis": "volle frequenzaufgeloeste Delta-Kurven in compare_delta_l.csv / "
-                "compare_delta_r.csv, nicht in diesem JSON",
+                "hinweis": "Nur für verglichene Kanäle gibt es eine CSV mit der vollen Delta-Kurve.",
             },
             "modellannahmen": {
-                "mode_comparisons": [
-                    {
-                        "freq_hz": m.freq_hz,
-                        "classification_before": m.classification_before,
-                        "classification_after": m.classification_after,
-                        "decay_confirmed_before": m.decay_confirmed_before,
-                        "decay_confirmed_after": m.decay_confirmed_after,
-                    }
-                    for m in self.mode_comparisons
-                ],
+                "mode_comparisons": [asdict(m) for m in self.mode_comparisons_l],
+                "mode_comparisons_l": [asdict(m) for m in self.mode_comparisons_l],
+                "mode_comparisons_r": [asdict(m) for m in self.mode_comparisons_r],
             },
             "empfehlungen": {
                 "eq_proposal_count_l": {
@@ -191,19 +190,24 @@ def _match_mode_comparisons(
     before_modes: list[dict[str, Any]], after_modes: list[dict[str, Any]]
 ) -> list[ModeComparison]:
     comparisons: list[ModeComparison] = []
-    used_after = set()
+    # Beide Seiten konkurrieren um dieselben Partner. Erst das engste
+    # verfügbare Paar binden, bei Gleichstand die tieferen Frequenzen.
+    candidates = sorted(
+        (abs(b["freq_hz"] - a["freq_hz"]), b["freq_hz"], a["freq_hz"], i, j)
+        for i, b in enumerate(before_modes)
+        for j, a in enumerate(after_modes)
+        if abs(b["freq_hz"] - a["freq_hz"]) <= MODE_MATCH_TOLERANCE_HZ
+    )
+    pairs: dict[int, int] = {}
+    used_after: set[int] = set()
+    for _, _, _, i, j in candidates:
+        if i not in pairs and j not in used_after:
+            pairs[i] = j
+            used_after.add(j)
 
-    for b in before_modes:
-        match_idx = None
-        for i, a in enumerate(after_modes):
-            if i in used_after:
-                continue
-            if abs(a["freq_hz"] - b["freq_hz"]) <= MODE_MATCH_TOLERANCE_HZ:
-                match_idx = i
-                break
-        if match_idx is not None:
-            used_after.add(match_idx)
-            a = after_modes[match_idx]
+    for i, b in enumerate(before_modes):
+        if i in pairs:
+            a = after_modes[pairs[i]]
             comparisons.append(
                 ModeComparison(
                     freq_hz=b["freq_hz"],
@@ -211,6 +215,7 @@ def _match_mode_comparisons(
                     classification_after=a["classification"],
                     decay_confirmed_before=b["decay_confirmed"],
                     decay_confirmed_after=a["decay_confirmed"],
+                    freq_after_hz=a["freq_hz"],
                 )
             )
         else:
@@ -233,10 +238,70 @@ def _match_mode_comparisons(
                     classification_after=a["classification"],
                     decay_confirmed_before=None,
                     decay_confirmed_after=a["decay_confirmed"],
+                    freq_after_hz=a["freq_hz"],
                 )
             )
 
     return comparisons
+
+
+def _channel_modes(report: dict[str, Any], channel: str) -> list[dict[str, Any]] | None:
+    model = report.get("modellannahmen", {})
+    modes = model.get(f"mode_confirmations_{channel}")
+    if modes is None and channel == "l":
+        modes = model.get("mode_confirmations")
+    return modes if isinstance(modes, list) else None
+
+
+def _window_settings(report: dict[str, Any], channel: str, positions: list[str]) -> dict[str, tuple] | None:
+    from spatial_analyzer.rew_import import _window_signature
+
+    prov = report.get("provenance")
+    source = prov.get("input_provenance") if isinstance(prov, dict) else None
+    rows = source.get("measurements") if isinstance(source, dict) else None
+    if not isinstance(rows, list):
+        return None
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("channel") != channel or row.get("position_id") not in positions:
+            continue
+        key = row["position_id"]
+        signature = _window_signature({"raw": row.get("ir_windows")})
+        if signature is None or None in signature or key in result:
+            return None
+        result[key] = signature
+    return result if result.keys() == set(positions) else None
+
+
+def _positions_match(
+    before: dict[str, Any], after: dict[str, Any], channel: str, notes: list[str]
+) -> bool:
+    label = f"Kanal {channel.upper()}"
+    key = f"positions_eq_{channel}"
+    old, new = (r.get("messwerte", {}).get(key) for r in (before, after))
+    for ids in (old, new):
+        if ids is not None and (
+            not isinstance(ids, list) or not ids or not all(isinstance(p, str) and p.strip() for p in ids)
+            or len(ids) != len(set(ids))
+        ):
+            notes.append(f"{label} – ungültige Messpositionen. Kein Vergleich möglich.")
+            return False
+    if old is None or new is None:
+        notes.append(f"{label} – Messpositionen nicht geprüft. Positionsangaben fehlen.")
+        return True
+    if set(old) != set(new):
+        notes.append(
+            f"{label} – unterschiedliche Messpositionen. Nur vorher {sorted(set(old) - set(new))}, "
+            f"nur nachher {sorted(set(new) - set(old))}. Keine Delta-Kurve, Streuung oder Modenzuordnung."
+        )
+        return False
+    previous = _window_settings(before, channel, old)
+    current = _window_settings(after, channel, new)
+    if previous is None or current is None:
+        notes.append(f"{label} – IR-Fenster nicht vollständig belegt.")
+    elif previous != current:
+        notes.append(f"{label} – IR-Fenster unterscheiden sich. Das kann den Frequenzgang verändern.")
+    return True
 
 
 def run_compare(
@@ -265,7 +330,20 @@ def run_compare(
                      "Unterschiede in den Höhen können vom Mikrofon kommen.")
 
     deltas: dict[str, CurveDelta | None] = {"l": None, "r": None}
+    modes: dict[str, list[ModeComparison]] = {"l": [], "r": []}
+    spreads: dict[str, tuple[float | None, float | None]] = {}
     for channel in ("l", "r"):
+        spreads[channel] = (None, None)
+        if not _positions_match(before_report, after_report, channel, notes):
+            continue
+        key = f"{channel}_spread_db_mean"
+        spreads[channel] = (before_report.get("messwerte", {}).get(key), after_report.get("messwerte", {}).get(key))
+        before_modes = _channel_modes(before_report, channel)
+        after_modes = _channel_modes(after_report, channel)
+        if before_modes is None or after_modes is None:
+            notes.append(f"Kanal {channel.upper()} – Modenvergleich entfällt. Mindestens ein Bericht enthält keine Kanaldaten dafür.")
+        else:
+            modes[channel] = _match_mode_comparisons(before_modes, after_modes)
         before_csv = before_dir / f"frequency_table_{channel}.csv"
         after_csv = after_dir / f"frequency_table_{channel}.csv"
         if not before_csv.exists() or not after_csv.exists():
@@ -285,17 +363,12 @@ def run_compare(
 
     for channel in ("l", "r"):
         delta = deltas[channel]
+        path = output_dir / f"compare_delta_{channel}.csv"
         if delta is not None:
-            write_frequency_table_csv(
-                output_dir / f"compare_delta_{channel}.csv", delta.freq_hz, {"delta_db": delta.delta_db}
-            )
-
-    before_summary = before_report.get("messwerte", {})
-    after_summary = after_report.get("messwerte", {})
-
-    before_modes = before_report.get("modellannahmen", {}).get("mode_confirmations", [])
-    after_modes = after_report.get("modellannahmen", {}).get("mode_confirmations", [])
-    mode_comparisons = _match_mode_comparisons(before_modes, after_modes)
+            write_frequency_table_csv(path, delta.freq_hz, {"delta_db": delta.delta_db})
+        else:
+            # Ein erneut verwendeter Ausgabeordner darf keine alte Kurve vortäuschen.
+            path.unlink(missing_ok=True)
 
     before_eq_l = before_report.get("empfehlungen", {}).get("eq_proposals_l", [])
     after_eq_l = after_report.get("empfehlungen", {}).get("eq_proposals_l", [])
@@ -323,11 +396,12 @@ def run_compare(
         after_dir=str(after_dir),
         delta_l=deltas["l"],
         delta_r=deltas["r"],
-        spread_before_l_db=before_summary.get("l_spread_db_mean"),
-        spread_after_l_db=after_summary.get("l_spread_db_mean"),
-        spread_before_r_db=before_summary.get("r_spread_db_mean"),
-        spread_after_r_db=after_summary.get("r_spread_db_mean"),
-        mode_comparisons=mode_comparisons,
+        spread_before_l_db=spreads["l"][0],
+        spread_after_l_db=spreads["l"][1],
+        spread_before_r_db=spreads["r"][0],
+        spread_after_r_db=spreads["r"][1],
+        mode_comparisons=modes["l"],
+        mode_comparisons_r=modes["r"],
         eq_proposal_count_before_l=len(before_eq_l),
         eq_proposal_count_after_l=len(after_eq_l),
         eq_proposal_count_before_r=len(before_eq_r),
@@ -359,15 +433,15 @@ def render_compare_html(report: CompareReport) -> str:
             f"Volle Kurve: <code>compare_delta_{label.lower()}.csv</code></p>"
         )
 
-    def mode_rows() -> str:
+    def mode_rows(modes: list[ModeComparison]) -> str:
         rows = []
-        for m in report.mode_comparisons:
+        for m in modes:
             cb = m.classification_before or "-"
             ca = m.classification_after or "-"
-            rows.append(
-                f"<tr><td>{m.freq_hz:.1f} Hz</td><td>{e(cb)}</td><td>{e(ca)}</td></tr>"
-            )
-        return "\n".join(rows) or "<tr><td colspan='3'><em>keine</em></td></tr>"
+            before = "-" if m.classification_before is None else f"{m.freq_hz:.1f} Hz"
+            after = "-" if m.freq_after_hz is None else f"{m.freq_after_hz:.1f} Hz"
+            rows.append(f"<tr><td>{before}</td><td>{e(cb)}</td><td>{after}</td><td>{e(ca)}</td></tr>")
+        return "\n".join(rows) or "<tr><td colspan='4'><em>Keine Vergleichsdaten</em></td></tr>"
 
     def spread_row(label: str, before: float | None, after: float | None) -> str:
         b = "unbekannt" if before is None else f"{before:.2f} dB"
@@ -411,10 +485,17 @@ th, td {{ border: 1px solid #ccc; padding: 4px 8px; text-align: left; }}
 {delta_block("R", report.delta_r)}
 
 <h2>Modellannahmen: Modenkandidaten vorher/nachher</h2>
+<h3>Kanal L</h3>
 <table>
-<tr><th>Frequenz</th><th>Klassifikation vorher</th><th>Klassifikation nachher</th></tr>
-{mode_rows()}
+<tr><th>Vorher</th><th>Klassifikation vorher</th><th>Nachher</th><th>Klassifikation nachher</th></tr>
+{mode_rows(report.mode_comparisons_l)}
 </table>
+<h3>Kanal R</h3>
+<table>
+<tr><th>Vorher</th><th>Klassifikation vorher</th><th>Nachher</th><th>Klassifikation nachher</th></tr>
+{mode_rows(report.mode_comparisons_r)}
+</table>
+
 
 <h2>Empfehlungen: Anzahl EQ-Vorschlaege</h2>
 <table>
