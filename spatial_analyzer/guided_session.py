@@ -2933,7 +2933,14 @@ def _check_before_sweep(
 ) -> bool:
     """Mikrofon vor jedem Sweep, Startprüfung auch beim Fortsetzen."""
     check_start = start_cache is not None
-    if not check_start and profile.name in ("wohnzimmer", "session2b"):
+    report = manifest.start_checks[-1] if manifest.start_checks else {}
+    if not check_start and report.get("status") == "bestätigt":
+        try:
+            session_start.check_attempt(chain_before, manifest.block, report)
+        except ValueError as exc:
+            print_fn(f"Pause vor dem Sweep: {exc}")
+            raise SessionInterrupted from exc
+    elif not check_start and profile.name in ("wohnzimmer", "session2b"):
         sweep = (chain_before or {}).get("sweep")
         length = sweep.get("length") if isinstance(sweep, dict) else None
         if length != WOHNZIMMER_SWEEP_LAENGE:
@@ -3611,6 +3618,11 @@ def run_guided_session(
                 )
 
                 if not dry_run:
+                    if manifest.start_checks:
+                        try:
+                            session_start.check_attempt(rew_chain, manifest.block, manifest.start_checks[-1])
+                        except ValueError as exc:
+                            state_reasons.append(f"Nach dem Sweep: {exc}")
                     if sweep_test:
                         problem = _sweep_test_error(step.position_id, rew_chain, chain_before)
                         if problem:
@@ -3634,7 +3646,7 @@ def run_guided_session(
                     if forced_discard or (reasons and prompt_keep_or_discard(reasons, input_fn, print_fn) == "discard"):
                         print_fn(
                             "Messung verworfen (nicht im Manifest). Bitte in REW loeschen, Ursache beheben und "
-                            "den Sweep neu ausloesen."
+                            "vor einem neuen Versuch die Einstellungen erneut pruefen."
                         )
                         if step.aba_state == "A1":
                             aba_a1_cache.pop(drift_key, None)
