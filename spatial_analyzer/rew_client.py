@@ -190,6 +190,7 @@ def _http_uuid(value: str) -> None:
 # Feste Sammlungspfade sind keine Messungs-UUIDs. Auch sie brauchen eine
 # eigene positive GET-Kennung im Werkzeugprofil.
 _COLLECTION_GET = frozenset({
+    "/measurements/max-measurements",
     "/measurements/selected-uuid", "/measurements/process-result", "/measurements/commands",
     "/measurements/process-commands", "/measurements/arithmetic-functions", "/measurements/eq/commands",
 })

@@ -74,6 +74,35 @@ def test_driver_filter(answers, monkeypatch):
     assert "stock_count" in gs.read_rew_chain(client, start=True)["nicht_abrufbar"]
 
 
+def test_start_through_profile_and_transport(answers, monkeypatch):
+    # Erst am HTTP-Transport ersetzen. Ein Ersatz von _request übersieht
+    # Verwechslungen zwischen Messungs-UUIDs und Pfaden der Sammlung.
+    from urllib.parse import urlsplit
+
+    client = ReadOnlyRewClient()
+    calls = []
+
+    def request(method, url, **kwargs):
+        path = urlsplit(url).path
+        assert method == "GET" and not urlsplit(url).query
+        calls.append(path)
+        if path not in answers:
+            raise gs.RewApiError("Nicht in der Aufnahme")
+        return SimpleNamespace(status_code=200, json=lambda: answers[path])
+
+    monkeypatch.setattr(client._session, "request", request)
+    chain = gs.read_rew_chain(client, start=True)
+    assert chain["max_measurements"] == 100
+    assert chain["stock_count"] == 0
+    assert not {"input_options", "java_mapping", "max_measurements", "stock_count"}.intersection(
+        chain["nicht_abrufbar"])
+    for path in ("/audio/input-options", "/audio/java/output-channel-mapping",
+                 "/measurements/max-measurements"):
+        assert calls.count(path) == 1
+    with pytest.raises(ValueError):
+        client.get_measurement_meta("max-measurements")
+
+
 def test_unchanged_and_routes(chain, options):
     saved = start.check(chain, **options)
     assert saved["rew"]["mic"]["orientation_deg"] == 90
