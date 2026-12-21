@@ -1,0 +1,283 @@
+"""#278: Aufnahme GET b156 ohne Parameter, gezielte Änderungen nach dem Einlesen.
+
+Quelle und Herkunft im Beleg. Kein Live-Nachweis für geänderte Werte oder ASIO.
+"""
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from spatial_analyzer import guided_session as gs, session_start as start
+from spatial_analyzer.rew_client import ReadOnlyRewClient, CHAIN_SETTINGS_PATHS
+from tests.test_guided_session import _run, _scripted_client
+
+
+@pytest.fixture
+def answers():
+    file = Path(__file__).parents[1] / "docs/belege/rew_messkampagne_b156_20261220.json"
+    result = json.loads(file.read_bytes())["antworten"]
+    # b156, GET ohne Parameter, SHA-256 im Profil (LF) und je Rohantwort im Beleg.
+    record = json.loads(file.with_name("rew_get_278_b156_20261221.json").read_bytes())
+    result.update({r["pfad"]: r["antwort"] for r in record["abfragen"] if r["lauf"] == 1})
+    result["/measurements"] = record["bestand_vorher"]
+    return result
+
+
+@pytest.fixture
+def chain(answers):
+    paths = dict(CHAIN_SETTINGS_PATHS, java_ref="/audio/java/ref-output-channel")
+    result = {k: answers[path] for k, path in paths.items() if path in answers}
+    # Gezielte Variation auf die Vorgabe von Block 1. Die Aufnahme selbst hat 0 Hz / 256k.
+    result["sweep"] = {**result["sweep"], "startFrequency": 20, "length": "512k"}
+    result.update(input_options=answers["/audio/input-options"],
+                  java_mapping=answers["/audio/java/output-channel-mapping"],
+                  max_measurements=answers["/measurements/max-measurements"], stock_count=0)
+    return result
+
+
+@pytest.fixture
+def options(monkeypatch, tmp_path, chain):
+    from spatial_analyzer import mic_calibration as mic
+    monkeypatch.setattr(start, "windows_levels", lambda _: {"input": 52, "output": 41})
+    calibration = mic.confirm(chain, None, tmp_path / "mic", lambda _: "OHNE", print, 90)
+    replies = iter(["85 100", "JA"])
+    return dict(route="USB", block=1, needed=10, mic=calibration, folder=tmp_path / "routes",
+                before=None, ask=lambda _: next(replies), show=lambda _: None)
+
+
+def test_driver_filter(answers, monkeypatch):
+    client = ReadOnlyRewClient()
+    calls = []
+
+    def get(path):
+        calls.append(path)
+        if path not in answers:
+            raise gs.RewApiError("Nicht in der Aufnahme")
+        return answers[path]
+
+    monkeypatch.setattr(client, "_request", get)
+    chain = gs.read_rew_chain(client)
+    assert calls[0] == "/audio/driver"
+    assert not any("/asio/" in p for p in calls)
+    assert chain["java_ref"] == {"channel": "L"}
+    assert chain["driver"] == {"driver": "Java"}
+    assert "/measurements/max-measurements" not in calls
+    calls.clear()
+    start_chain = gs.read_rew_chain(client, start=True)
+    assert start_chain["input_options"]["highPass"] is False
+    assert start_chain["java_mapping"]["mapping"][1]["channelLabel"] == "R"
+    assert start_chain["max_measurements"] == 100 and start_chain["stock_count"] == 0
+    assert calls.count("/measurements") == 1
+    assert not any("/asio/" in p for p in calls)
+    answers["/measurements"] = {"1": {}}  # Fehlerinjektion: Eintrag ohne UUID
+    assert "stock_count" in gs.read_rew_chain(client, start=True)["nicht_abrufbar"]
+
+
+def test_start_through_profile_and_transport(answers, monkeypatch):
+    # Erst am HTTP-Transport ersetzen. Ein Ersatz von _request übersieht
+    # Verwechslungen zwischen Messungs-UUIDs und Pfaden der Sammlung.
+    from urllib.parse import urlsplit
+
+    client = ReadOnlyRewClient()
+    calls = []
+
+    def request(method, url, **kwargs):
+        path = urlsplit(url).path
+        assert method == "GET" and not urlsplit(url).query
+        calls.append(path)
+        if path not in answers:
+            raise gs.RewApiError("Nicht in der Aufnahme")
+        return SimpleNamespace(status_code=200, json=lambda: answers[path])
+
+    monkeypatch.setattr(client._session, "request", request)
+    chain = gs.read_rew_chain(client, start=True)
+    assert chain["max_measurements"] == 100
+    assert chain["stock_count"] == 0
+    assert not {"input_options", "java_mapping", "max_measurements", "stock_count"}.intersection(
+        chain["nicht_abrufbar"])
+    for path in ("/audio/input-options", "/audio/java/output-channel-mapping",
+                 "/measurements/max-measurements"):
+        assert calls.count(path) == 1
+    with pytest.raises(ValueError):
+        client.get_measurement_meta("max-measurements")
+
+
+def test_unchanged_and_routes(chain, options):
+    saved = start.check(chain, **options)
+    assert saved["rew"]["mic"]["orientation_deg"] == 90
+    assert start.check(chain, **{**options, "ask": pytest.fail}) == saved
+    assert start.check(chain, **{**options, "before": saved, "ask": pytest.fail}) == saved
+    assert start.cache_path(options["folder"], "USB").is_file()
+    assert not start.cache_path(options["folder"], "APO").exists()
+    with pytest.raises(ValueError, match="Grenzen"):
+        start.check(chain, **{**options, "route": "APO", "ask": lambda _: ""})
+
+
+@pytest.mark.parametrize("key", [
+    "java_input_device", "java_output_device", "java_input_channel", "java_output_channel", "java_ref",
+    "input_options", "java_mapping", "max_measurements", "stock_count",
+    "driver", "level", "sample_rate", "timing_reference", "measure_protection", "sweep", "output_cal",
+])
+def test_missing_stops(chain, options, key):
+    del chain[key]
+    with pytest.raises(ValueError):
+        start.check(chain, **options)
+    assert not options["folder"].exists()
+
+
+@pytest.mark.parametrize(("key", "part", "value"), [
+    ("input_options", "highPass", 0), ("input_options", "invert", "false"),
+    ("java_mapping", "mapping", []), ("sample_rate", "value", 44100), ("java_ref", "channel", "R"),
+    ("sweep", "startFrequency", 0), ("sweep", "endFrequency", 2000),
+    ("sweep", "length", "256k"), ("measure_protection", "splLimitAbort", False),
+    ("measure_protection", "clippingAbort", False), ("measure_protection", "dBSPLLimit", 86),
+    ("level", "value", float("nan")),
+])
+def test_profile_and_protection_cannot_be_confirmed_away(chain, options, key, part, value):
+    chain[key][part] = value
+    with pytest.raises(ValueError):
+        start.check(chain, **options)
+
+
+@pytest.mark.parametrize(("key", "part", "value"), [
+    ("input_options", "highPass", True), ("input_options", "invert", True),
+    ("java_input_device", "device", "anderer Eingang"),
+    ("java_output_device", "device", "anderer Ausgang"),
+    ("java_input_channel", "channel", 1), ("level", "value", -18),
+    ("output_cal", "calData", {"calFilePath": "abweichend"}),
+])
+def test_change_requires_confirmation_and_cannot_replace_resume(chain, options, key, part, value):
+    first = start.check(chain, **options)
+    chain[key][part] = value
+    with pytest.raises(ValueError, match="seit Beginn"):
+        start.check(chain, **{**options, "before": first, "ask": pytest.fail})
+    with pytest.raises(ValueError, match="nicht bestätigt"):
+        start.check(chain, **{**options, "ask": lambda _: ""})
+    second = start.check(chain, **{**options, "ask": lambda _: "JA"})
+    assert first["rew"] != second["rew"]
+
+
+@pytest.mark.parametrize("key,value", [
+    ("max_measurements", True), ("max_measurements", {"value": 100}),
+    ("max_measurements", 100.0), ("stock_count", -1), ("stock_count", False),
+])
+def test_unknown_capacity_stops(chain, options, key, value):
+    chain[key] = value
+    with pytest.raises(ValueError, match="Platzlimit"):
+        start.check(chain, **{**options, "ask": pytest.fail})
+
+
+def test_capacity_exact_then_short_and_resumed(chain, options):
+    chain["stock_count"] = 90
+    saved = start.check(chain, **options)
+    assert saved["capacity"] == {"maximum": 100, "stock": 90, "needed": 10}
+    assert "capacity" not in json.loads(start.cache_path(options["folder"], "USB").read_bytes())
+    chain["stock_count"] = 91
+    resume = {**options, "ask": pytest.fail, "before": saved}
+    with pytest.raises(ValueError, match="9 freie Plätze, 10 benötigt"):
+        start.check(chain, **resume)
+    assert start.check(chain, **{**resume, "needed": 9})["capacity"]["stock"] == 91
+
+
+@pytest.mark.parametrize("key,value", [
+    ("index", 1), ("hardwareChannel", 1), ("hardwareChannel", True), ("channelLabel", "L"),
+    ("channelLabel", "X"), ("index", 0),
+])
+def test_mapping_ambiguous(chain, options, key, value):
+    chain["java_mapping"]["mapping"][1][key] = value
+    with pytest.raises(ValueError, match="L/R"):
+        start.check(chain, **{**options, "ask": pytest.fail})
+
+
+def test_swapped_outputs_need_confirmation(chain, options):
+    messages = []
+    saved = start.check(chain, **{**options, "show": messages.append})
+    assert any("L 1 → 1, R 2 → 2" in m for m in messages)
+    left, right = chain["java_mapping"]["mapping"]
+    left["hardwareChannel"], right["hardwareChannel"] = 2, 1
+    with pytest.raises(ValueError, match="seit Beginn.*mapping"):
+        start.check(chain, **{**options, "before": saved, "ask": pytest.fail})
+    with pytest.raises(ValueError, match="nicht bestätigt"):
+        start.check(chain, **{**options, "ask": lambda _: ""})
+
+
+def test_other_band_and_timing(chain, options):
+    chain["sweep"].update(startFrequency=15, endFrequency=2000)
+    options["block"] = 3
+    start.check(chain, **options)
+    chain["timing_reference"] = "None"
+    with pytest.raises(ValueError, match="Timing"):
+        start.check(chain, **options)
+
+
+def test_windows_change_is_only_a_warning(chain, options, monkeypatch):
+    start.check(chain, **options)
+    messages = []
+    monkeypatch.setattr(start, "windows_levels", lambda _: {"input": 100})
+    result = start.check(chain, **{**options, "ask": pytest.fail, "show": messages.append})
+    assert result["windows"] == {"input": 100}
+    assert any("52" in s and "100" in s for s in messages)
+    assert any("Ausgang nicht geprüft" in s for s in messages)
+
+
+def test_asio_not_verified(chain, options):
+    # Nur die Verzweigung nach der Treiberwahl. Keine simulierte ASIO-Antwort.
+    chain["driver"]["driver"] = "ASIO"
+    result = start.check(chain, **{**options, "ask": pytest.fail})
+    assert result["status"] == "nicht geprüft"
+    assert not options["folder"].exists()
+
+
+def test_plan_rejects_no_reserve(chain, options):
+    with pytest.raises(ValueError, match="Pegelplan"):
+        start.check(chain, **{**options, "ask": lambda _: "85 85"})
+    assert not options["folder"].exists()
+
+
+def test_bass_block_uses_same_chain(chain, options):
+    first = start.check(chain, **options)
+    chain["sweep"].update(startFrequency=15, endFrequency=2000)
+    chain["java_output_channel"]["channel"] = "L"
+    assert start.check(chain, **{**options, "ask": pytest.fail, "block": 2}) == first
+
+
+def test_volume_exact_active_endpoint(monkeypatch):
+    monkeypatch.setattr(start, "sys", SimpleNamespace(platform="win32"))
+    endpoint = SimpleNamespace(GetMasterVolumeLevelScalar=lambda: 0.52, GetMute=lambda: False)
+    device = SimpleNamespace(FriendlyName="Test", EndpointVolume=endpoint)
+    def devices(flow, state):
+        assert state == 1
+        return [device] if flow == 1 else [device, device]
+    monkeypatch.setattr(start, "import_module", lambda _: SimpleNamespace(
+        AudioUtilities=SimpleNamespace(GetAllDevices=devices)))
+    assert start.windows_levels({"input": "EXCL: Test", "output": "Test"}) == {"input": 52}
+    assert start.windows_levels({"input": "Tes", "output": "Test"}) == {}
+    monkeypatch.setattr(start, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(start, "import_module", pytest.fail)
+    assert start.windows_levels({}) == {}
+
+
+def test_session_pauses_then_rechecks(tmp_path, chain, options):
+    path = tmp_path / "m.json"
+    client = _scripted_client([[]])
+    client.get_chain_settings = lambda: chain
+    settings = dict(block=1, mic_cache=tmp_path / "mic", start_cache=options["folder"])
+    chain["sweep"]["length"] = "256k"
+    _run(gs.PROFILES["wohnzimmer"], client, path, tmp_path, [], **settings)
+    paused = gs.load_manifest(path)
+    assert not paused.entries and paused.start_checks[-1]["status"] == "offen"
+    chain["sweep"]["length"] = "512k"
+    _run(gs.PROFILES["wohnzimmer"], client, path, tmp_path, ["85 100", "JA", "q"],
+         resume=paused, **settings)
+    ready = gs.load_manifest(path)
+    assert ready.start_checks[-1]["status"] == "bestätigt"
+    required = ready.start_checks[-1]["capacity"]["needed"]
+    assert required > 1
+    chain["stock_count"] = 101 - required
+    _run(gs.PROFILES["wohnzimmer"], client, path, tmp_path, [], resume=ready, **settings)
+    assert "freie Plätze" in gs.load_manifest(path).start_checks[-1]["grund"]
+    chain["stock_count"] = 0
+    chain["level"]["value"] = -18
+    _run(gs.PROFILES["wohnzimmer"], client, path, tmp_path, [], resume=ready, **settings)
+    assert gs.load_manifest(path).start_checks[-1]["status"] == "offen"

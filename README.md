@@ -141,6 +141,28 @@ bzw. sotf). Alle Kernmodule sind eigene Implementierungen nach Spezifikation.
 Der `.mdat`-Parser folgt der `secs-mdat`-Datenmodell-Spezifikation
 (Feldnamen/-bedeutungen), enthaelt aber keinen aus SECS 2R uebernommenen Code.
 
+## Messkette vor dem Start (#278, Stufe 1)
+
+Die CLI prüft vor dem ersten Sweep und beim Fortsetzen der Wohnzimmerblöcke
+1–4 und der Sitzung 2b die REW-Messkette. Bei Java zuerst die Mikrofondatei
+und Ausrichtung bestätigen. Dann Schutzgrenze und höhere kalibrierte Messgrenze
+als zwei ganze Zahlen in dB SPL aus dem Pegelplan eingeben und die Kette prüfen.
+Bei einer Abweichung die Einstellung von Hand korrigieren und mit dem Manifest
+fortsetzen. Eine neue Reihe mit geändertem Pegelplan oder neuen Windows-Werten
+mit `--kette-neu` bestätigen. Für einen Mikrofonwechsel gilt zusätzlich `--mic-neu`.
+Die Bestätigung liegt pro Messweg unter `Documents/Spatial-Kampagnen/Messwege`.
+Manifest und lokale Bestätigung können personenbezogene Gerätenamen enthalten.
+Vor dem Teilen prüfen.
+
+Die Sitzung ändert weder REW- noch Windows-Einstellungen. Windows-Pegel sind
+Hinweise und nur bei eindeutiger Gerätezuordnung lesbar. Bei Java auch
+Eingangshochpass, Invertierung und die Zuordnung von L/R zu den Hardwarekanälen
+prüfen und bestätigen. Bei unklarem Bestand oder zu wenig Platz für die
+offenen Sweeps pausiert die Sitzung. Vor dem Fortsetzen die Messungen sichern.
+Bei ASIO und alten Manifesten ohne Mikrofonbestätigung bleibt die Handprüfung
+erforderlich. Vor jeder Reihe Pegelplan, Mikrofonposition, Klangprogramme
+und Schutzgrenzen kontrollieren.
+
 ## Session 2 Teil b · Nachmessung mit EQ (#147)
 
 Das Profil `session2b` führt durch 15 Messungen mit KEF und Saxx bei offenen Ports.

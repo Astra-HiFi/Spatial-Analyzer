@@ -16,6 +16,7 @@ dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",
     "requests>=2.31",
+    "pycaw>=20260927; sys_platform == 'win32'",
     "soundfile>=0.12",  # O1-Dateiaufruf (o1_pruefung.main), A0-Blindtests
 ]
 

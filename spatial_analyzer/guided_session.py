@@ -87,7 +87,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, NoReturn
 
-from spatial_analyzer import mic_calibration as mic
+from spatial_analyzer import mic_calibration as mic, session_start
 from uuid import uuid4
 
 import numpy as np
@@ -907,14 +907,15 @@ _CHAIN_COMPARE_KEYS = (
 _DEFAULT_DEVICE_NAMES = frozenset({"Standardgerät", "Default Device", "Default"})
 
 
-def read_rew_chain(client: Any, print_fn: Callable[[str], None] = print) -> dict[str, Any] | None:
+def read_rew_chain(client: Any, print_fn: Callable[[str], None] = print,
+                   *, start: bool = False) -> dict[str, Any] | None:
     """Liest die Messkette (Geraete, Kanaele, Samplerate, Kalibrierung, Sweep,
     Pegel, Timing, Schutz; nur GET). Nicht abrufbar: Hinweis, kein Abbruch."""
     getter = getattr(client, "get_chain_settings", None)
     if not callable(getter):
         return None
     try:
-        chain = getter()
+        chain = getter(active_only=True, start=start) if isinstance(client, ReadOnlyRewClient) else getter()
     except (RewApiError, OSError, ValueError) as exc:
         print_fn(f"Hinweis: REW-Messkette nicht abrufbar ({exc}) - bitte von Hand notieren.")
         return None
@@ -1999,6 +2000,7 @@ class SessionManifest:
     # Hinweise zur Fortsetzung, optional in V2. Keine künstlichen Messeinträge.
     resume_warnings: list[str] = field(default_factory=list)
     mic_calibration: dict[str, Any] | None = None
+    start_checks: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def is_legacy(self) -> bool:
@@ -2030,6 +2032,7 @@ class SessionManifest:
             "resume_events": self.resume_events,
             "resume_warnings": self.resume_warnings,
             **({"mic_calibration": self.mic_calibration} if self.mic_calibration else {}),
+            **({"start_checks": self.start_checks} if self.start_checks else {}),
             "entries": [e.to_dict() for e in self.entries],
         }
 
@@ -2184,7 +2187,7 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
         # Das gilt insbesondere fuer `operating_state`: Legacy-Manifeste lehnen den Schluessel
         # ab, auch wenn sein Wert null ist (Befund I).
         for key in ("run_id", "operating_state", "timing_qc", "predecessor", "nachtraege", "rew_versions", "rew_settings",
-                    "device_settings", "device_captures", "resume_events", "resume_warnings", "mic_calibration"):
+                    "device_settings", "device_captures", "resume_events", "resume_warnings", "mic_calibration", "start_checks"):
             if key in data:
                 bad(key, "nur in Version 2 zulaessig")
 
@@ -2240,6 +2243,13 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
     warnings = data.get("resume_warnings", [])
     if not isinstance(warnings, list) or not all(isinstance(w, str) and w.strip() for w in warnings):
         bad("resume_warnings", "muss Liste von Hinweisen (Text) sein")
+    if "start_checks" in data:
+        checks = data["start_checks"]
+        if not isinstance(checks, list) or not all(
+            isinstance(item, dict) and item.get("status") in ("bestätigt", "nicht geprüft", "offen")
+            for item in checks
+        ):
+            bad("start_checks", "Liste von Startprüfungen erwartet")
     if "mic_calibration" in data:
         try:
             mic.validate(data["mic_calibration"])
@@ -2407,6 +2417,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
         block=data.get("block"),
         setup_notes=data.get("setup_notes"),
         mic_calibration=data.get("mic_calibration"),
+        start_checks=data.get("start_checks", []),
         # Fehlt das Versionsfeld, ist das Manifest Legacy. Die uebrigen Paket-B-Felder
         # bleiben dann bewusst None bzw. leer - keine stillen Defaults.
         manifest_version=version,
@@ -2869,6 +2880,63 @@ def prompt_keep_or_discard(
         print_fn(f"Unbekannte Eingabe {raw!r} - bitte [Enter] oder w verwenden.")
 
 
+def _check_before_sweep(
+    manifest: SessionManifest, manifest_path: str | Path, profile: SessionProfile,
+    chain_before: dict[str, Any] | None, input_fn: Callable[[str], str], print_fn: Callable[[str], None],
+    legacy_mic: bool, mic_announced: bool, mic_cache: Path | None, mic_angle: int | None,
+    mic_reset: bool, start_cache: Path | None, start_reset: bool, needed: int,
+) -> bool:
+    """Mikrofon vor jedem Sweep, Startprüfung auch beim Fortsetzen."""
+    check_start = start_cache is not None
+    if not check_start and profile.name in ("wohnzimmer", "session2b"):
+        sweep = (chain_before or {}).get("sweep")
+        length = sweep.get("length") if isinstance(sweep, dict) else None
+        if length != WOHNZIMMER_SWEEP_LAENGE:
+            print_fn(f"WARNUNG vor dem Sweep: REW-Laenge {length or 'unbekannt'}, "
+                     f"Messplan {WOHNZIMMER_SWEEP_LAENGE}. Vor dem Messen in REW pruefen.")
+    if not legacy_mic and (mic_cache is not None or manifest.mic_calibration is not None):
+        try:
+            first_confirmation = manifest.mic_calibration is None
+            reset_before_first = (check_start and start_reset and not manifest.entries)
+            manifest.mic_calibration = mic.confirm(
+                chain_before, None if reset_before_first else manifest.mic_calibration,
+                mic_cache or Path(manifest_path).parent,
+                input_fn, print_fn, mic_angle, mic_reset,
+            )
+            if first_confirmation or reset_before_first:
+                manifest.write(manifest_path)
+            if not mic_announced:
+                print_fn(f"Mikrofonausrichtung {manifest.mic_calibration['orientation_deg']}°")
+                if manifest.mic_calibration["mode"] == "uncalibrated":
+                    print_fn(mic.LIMITS)
+                mic_announced = True
+        except (OSError, ValueError) as exc:
+            print_fn(f"Pause vor dem Sweep: {exc}")
+            raise SessionInterrupted from exc
+    if start_cache is not None and not legacy_mic:
+        try:
+            if start_reset and any(e.status == "completed" for e in manifest.entries):
+                raise ValueError("Messkette nicht mitten in der Reihe ersetzen.")
+            previous = next((v for v in reversed(manifest.start_checks)
+                             if v["status"] != "offen"), None)
+            if start_reset and not manifest.entries:
+                previous = None
+            if manifest.mic_calibration is None:
+                raise ValueError("Keine Mikrofonbestätigung für diese Messreihe.")
+            report = session_start.check(
+                chain_before, route=manifest.signal_path or "USB", block=manifest.block,
+                mic=manifest.mic_calibration, folder=start_cache, before=previous,
+                ask=input_fn, show=print_fn, reset=start_reset, needed=needed,
+            )
+        except (OSError, ValueError) as exc:
+            manifest.start_checks.append({"status": "offen", "grund": str(exc)})
+            print_fn(f"Pause vor dem Sweep: {exc} Danach mit derselben Sitzung fortsetzen.")
+            raise SessionInterrupted from exc
+        manifest.start_checks.append(report)
+        manifest.write(manifest_path)
+    return mic_announced
+
+
 def run_guided_session(
     profile: SessionProfile,
     *,
@@ -2895,6 +2963,8 @@ def run_guided_session(
     ask_device_settings: bool = False,
     device_dir: str | Path | None = None,
     mic_cache: Path | None = None,
+    start_cache: Path | None = None,
+    start_reset: bool = False,
     mic_angle: int | None = None,
     mic_reset: bool = False,
     ask_pause: bool = False,
@@ -3029,6 +3099,8 @@ def run_guided_session(
         if manifest.setup_notes is None and ask_setup_notes:
             manifest.setup_notes = prompt_setup_notes(input_fn)
         completed_keys = set()
+    check_start = (not dry_run and start_cache is not None
+                   and (block_spec is not None or profile.name == "session2b"))
     input_fn = quit_aware(input_fn)
     try:
         # Erstabfrage; bei einer Fortsetzung nur bestaetigen lassen (Geraete
@@ -3107,7 +3179,7 @@ def run_guided_session(
 
         if block_spec is not None:
             print_fn(f"Block {block_spec.number}: {block_spec.description}")
-            print_fn(f"REW-Sweep-Hinweis: {block_spec.sweep_hint} (nur Hinweis, wird nicht geprueft)")
+            print_fn(f"REW-Sweep-Hinweis: {block_spec.sweep_hint}")
             print_fn(f"Soll-Laenge laut Messplan: {WOHNZIMMER_SWEEP_LAENGE}.")
             print_fn(f"Portzustand: {block_spec.port_state}")
             for line in block_spec.start_notes:
@@ -3129,6 +3201,10 @@ def run_guided_session(
             print_fn("Wie Block 3 messen (15 Hz bis 2 kHz). K3 bis 10 kHz bleibt damit offen.")
             print_fn("Pegelplan einhalten. Gleicher Preamp wie ohne EQ. Messweg und EQ-Profil pruefen.")
             print_fn("Bei Unterbrechung zwischen L/R/L+R an P01 die Summe nicht als belegt werten.")
+        needed = sum((s.position_id, s.channel, s.aba_state) not in completed_keys for s in plan)
+        if check_start:
+            checklist = tuple(item for item in (checklist or START_CHECKLIST)
+                              if not item.startswith(("REW: Kalibrierdatei", "UMIK-1")))
         print_start_checklist(print_fn, checklist)
 
         def audio_abschluss(*, nachholen: bool = False) -> None:
@@ -3175,7 +3251,7 @@ def run_guided_session(
                 known_uuids |= {m.uuid for m in stock}
             except RewApiError as exc:
                 print_fn(f"WARNUNG: REW-API nicht erreichbar ({exc}) - IDs werden nicht automatisch erkannt.")
-                if audio is not None or resume_manifest is not None:
+                if audio is not None or resume_manifest is not None or check_start:
                     print_fn("Messungen nicht sicher abgrenzbar. Pause.")
                     raise SessionInterrupted from exc
         # Ausgangsstand der REW-Meldungen: nur danach neu auftretende werden gemeldet.
@@ -3188,6 +3264,11 @@ def run_guided_session(
         legacy_mic = manifest.mic_calibration is None and bool(completed_keys)
         mic_announced = False
         if legacy_mic and mic_cache is not None and not dry_run:
+            if check_start:
+                manifest.start_checks.append({"status": "nicht geprüft", "grund": "Altmanifest"})
+                print_fn("Startprüfung für Altmanifest nicht geprüft. Vollständige Checkliste verwenden.")
+                print_fn(f"Vor Start mindestens {needed} freie REW-Plätze prüfen.")
+                print_start_checklist(print_fn)
             print_fn("Altmanifest ohne Mikrofonbestätigung. Bisherige Kalibrierprüfung bleibt aktiv.")
 
         if resume_manifest is not None and not dry_run:
@@ -3239,30 +3320,14 @@ def run_guided_session(
                         rew_writer.begin_step()
                     except (RewApiError, ValueError) as exc:
                         print_fn(f"REW-Notes fuer diesen Schritt gesperrt: {exc}")
-                chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None)
-                if not dry_run and profile.name in ("wohnzimmer", "session2b"):
-                    sweep = (chain_before or {}).get("sweep")
-                    length = sweep.get("length") if isinstance(sweep, dict) else None
-                    if length != WOHNZIMMER_SWEEP_LAENGE:
-                        print_fn(f"WARNUNG vor dem Sweep: REW-Laenge {length or 'unbekannt'}, "
-                                 f"Messplan {WOHNZIMMER_SWEEP_LAENGE}. Vor dem Messen in REW pruefen.")
-                if not dry_run and not legacy_mic and (mic_cache is not None or manifest.mic_calibration is not None):
-                    try:
-                        first_confirmation = manifest.mic_calibration is None
-                        manifest.mic_calibration = mic.confirm(
-                            chain_before, manifest.mic_calibration, mic_cache or Path(manifest_path).parent,
-                            input_fn, print_fn, mic_angle, mic_reset,
-                        )
-                        if first_confirmation:
-                            manifest.write(manifest_path)
-                        if not mic_announced:
-                            print_fn(f"Mikrofonausrichtung {manifest.mic_calibration['orientation_deg']}°")
-                            if manifest.mic_calibration["mode"] == "uncalibrated":
-                                print_fn(mic.LIMITS)
-                            mic_announced = True
-                    except (OSError, ValueError) as exc:
-                        print_fn(f"Pause vor dem Sweep: {exc}")
-                        raise SessionInterrupted from exc
+                chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None, start=check_start and not legacy_mic)
+                if not dry_run:
+                    mic_announced = _check_before_sweep(
+                        manifest, manifest_path, profile, chain_before, input_fn, print_fn,
+                        legacy_mic, mic_announced, mic_cache, mic_angle, mic_reset,
+                        start_cache if check_start else None, start_reset, needed,
+                    )
+                    check_start = False
                 if sweep_test:
                     first = next((e for e in manifest.entries if e.status == "completed"), None)
                     problem = _sweep_test_error(step.position_id, chain_before, first.rew_chain if first else None)
@@ -3711,6 +3776,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--audio-sweep", type=Path, help="Audiobeobachtung mit dem gespielten Prüfsweep (WAV, mono, 48 kHz)")
     parser.add_argument("--audio-geraet", type=int, help="Eingangsindex für den parallelen Mitschnitt (sounddevice)")
     parser.add_argument("--mic-ausrichtung", type=int, choices=(0, 90), help="Mikrofonausrichtung in Grad")
+    parser.add_argument("--kette-neu", action="store_true", help="Messweg und Pegelplan für neue Reihe bestätigen")
     parser.add_argument("--mic-neu", action="store_true", help="Mikrofonbestätigung für neue Reihe erneuern")
     return parser
 
@@ -3916,6 +3982,8 @@ def _main(argv: list[str] | None = None) -> int:
         run_id=run_id,
         rew_writer=None if args.no_rew_write else RewNotesWriter(base_url=args.base_url),
         ask_device_settings=not args.dry_run,
+        start_cache=Path.home() / "Documents" / "Spatial-Kampagnen" / "Messwege",
+        start_reset=args.kette_neu,
         mic_cache=Path.home() / "Documents" / "Spatial-Kampagnen" / "Mikrofon",
         mic_angle=args.mic_ausrichtung,
         mic_reset=args.mic_neu,

@@ -417,12 +417,40 @@ und [101 325 Pa je Standardatmosphäre](https://www.nist.gov/pml/special-publica
 Dieser Test erkennt nur grobe Eingabefehler. Auch kleinere Werte können falsch oder gefährlich sein.
 Die fachliche Prüfung der konkreten Messkette und der Exposition bleibt erforderlich.
 
+### Startprüfung der geführten Sitzung (#278)
+
+Der CLI-Start für die Wohnzimmerblöcke 1–4 und Sitzung 2b vergleicht bei Java
+vor dem ersten Sweep und beim Fortsetzen die mit GET gelesene Kette. Geprüft
+werden 48 kHz, akustische Referenz links, 512k sowie 20–20000 Hz in Block 1/4
+und 15–2000 Hz in Block 2/3 und 2b. Die Schutzprüfung verwendet die beiden
+eingegebenen Grenzen des Pegelplans und dieselben Flags wie die Messkampagne.
+Der aktive Ausgangskanal darf planmäßig wechseln. Pro Messweg werden
+Eingang und Kanal, Ausgang, Kalibrierung, Ausrichtung und Pegel bestätigt.
+Bei Abweichung anhalten und prüfen. Eine neue Kette darf keinen begonnenen
+Durchgang umdeuten. Keine REW-Einstellung wird gesetzt.
+
+Die optionale Liste `start_checks` in Manifest V2 protokolliert die
+Startprüfung. Bei älteren Manifesten ohne bestätigtes Mikrofon bleibt die
+bisherige Prüfung bestehen. Windows-Pegel werden nur bei eindeutigem,
+aktivem Endpunkt der richtigen Richtung verglichen. Der Vergleich ist
+ein Hinweis. Bei Java gehören Eingangshochpass, Invertierung und die eindeutige
+L/R-Zuordnung (Index und Hardwarekanal) zur bestätigten Kette. Ein aktiver
+Hochpass wird beim Bestätigen ausdrücklich angezeigt. Die Zuordnung belegt
+keine physische Verkabelung. ASIO wird weiterhin von Hand geprüft.
+
+Vor Start und Fortsetzung muss das mit GET ermittelte Platzlimit abzüglich
+der Anzahl eindeutiger REW-Messungen mindestens die noch offenen Planschritte
+abdecken. Ein unlesbarer oder mehrdeutiger Bestand sperrt. Limit, Bestand und
+Bedarf gehören zum jeweiligen Manifest-Eintrag und sind keine Eigenschaft des
+Messwegs. Bei zusätzlichen Wiederholungen und manuellen Messungen ist der
+Platz erneut von Hand zu prüfen.
+
 ### Sweep-Vorabtest V01 bis V07
 
 Für den normalen Wohnzimmerablauf gilt die Soll-Länge 512k aus `sweep_plan.py`
 (Raumdoku 15.9). Die Messkampagne verlangt diese Länge bei der Vorbereitung.
-Die geführte Sitzung warnt vor dem Sweep bei abweichender oder unbekannter Länge
-im Wohnzimmer und in Sitzung 2 Teil b. Der Variantenversuch behält seinen eigenen Plan.
+Nach der Startprüfung warnt die Sitzung bei abweichender oder unbekannter
+Länge. Der Variantenversuch behält seinen eigenen Plan.
 
 In Block 3 folgt an P01 auf `ABA_A1_L_P01` die Kontrolle `ABA_A1_R_P01`
 bei weiterhin stummem Saxx. Nur A1_L dient als Referenz für A2_L.

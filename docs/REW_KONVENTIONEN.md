@@ -83,6 +83,19 @@ Für Abtastrate und Ausgang gilt das jeweilige Werkzeugprofil. `audio_ausgang_sa
 ist in b154 belegt und in b156 unbelegt. Die Kampagne fordert bei Abweichungen unter b156
 eine manuelle Korrektur an. Der GET-Mitschnitt belegt keine Schreibzugriffe.
 
+## Startprüfung bei Java
+
+REW 5.40 Beta 156, API 0.9.9, GET ohne Parameter, je zweimal identisch
+auf 4735 mit leerem Bestand. [Aufnahme vom 21.12.](belege/rew_get_278_b156_20261221.json)
+aus Commit f4836d3, übernommen mit #286.
+
+- `/audio/input-options` liefert die booleschen Felder `highPass` und `invert`.
+- `/audio/java/output-channel-mapping` enthält die Liste `mapping` mit
+  `index`, `hardwareChannel` und `channelLabel`. Beobachtet wurden L (1 → 1)
+  und R (2 → 2). Andere Zuordnungen sind damit nicht live belegt.
+- `/measurements/max-measurements` liefert direkt eine Zahl (hier 100).
+  Das Limit kann nicht aus der Zahl der Einträge in `/measurements` abgeleitet werden.
+
 ## Instanzen und Schnittstelle
 
 | Verhalten | Version | Beleg |
