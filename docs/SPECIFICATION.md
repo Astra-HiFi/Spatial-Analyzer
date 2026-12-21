@@ -337,6 +337,13 @@ Bitte richte jetzt das Repository `Klaus-ctrl-prog/Spatial-Analyzer` sauber ein 
 
 ### Unterbrechen und Fortsetzen (#273, #280)
 
+Bei `--resume` und `--resume-latest` gilt der gespeicherte Modus. Eine echte
+Messreihe lässt sich nur ohne `--dry-run` fortsetzen, ein Trockenlauf nur mit
+diesem Schalter. Eine ältere Datei ohne Modus bleibt lesbar. Die Fortsetzung
+stoppt bei fehlendem oder abweichendem Modus vor der Suche nach REW und
+vor Änderungen an Manifest, Integritätsdatei oder Notizen. Für einen neuen
+Trockenlauf eine eigene Datei wählen.
+
 Das Manifest speichert den Ablauf. Vor dem Schließen von REW die Messungen
 mit **Save all** in die vorgeschlagene .mdat sichern. Beim Fortsetzen die
 Mikrofonposition, Lautstärke, Stopfen und Tür prüfen. Fehlende UUIDs nach

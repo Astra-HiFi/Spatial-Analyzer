@@ -782,6 +782,11 @@ def test_qc_uses_only_spl_for_drift(unit):
         assert len(warnings) == 1 and warnings[0].severity == "warning" and "Einheit" in warnings[0].message
 
 
+def _paused_dry_run(path, **kwargs):
+    SessionManifest(profile="wohnzimmer", dry_run=True, run_id="dry", created_at="t0",
+                    timing_qc=determine_timing_qc(legacy=False).to_dict(), **kwargs).write(path)
+
+
 def _run(profile, client, path, tmp_path, inputs, *, use_aba=False, resume=None, messages=None, **kwargs):
     it = iter(inputs)
     return run_guided_session(
@@ -898,8 +903,12 @@ class TestResume:
         assert len(first.entries) == 9
 
         messages = []
-        resumed = _run(profile, _scripted_client([[]]), path, tmp_path, [], resume=first, messages=messages)
-        assert len(resumed.entries) == 9
+        resumed = run_guided_session(
+            profile, use_aba=False, client=_scripted_client([[]]), manifest_path=path,
+            notes_dir=tmp_path / "notes", kef_host=None, dry_run=True,
+            resume_manifest=first, print_fn=messages.append,
+        )
+        assert resumed.dry_run is True and len(resumed.entries) == 9
         assert any("bereits abgeschlossen" in m for m in messages)
 
     def test_old_manifest_without_status_field_counts_as_completed(self, tmp_path):
@@ -936,10 +945,7 @@ class TestResume:
     def test_main_resume_takes_profile_mode_and_conditions_from_manifest(self, tmp_path, capsys):
         path = tmp_path / "manifest.json"
         # Unterbrochene A-B-A-Session (Bluetooth, Port offen) ohne einen Schritt.
-        _run(
-            PROFILES["wohnzimmer"], _scripted_client([[]]), path, tmp_path, ["q"],
-            use_aba=True, port_state="offen", signal_path="Bluetooth",
-        )
+        _paused_dry_run(path, use_aba=True, port_state="offen", signal_path="Bluetooth")
 
         # Widerspruechliche CLI-Flags muessen von --resume uebersteuert werden.
         exit_code = main(
@@ -1182,10 +1188,7 @@ class TestSetupNotes:
 
     def test_resume_keeps_block_and_notes_and_new_notes_replace_them(self, tmp_path, capsys):
         path = tmp_path / "m.json"
-        _run(
-            PROFILES["wohnzimmer"], _scripted_client([[]]), path, tmp_path, ["q"],
-            use_aba=True, port_state="offen", block=3, setup_notes="Stand 1",
-        )
+        _paused_dry_run(path, use_aba=True, port_state="offen", block=3, setup_notes="Stand 1")
         assert load_manifest(path).block == 3
 
         # Resume ohne --notes: Block und Notiz bleiben erhalten.
@@ -1200,10 +1203,7 @@ class TestSetupNotes:
 
     def test_resume_with_new_notes_replaces_stored_note(self, tmp_path):
         path = tmp_path / "m.json"
-        _run(
-            PROFILES["wohnzimmer"], _scripted_client([[]]), path, tmp_path, ["q"],
-            use_aba=True, port_state="stopfen_ein", block=2, setup_notes="alt",
-        )
+        _paused_dry_run(path, use_aba=True, port_state="stopfen_ein", block=2, setup_notes="alt")
         main(["--resume", str(path), "--notes", "neu", "--dry-run", "--door-state", "5cm_keil", "--saxx-lpf", "aus", "--dynamic-eq", "aus", "--notes-dir", str(tmp_path / "n")])
         assert load_manifest(path).setup_notes == "neu"
 
@@ -1219,9 +1219,17 @@ class TestSetupNotes:
             port_state="stopfen_ein", block=1, setup_notes="Phasenkorrektur EIN",
         )
         assert [e.measurement_name for e in load_manifest(path).entries] == ["P01_L", "P01_R"]
-        # Session 2 per --resume (Dry-Run): Rest von Block 1, keine Duplikate.
-        main(["--resume", str(path), "--dry-run", "--door-state", "5cm_keil", "--saxx-lpf", "aus", "--dynamic-eq", "aus", "--notes-dir", str(tmp_path / "n")])
-        names = [e.measurement_name for e in load_manifest(path).entries]
+        # Session 2: identischer Messmodus und REW-Bestand, dann zwölf weitere Messungen.
+        ids = [f"u{i}" for i in range(1, 15)]
+        client = _scripted_client([ids[:n] for n in range(2, 15)], uuids=ids)
+        chains = iter(java_chain(ch) for ch in ("L", "L", "R", "R") * 6)
+        client.get_chain_settings = lambda: next(chains)
+        _run(profile, client, path, tmp_path, ["", ""] * 12, resume=load_manifest(path),
+             port_state="stopfen_ein", block=1)
+        loaded = load_manifest(path)
+        assert loaded.dry_run is False and loaded.block == 1 and loaded.setup_notes == "Phasenkorrektur EIN"
+        assert [e.uuid for e in loaded.entries] == ids
+        names = [e.measurement_name for e in loaded.entries]
         assert len(names) == 14 and len(set(names)) == 14
         assert names[:3] == ["P01_L", "P01_R", "P02_L"]
 
@@ -1499,18 +1507,19 @@ class TestNachtrag:
             add_nachtrag(self._manifest_with_entry(), "P01_L", "   ")
 
 
-def _legacy_manifest_file(tmp_path, name="legacy.json"):
+def _legacy_manifest_file(tmp_path, name="legacy.json", *, dry_run=False):
     path = tmp_path / name
     path.write_text(
         json.dumps(
             {
                 "profile": "wohnzimmer",
-                "dry_run": False,
+                "dry_run": dry_run,
                 "created_at": "t0",
                 "entries": [
                     {
                         "measurement_name": "P01_L", "position_id": "P01", "channel": "L", "aba_state": None,
-                        "uuid": "u1", "detection_status": "ok", "qc_findings": [], "kef_snapshot": None,
+                        "uuid": None if dry_run else "u1", "detection_status": "dry_run" if dry_run else "ok",
+                        "qc_findings": [], "kef_snapshot": None,
                         "smart453_preset": None, "notes_text": "historisch", "timestamp": "t1",
                         "status": "completed",
                     }
@@ -1636,7 +1645,7 @@ class TestPaketBCli:
             build_parser().parse_args(["--saxx-lpf", "vielleicht"])
 
     def test_legacy_resume_dry_run_writes_only_separate_manifest(self, tmp_path, capsys):
-        legacy_path = _legacy_manifest_file(tmp_path)
+        legacy_path = _legacy_manifest_file(tmp_path, dry_run=True)
         before = legacy_path.read_bytes()
         assert main(["--resume", str(legacy_path), "--dry-run", "--door-state", "5cm_keil", "--saxx-lpf", "aus", "--dynamic-eq", "aus", "--notes-dir", str(tmp_path / "n")]) == 0
         assert legacy_path.read_bytes() == before
@@ -1645,7 +1654,7 @@ class TestPaketBCli:
         continued = [p for p in tmp_path.glob("legacy_fortsetzung_*.json")]
         assert len(continued) == 1
         loaded = load_manifest(continued[0])
-        assert not loaded.is_legacy
+        assert not loaded.is_legacy and loaded.dry_run is True
         assert loaded.predecessor["path"] == str(legacy_path.resolve())
 
     def test_resume_of_current_manifest_rejects_conflicting_operating_state(self, tmp_path):
@@ -1655,7 +1664,7 @@ class TestPaketBCli:
             operating_state=OperatingState("5cm_keil", "aus", "aus"),
         )
         with pytest.raises(SystemExit):
-            main(["--resume", str(path), "--dry-run", "--door-state", "andere_tuer", "--notes-dir", str(tmp_path / "n")])
+            main(["--resume", str(path), "--door-state", "andere_tuer", "--notes-dir", str(tmp_path / "n")])
 
 
 def _v2_manifest_file(tmp_path, name="v2.json"):
@@ -1838,6 +1847,7 @@ class TestPaketBCorrections:
         path = tmp_path / "m.json"
         _run(PROFILES["wohnzimmer"], _scripted_client([[]]), path, tmp_path, ["q"])
         data = json.loads(path.read_text(encoding="utf-8"))
+        data["dry_run"] = True
         data["operating_state"] = None
         path.write_text(json.dumps(data), encoding="utf-8")
 
@@ -2402,7 +2412,7 @@ class TestStabilityReviewFixes:
         assert run_stability_test(C(), input_fn=lambda _: "", print_fn=out.append).status == "ok"
         assert any("multiple_found" in line for line in out)
 
-    @pytest.mark.parametrize("flag", [["--dry-run"], ["--resume", "x.json"], ["--block", "1"], ["--aba"]])
+    @pytest.mark.parametrize("flag", [["--dry-run"], ["--resume", "x.json"], ["--resume-latest", "."], ["--block", "1"], ["--aba"]])
     def test_cli_rejects_conflicting_flags(self, flag):
         with pytest.raises(SystemExit):
             gs_module.main(["--stabilitaetstest", *flag])
