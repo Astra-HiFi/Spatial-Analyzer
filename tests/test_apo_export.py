@@ -220,13 +220,14 @@ def test_no_overwrite_even_if_target_appears_after_check(tmp_path, monkeypatch):
     import spatial_analyzer.apo_export as apo
 
     p = tmp_path / "eq.txt"
-    real_link = apo.os.link
+    operation = "rename" if apo.os.name == "nt" else "link"
+    install = getattr(apo.os, operation)
 
-    def link_after_race(src, dst):
+    def install_after_race(src, dst):
         p.write_bytes(b"fremd\n")
-        return real_link(src, dst)
+        return install(src, dst)
 
-    monkeypatch.setattr(apo.os, "link", link_after_race)
+    monkeypatch.setattr(apo.os, operation, install_after_race)
     with pytest.raises(ApoExportError, match="existiert bereits"):
         export_apo_txt(p, _released())
     assert p.read_bytes() == b"fremd\n" and [x.name for x in tmp_path.iterdir()] == ["eq.txt"]
