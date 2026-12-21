@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.rew_sweep_fixture import java_chain
 from spatial_analyzer import atomic_io
 from spatial_analyzer.guided_session import PROFILES, run_guided_session, integrity_sidecar_path
 
@@ -130,9 +131,11 @@ def test_drift_after_resume(tmp_path, change):
     path = tmp_path / "aba.json"
     profile = PROFILES["wohnzimmer"]
     client = _scripted_client([[], ["u1"], ["u1", "u2"]])
+    client.get_chain_settings = lambda: java_chain("L")
     first = _run(profile, client, path, tmp_path, ["", "", "", "", "q"], block=2, use_aba=True)
     ids = ["u2"] if missing else ["u1", "u2"]
     client = _scripted_client([ids, ids + ["u3"]])
+    client.get_chain_settings = lambda: java_chain("L")
     if change == "ir":
         client._impulse_responses["u1"][0] += 0.01
     if change == "fr":
@@ -261,6 +264,9 @@ def test_pause_during_triplet_warns(tmp_path):
 
     ids = ["u1", "u2", "u3"]
     client = _scripted_client([ids[:n] for n in range(4)])
+    # A1_L, A1_R und B_L jeweils vor/nach dem Sweep, dann Pause vor B_R.
+    chains = iter(java_chain(ch) for ch in ("L", "L", "R", "R", "L", "L", "R"))
+    client.get_chain_settings = lambda: next(chains)
     messages = []
     _run(
         PROFILES["wohnzimmer"],
