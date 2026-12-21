@@ -3030,7 +3030,11 @@ def _sweep_changes(
 ) -> tuple[list[str], list[str], str | None]:
     """Innerhalb eines Sweeps immer roh vergleichen. Nur zwischen zwei
     belegten Schritten ist der Ausgang laut Messplan variabel."""
-    previous = next((e for e in reversed(manifest.entries) if e.status == "completed"), None)
+    completed = (e for e in reversed(manifest.entries) if e.status == "completed")
+    last = next(completed, None)
+    # Bei einer Lücke im Altbestand bleibt die letzte gespeicherte Kette
+    # der Vergleichspunkt. Der Eintrag ohne Kette erhält keinen Nachweis.
+    previous = last if last and last.rew_chain else next((e for e in completed if e.rew_chain), None)
     previous_chain = previous.rew_chain if previous else None
     role_error = (java_role_error(channel_before, rew_chain, step.channel)
                   if channel_before is not None else None)
@@ -3049,8 +3053,9 @@ def _sweep_changes(
             and not java_role_error(previous.rew_channel_before, previous_chain, previous.channel)):
         changed_blocks.remove("java_output_channel")
     if changed_blocks:
+        reference = "vorigen Messung" if previous is last else "letzten Messung mit gespeicherter Kette"
         print_fn(
-            "WARNUNG: REW-Messkette gegenueber der vorigen Messung geaendert: "
+            f"WARNUNG: REW-Messkette gegenueber der {reference} geaendert: "
             f"{', '.join(changed_blocks)}. Vergleichbarkeit pruefen."
         )
     return changed_during, changed_blocks, role_error

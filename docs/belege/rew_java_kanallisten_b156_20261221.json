@@ -1,0 +1,79 @@
+{
+ "datum": "2026-12-21T16:35:51+07:00",
+ "port": 4735,
+ "zweck": "#147/#278 Sollwerte Java-Ausgang und Referenz (E1), nur GET",
+ "von": "Opus",
+ "code_commit": "0de3f632e78fe65ca5de471ad94fc07b57d4004b",
+ "python": "3.12.10",
+ "abfragen": [
+  {
+   "methode": "GET",
+   "pfad": "/version",
+   "http": 200,
+   "antwort": {
+    "message": "5.40 Beta 156 API 0.9.9"
+   }
+  },
+  {
+   "methode": "GET",
+   "pfad": "/measurements",
+   "http": 200,
+   "antwort": {}
+  },
+  {
+   "methode": "GET",
+   "pfad": "/audio/driver",
+   "http": 200,
+   "antwort": {
+    "driver": "Java"
+   }
+  },
+  {
+   "methode": "GET",
+   "pfad": "/audio/java/output-channels",
+   "http": 200,
+   "antwort": [
+    "L",
+    "R",
+    "L+R"
+   ]
+  },
+  {
+   "methode": "GET",
+   "pfad": "/audio/java/ref-output-channels",
+   "http": 200,
+   "antwort": [
+    "L",
+    "R"
+   ]
+  },
+  {
+   "methode": "GET",
+   "pfad": "/audio/java/output-channel",
+   "http": 200,
+   "antwort": {
+    "channel": "L+R"
+   }
+  },
+  {
+   "methode": "GET",
+   "pfad": "/audio/java/ref-output-channel",
+   "http": 200,
+   "antwort": {
+    "channel": "L"
+   }
+  },
+  {
+   "methode": "GET",
+   "pfad": "/measure/timing/reference",
+   "http": 200,
+   "antwort": "Acoustic"
+  },
+  {
+   "methode": "GET",
+   "pfad": "/measurements",
+   "http": 200,
+   "antwort": {}
+  }
+ ]
+}

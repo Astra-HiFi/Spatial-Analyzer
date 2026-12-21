@@ -2,7 +2,11 @@
 
 GET ohne Parameter, REW 5.40 Beta 156 API 0.9.9. Pfade aus CHAIN_SETTINGS_PATHS,
 dazu /audio/java/ref-output-channel. Die Aufnahme zeigt L+R, Referenz L.
-L und R sind gezielte Testeingaben, keine weiteren aufgezeichneten Antworten.
+Die zulässigen Namen stammen aus rew_java_kanallisten_b156_20261221.json
+(GET /audio/java/output-channels und /audio/java/ref-output-channels ohne
+Parameter, SHA-256 im Git-Format mit LF
+1b48cb65fb2e6f2b786810e4a0e1397f95563017448effa3efbf5c2833cfded4).
+L und R als aktive Ausgänge sind Offlinevariationen der Aufnahme.
 """
 import json
 from pathlib import Path

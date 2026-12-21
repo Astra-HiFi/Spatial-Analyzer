@@ -46,6 +46,51 @@ def options(monkeypatch, tmp_path, chain):
                 before=None, ask=lambda _: next(replies), show=lambda _: None)
 
 
+def test_channel_roles_against_recorded_java_lists():
+    # GET ohne Parameter, b156. Quelle und SHA-256 in rew_sweep_fixture.py.
+    path = Path(__file__).parents[1] / "docs/belege/rew_java_kanallisten_b156_20261221.json"
+    record = json.loads(path.read_bytes())
+    rows = record["abfragen"]
+    assert all(row["methode"] == "GET" and row["http"] == 200 for row in rows)
+    assert [row["antwort"] for row in rows if row["pfad"] == "/measurements"] == [{}, {}]
+    values = {row["pfad"]: row["antwort"] for row in rows}
+    assert values["/version"]["message"] == "5.40 Beta 156 API 0.9.9"
+    outputs = values["/audio/java/output-channels"]
+    refs = values["/audio/java/ref-output-channels"]
+    assert set(outputs) == {"L", "R", "L+R"} and set(refs) == {"L", "R"}
+    current = dict(driver=values["/audio/driver"], timing_reference=values["/measure/timing/reference"],
+                   java_output_channel=values["/audio/java/output-channel"],
+                   java_ref=values["/audio/java/ref-output-channel"])
+    assert gs.java_channel_error(current, "LR") is None
+    # Alle Kombinationen der gemeldeten Namen offline durchspielen.
+    for output in outputs:
+        for ref in refs:
+            chain = dict(current, java_output_channel={"channel": output}, java_ref={"channel": ref})
+            for role, expected in (("L", "L"), ("R", "R"), ("LR", "L+R")):
+                valid = gs.java_channel_error(chain, role) is None
+                assert valid == (output == expected and ref == "L")
+
+
+def test_missing_chain_in_last_entry_keeps_previous_level_comparison():
+    from tests.rew_sweep_fixture import sweep_fields
+
+    left = SimpleNamespace(status="completed", channel="L", **sweep_fields("L"))
+    gap = SimpleNamespace(status="completed", channel="R", rew_chain=None)
+    manifest = SimpleNamespace(entries=[left, gap])
+    right = sweep_fields("R")
+    chain = right["rew_chain"]
+    chain["level"]["value"] -= 1
+    messages = []
+    during, between, error = gs._sweep_changes(
+        manifest, gs.SessionStep("P02", "R", None), chain,
+        right["rew_channel_before"], chain, messages.append,
+    )
+    assert during == [] and error is None
+    assert between == ["level"]
+    assert any("letzten Messung mit gespeicherter Kette" in line and "level" in line for line in messages)
+    assert gap.rew_chain is None
+
+
 def test_driver_filter(answers, monkeypatch):
     client = ReadOnlyRewClient()
     calls = []
