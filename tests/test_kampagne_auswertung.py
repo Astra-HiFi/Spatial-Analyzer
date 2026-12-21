@@ -39,7 +39,9 @@ def test_nicht_beurteilbar_bei_einer_messung_oder_anderem_raster():
     assert not erg.beurteilbar and "Frequenzraster" in erg.grund
 
 
-def test_lies_kurven_ueber_workspace():
+@pytest.mark.parametrize("unit", ["SPL", "dBFS", None])
+def test_lies_kurven_ueber_workspace(unit):
+    from spatial_analyzer.rew_client import RewApiError
     from spatial_analyzer.kampagne_auswertung import lies_kurven
     from spatial_analyzer.rew_workspace import RewWorkspace
     spl = np.full(10, 60.0, dtype=">f4").tobytes()
@@ -52,9 +54,17 @@ def test_lies_kurven_ueber_workspace():
         if path == "/measurements":
             return {}
         if path.endswith("/frequency-response"):
-            return {"magnitude": base64.b64encode(spl).decode(), "startFreq": 0.5, "freqStep": 0.5, "smoothing": "None"}
+            fr = {"magnitude": base64.b64encode(spl).decode(), "startFreq": 0.5,
+                  "freqStep": 0.5, "smoothing": "None"}
+            if unit is not None:
+                fr["unit"] = unit
+            return fr
         return {}
     with RewWorkspace(t, warte_s=0) as ws:
+        if unit != "SPL":
+            with pytest.raises(RewApiError, match="Einheit.*SPL"):
+                lies_kurven(ws, ["x"])
+            return
         k = lies_kurven(ws, ["x"])
         kp = lies_kurven(ws, ["x", "y"], ["Pos1", "Pos3"])
         with pytest.raises(ValueError, match="gleich lang"):

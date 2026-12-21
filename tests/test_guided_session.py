@@ -557,7 +557,7 @@ class TestRunGuidedSessionWithFakeClient:
         ir = np.concatenate([np.full(10, 1e-6), [0.5], np.zeros(20)])
         client = _FakeClient(
             measurements=[],
-            freq_responses={"u1": {"freq_hz": freqs.tolist(), "spl_db": np.full(10, 70.0).tolist()}},
+            freq_responses={"u1": {"unit": "SPL", "freq_hz": freqs.tolist(), "spl_db": np.full(10, 70.0).tolist()}},
             impulse_responses={"u1": ir},
         )
         # Baseline (vor dem ersten Sweep) ist leer, erst nach der
@@ -614,7 +614,7 @@ class TestRunGuidedSessionWithFakeClient:
         ir[1500:1900] += np.exp(-np.arange(400) / 100.0)  # Peak + Nachklingen
         client = _FakeClient(
             measurements=[],
-            freq_responses={"u1": {"freq_hz": freqs.tolist(), "spl_db": np.full(10, 70.0).tolist()}},
+            freq_responses={"u1": {"unit": "SPL", "freq_hz": freqs.tolist(), "spl_db": np.full(10, 70.0).tolist()}},
             impulse_responses={"u1": ir},
             ir_timing={"u1": (-0.15, 1e-4)},
         )
@@ -691,8 +691,8 @@ class TestRunGuidedSessionWithFakeClient:
         client = _FakeClient(
             measurements=[],
             freq_responses={
-                "a1": {"freq_hz": freqs.tolist(), "spl_db": a1_spl.tolist()},
-                "a2": {"freq_hz": freqs.tolist(), "spl_db": a2_spl.tolist()},
+                "a1": {"unit": "SPL", "freq_hz": freqs.tolist(), "spl_db": a1_spl.tolist()},
+                "a2": {"unit": "SPL", "freq_hz": freqs.tolist(), "spl_db": a2_spl.tolist()},
             },
             impulse_responses={"a1": quiet_ir, "a2": quiet_ir},
         )
@@ -745,7 +745,7 @@ def _scripted_client(responses, uuids=("u1", "u2", "u3", "u4")):
     ir = np.concatenate([np.full(10, 1e-6), [0.5], np.zeros(20)])
     client = _FakeClient(
         measurements=[],
-        freq_responses={u: {"freq_hz": freqs.tolist(), "spl_db": np.full(10, 70.0).tolist()} for u in uuids},
+        freq_responses={u: {"unit": "SPL", "freq_hz": freqs.tolist(), "spl_db": np.full(10, 70.0).tolist()} for u in uuids},
         impulse_responses={u: ir for u in uuids},
     )
     state = {"n": 0}
@@ -757,6 +757,29 @@ def _scripted_client(responses, uuids=("u1", "u2", "u3", "u4")):
 
     client.list_measurements = list_measurements
     return client
+
+
+@pytest.mark.parametrize("unit", ["SPL", "dBFS", None])
+def test_qc_uses_only_spl_for_drift(unit):
+    from spatial_analyzer.guided_session import _detect_and_qc
+
+    client = _scripted_client([["u1"]])
+    fr = client._freq_responses["u1"]
+    if unit is None:
+        del fr["unit"]
+    else:
+        fr["unit"] = unit
+    _, findings, data, _ = _detect_and_qc(
+        client=client, known_uuids=set(), qc_thresholds=QcThresholds(), dry_run=False, print_fn=lambda _: None,
+    )
+    warnings = [f for f in findings if f.check == "frequency_response"]
+    assert "ir_samples" in data
+    if unit == "SPL":
+        assert not warnings
+        np.testing.assert_array_equal(data["spl_db"], np.full(10, 70.0))
+    else:
+        assert "spl_db" not in data and "freq_hz" not in data
+        assert len(warnings) == 1 and warnings[0].severity == "warning" and "Einheit" in warnings[0].message
 
 
 def _run(profile, client, path, tmp_path, inputs, *, use_aba=False, resume=None, messages=None, **kwargs):
@@ -2067,7 +2090,7 @@ class TestIrWindowsQc:
 
         client = _FakeClient(
             measurements=[_meta("u1")],
-            freq_responses={"u1": {"freq_hz": [20.0, 40.0], "spl_db": [70.0, 70.0]}},
+            freq_responses={"u1": {"unit": "SPL", "freq_hz": [20.0, 40.0], "spl_db": [70.0, 70.0]}},
             impulse_responses={"u1": np.zeros(2000)},
             ir_windows={"u1": ir_windows},
         )
@@ -2716,7 +2739,7 @@ class _QcClient(_VersionClient):
                 for i in range(self.count)]
 
     def get_frequency_response(self, uuid):
-        return {"freq_hz": np.linspace(20, 200, 50), "spl_db": np.full(50, 70.0)}
+        return {"unit": "SPL", "freq_hz": np.linspace(20, 200, 50), "spl_db": np.full(50, 70.0)}
 
     def get_impulse_response(self, uuid):
         samples = np.zeros(4000)
@@ -3249,7 +3272,7 @@ class TestKanalkonfigurationRev49:
         client = _FakeClient(
             measurements=[],
             freq_responses={
-                uid: {"freq_hz": [20, 50, 100, 2000], "spl_db": [level] * 4}
+                uid: {"unit": "SPL", "freq_hz": [20, 50, 100, 2000], "spl_db": [level] * 4}
                 for uid, level in zip(ids, (70, 80, 70))
             },
             impulse_responses={uid: np.r_[np.zeros(5), 0.1, np.zeros(5)] for uid in ids},

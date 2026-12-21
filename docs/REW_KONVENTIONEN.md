@@ -61,7 +61,14 @@ verdecken. Neue Erkenntnisse hier ergänzen (E3). Die Profilfreigabe bleibt sepa
 
 ## Frequenzgang und Glättung
 
-Beim Messungsimport muss der Frequenzgang vor dem Umrastern `unit: "SPL"` melden.
+Vor der Pegelauswertung muss der Frequenzgang `unit: "SPL"` melden. Das gilt
+beim Import vor dem Umrastern sowie für Vorabcheck und Kampagnenauswertung.
+Die Sofortprüfung warnt bei falscher oder fehlender Einheit und verwendet
+die Kurve nicht für die Driftprüfung. Die IR-Prüfung bleibt möglich.
+Auch beim erneuten Laden von A1 wird die Einheit geprüft, da die Prüfsumme
+nur Frequenzen und Pegelwerte umfasst.
+
+SPL allein ist kein Kalibriernachweis.
 Dies ist auch für eine synthetische, unkalibrierte IR in
 [`fr.meta_none`](belege/rew_rohdaten_b156_20261219.json) auf b156 belegt.
 Die Kalibrierprüfung bleibt daher unabhängig erforderlich. Die Gruppenlaufzeit

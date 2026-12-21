@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from .rew_client import decode_frequency_response
+from .rew_client import decode_frequency_response, require_spl
 from .rew_workspace import RewWorkspace
 
 BEREICHE = (
@@ -58,7 +58,9 @@ def lies_kurven(ws: RewWorkspace, uuids: list[str], positionen: list[str] | None
     for i, u in enumerate(uuids):
         roh = ws._t("GET", f"/measurements/{u}/frequency-response", None)
         fr = decode_frequency_response(roh)
-        kurven.append({"uuid": u, "titel": ws.kampagne.get(u, u),
+        titel = ws.kampagne.get(u, u)
+        require_spl(fr, titel)
+        kurven.append({"uuid": u, "titel": titel,
                        **({"position": positionen[i]} if positionen is not None else {}),
                        "f": fr["freq_hz"], "spl": fr["spl_db"],
                        "glaettung": fr["smoothing"], "freqStep": (roh or {}).get("freqStep"),

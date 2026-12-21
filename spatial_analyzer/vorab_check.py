@@ -33,6 +33,8 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 
+from .rew_client import require_spl
+
 EVAL_BAND_HZ = (60.0, 140.0)
 FLANK_OCT = 0.5
 POINTS_PER_OCTAVE = 48
@@ -240,6 +242,7 @@ def _fetch(client: Any, print_fn: Callable[[str], None]) -> dict[str, tuple[np.n
             )
         seen[key] = title
         fr = client.get_frequency_response(meta.uuid)
+        require_spl(fr, title)
         data[title] = (np.asarray(fr["freq_hz"], float), np.asarray(fr["spl_db"], float))
     print_fn(f"{len(data)} Vorab-Check-Messungen gefunden.")
     return data

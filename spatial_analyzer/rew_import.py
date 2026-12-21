@@ -62,7 +62,7 @@ from spatial_analyzer.grid import interpolate_to_grid, coarse_phase_energy_fract
 from spatial_analyzer import __version__
 from spatial_analyzer.models import require_finite_number
 from spatial_analyzer.provenance import file_sha256, ir_fingerprint, measurement_provenance
-from spatial_analyzer.rew_client import RewApiError
+from spatial_analyzer.rew_client import RewApiError, require_spl
 
 REFERENCE_SOURCE_POSITION = "P01"
 REFERENCE_POSITION_ID = "sofa_mitte"
@@ -818,10 +818,10 @@ def build_pipeline_input(
                         + listed
                     )
                 fr = client.get_frequency_response(entry["uuid"])
-                # Der gemeinsame Decoder verarbeitet auch Gruppenlaufzeiten in s.
-                # SPL ist hier erforderlich. Die Kalibrierung wird separat geprüft.
-                if fr.get("unit") != "SPL":
-                    raise RewImportError(f"{name}: Frequenzgang meldet Einheit {fr.get('unit')!r}, erwartet SPL")
+                try:
+                    require_spl(fr, name)
+                except RewApiError as exc:
+                    raise RewImportError(str(exc)) from exc
                 _check_data_coverage(fr, name, metadata_warnings)
                 data = _resample_channel(fr, name, with_phase)
                 ir_normalised = None
