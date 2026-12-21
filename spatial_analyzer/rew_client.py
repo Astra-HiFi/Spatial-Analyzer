@@ -525,11 +525,12 @@ class ReadOnlyRewClient:
             result[key] = data if isinstance(data, dict) else None
         return result
 
-    def get_chain_settings(self, *, active_only: bool = False) -> dict[str, Any]:
+    def get_chain_settings(self, *, active_only: bool = False, start: bool = False) -> dict[str, Any]:
         """Messketten-Einstellungen (nur GET) fuer die Provenienz je Messung.
 
         Mit active_only nur Geräte des erkannten Treibers, bei Java zusätzlich
-        der Referenzkanal. Keine Treiberabfragen auf Verdacht.
+        der Referenzkanal. Nur zum Sitzungsstart bei Java zusätzlich
+        Eingangsoptionen, Kanalzuordnung, Platzlimit und strikter Bestand.
         Schluessel siehe `CHAIN_SETTINGS_PATHS`. Werte sind die Rohantworten
         (Objekt, Text oder Zahl, z. B. `/measure/timing/reference` -> "None",
         `/measure/timing/offset` -> 0.0). Ein nicht abrufbarer Endpunkt ergibt
@@ -547,15 +548,24 @@ class ReadOnlyRewClient:
         paths = dict(CHAIN_SETTINGS_PATHS)
         if active_only:
             paths["java_ref"] = "/audio/java/ref-output-channel"
+            if start:
+                paths.update(java_mapping="/audio/java/output-channel-mapping",
+                             input_options="/audio/input-options",
+                             max_measurements="/measurements/max-measurements")
+        driver_name = ""
         for key, path in paths.items():
-            if active_only and key.startswith(("java_", "asio_")):
-                driver = result.get("driver")
-                if isinstance(driver, dict):
-                    driver = driver.get("driver")
-                if str(driver).strip().lower() != key.split("_")[0]:
+            if active_only:
+                if key.startswith(("java_", "asio_")) and driver_name != key.split("_")[0]:
+                    continue
+                if key in ("input_options", "max_measurements") and driver_name != "java":
                     continue
             try:
                 result[key] = self._request(path)
+                if key == "driver":
+                    driver = result[key]
+                    if isinstance(driver, dict):
+                        driver = driver.get("driver")
+                    driver_name = str(driver).strip().lower()
             except RewApiError as exc:
                 result[key] = None
                 # Keine Pfade, lokalen URLs oder fremden Antworttexte ins Manifest.
@@ -571,6 +581,12 @@ class ReadOnlyRewClient:
                     reasons[key] = "Ungueltiges JSON"
                 else:
                     reasons[key] = "REW-API-Abruf fehlgeschlagen"
+        if active_only and start and driver_name == "java":
+            try:
+                # list_measurements überspringt Einträge ohne UUID und könnte zu viel Platz melden.
+                result["stock_count"] = len(self.measurement_ids())
+            except RewApiError:
+                reasons["stock_count"] = "Bestand nicht eindeutig lesbar"
         # Befund #29: None allein unterscheidet nicht zwischen "REW liefert nichts"
         # und "Abruf gescheitert" - die gescheiterten Abrufe stehen hier ausdruecklich.
         result["nicht_abrufbar"] = list(reasons)

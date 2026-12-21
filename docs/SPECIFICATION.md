@@ -433,8 +433,17 @@ Die optionale Liste `start_checks` in Manifest V2 protokolliert die
 Startprüfung. Bei älteren Manifesten ohne bestätigtes Mikrofon bleibt die
 bisherige Prüfung bestehen. Windows-Pegel werden nur bei eindeutigem,
 aktivem Endpunkt der richtigen Richtung verglichen. Der Vergleich ist
-ein Hinweis. ASIO, Eingangsoptionen, Ausgangszuordnung und Platzlimit
-sind noch von Hand zu prüfen. Für neue REW-Pfade steht der Live-Beleg aus.
+ein Hinweis. Bei Java gehören Eingangshochpass, Invertierung und die eindeutige
+L/R-Zuordnung (Index und Hardwarekanal) zur bestätigten Kette. Ein aktiver
+Hochpass wird beim Bestätigen ausdrücklich angezeigt. Die Zuordnung belegt
+keine physische Verkabelung. ASIO wird weiterhin von Hand geprüft.
+
+Vor Start und Fortsetzung muss das mit GET ermittelte Platzlimit abzüglich
+der Anzahl eindeutiger REW-Messungen mindestens die noch offenen Planschritte
+abdecken. Ein unlesbarer oder mehrdeutiger Bestand sperrt. Limit, Bestand und
+Bedarf gehören zum jeweiligen Manifest-Eintrag und sind keine Eigenschaft des
+Messwegs. Bei zusätzlichen Wiederholungen und manuellen Messungen ist der
+Platz erneut von Hand zu prüfen.
 
 ### Sweep-Vorabtest V01 bis V07
 

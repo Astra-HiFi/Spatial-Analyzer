@@ -17,8 +17,8 @@ from .atomic_io import atomic_write_text
 from .startpruefung import Pruefpunkt, _schutzpunkt
 from .sweep_plan import WOHNZIMMER_SWEEP_LAENGE
 
-HAND = ("Eingangshochpass und Invertierung", "L/R-Zuordnung", "freie REW-Plätze")
 LABELS = {
+    "high_pass": "Eingangshochpass", "invert": "Invertierung", "mapping": "L/R-Zuordnung (Index → Hardwarekanal)",
     "input": "Eingang", "output": "Ausgang", "channel": "Eingangskanal",
     "output_cal": "Ausgangskalibrierung", "level": "Sweep-Pegel (dBFS)",
     "mic": "Mikrofon / Kalibrierdatei / Ausrichtung",
@@ -54,6 +54,42 @@ def windows_levels(devices: dict[str, str]) -> dict[str, int]:
             # COM-Fehler und beim Lesen entfernte Geräte sind kein Messwert.
             continue
     return values
+
+
+def _mapping(rows: object) -> dict[str, str]:
+    error = "REW > Soundkarte: L/R-Zuordnung nicht eindeutig. Ausgangskanäle prüfen."
+    if not isinstance(rows, list):
+        raise ValueError(error)
+    mapping = {}
+    indices: set[int] = set()
+    hardware: set[int] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError(error)
+        label, index, target = row.get("channelLabel"), row.get("index"), row.get("hardwareChannel")
+        if (type(index) is not int or index < 1 or index in indices
+                or type(target) is not int or target < 1 or target in hardware):
+            raise ValueError(error)
+        indices.add(index)
+        hardware.add(target)
+        if label in ("L", "R"):
+            if label in mapping:
+                raise ValueError(error)
+            mapping[label] = f"{index} → {target}"
+    if set(mapping) != {"L", "R"}:
+        raise ValueError(error)
+    return mapping
+
+
+def _capacity(chain: dict, needed: int) -> dict[str, int]:
+    maximum, stock = chain.get("max_measurements"), chain.get("stock_count")
+    if (type(maximum) is not int or maximum <= 0 or type(stock) is not int or stock < 0
+            or {"max_measurements", "stock_count"}.intersection(chain.get("nicht_abrufbar") or [])):
+        raise ValueError("REW: Platzlimit oder Bestand nicht lesbar. Messungsliste prüfen.")
+    if maximum - stock < needed:
+        raise ValueError(f"REW: {maximum - stock} freie Plätze, {needed} benötigt. Messungen sichern "
+                         "und vor dem Fortsetzen Platz für den restlichen Block schaffen.")
+    return dict(maximum=maximum, stock=stock, needed=needed)
 
 
 def _snapshot(chain: dict, block: int | None, mic: dict) -> dict:
@@ -101,24 +137,30 @@ def _snapshot(chain: dict, block: int | None, mic: dict) -> dict:
     cal = field("output_cal", "calData")
     if not isinstance(cal, dict) or not isinstance(cal.get("calFilePath"), str):
         raise ValueError("REW > Kal.-Dateien: Ausgangskalibrierung nicht lesbar.")
-    return dict(driver="Java", input=device("java_input_device"), output=device("java_output_device"),
+    high_pass, invert = field("input_options", "highPass"), field("input_options", "invert")
+    if type(high_pass) is not bool or type(invert) is not bool:
+        raise ValueError("REW > Soundkarte: Eingangshochpass und Invertierung prüfen.")
+    mapping = _mapping(field("java_mapping", "mapping"))
+    return dict(high_pass=high_pass, invert=invert, mapping=mapping, driver="Java",
+                input=device("java_input_device"), output=device("java_output_device"),
                 channel=channel, output_cal=cal["calFilePath"], level=level, mic=mic,
                 rate=48000, length=sweep["length"], timing="Acoustic L")
 
 
 def check(chain: dict | None, *, route: str, block: int | None, mic: dict,
           folder: Path, before: dict | None, ask: Callable[[str], str],
-          show: Callable[[str], None], reset: bool = False) -> dict:
+          show: Callable[[str], None], needed: int, reset: bool = False) -> dict:
     driver = (chain or {}).get("driver")
     if not isinstance(driver, dict) or "driver" in ((chain or {}).get("nicht_abrufbar") or []):
         raise ValueError("REW-Treiber nicht lesbar. Einstellungen > Soundkarte prüfen.")
     if driver.get("driver") == "ASIO":
         if before and before.get("rew"):
             raise ValueError("Treiber seit Beginn geändert. Messkette wiederherstellen.")
-        show("ASIO: Startprüfung nicht live geprüft. Messkette und Pegel von Hand prüfen.")
+        show(f"ASIO: Startprüfung nicht live geprüft. Messkette, Pegel und {needed} freie REW-Plätze prüfen.")
         return {"status": "nicht geprüft", "route": route, "driver": "ASIO"}
     if driver.get("driver") != "Java" or chain is None:
         raise ValueError("Unbekannter REW-Treiber. Einstellungen > Soundkarte prüfen.")
+    capacity = _capacity(chain, needed)
     current = _snapshot(chain, block, mic)
     path = cache_path(folder, route)
     old = before if before and before.get("status") != "nicht geprüft" else None
@@ -162,9 +204,15 @@ def check(chain: dict | None, *, route: str, block: int | None, mic: dict,
             if key not in changed:
                 continue
             value = current[key]
-            if key == "mic":
+            if key in ("high_pass", "invert"):
+                value = "ein" if value else "aus"
+            elif key == "mapping":
+                value = ", ".join(f"{side} {value[side]}" for side in ("L", "R"))
+            elif key == "mic":
                 value = f"{mic['file'] or 'ohne Datei'}, {mic['orientation_deg']}°"
             show(f"{label}: {value if value != '' else 'keine'}")
+        if current["high_pass"]:
+            show("Achtung: Der Eingangshochpass verändert die Bassmessung. REW > Soundkarte prüfen.")
         if "mic" in changed and not mic["file"]:
             show("Keine Mikrofondatei. Nur Diagnose, keine Filterfreigabe.")
         for key, pct in volumes.items():
@@ -177,12 +225,14 @@ def check(chain: dict | None, *, route: str, block: int | None, mic: dict,
         show(f"REW > Messen: Schutz {plan[0]} dB SPL, Messgrenze {plan[1]} dB SPL.")
         if ask("Ist das deine Messkette laut Pegelplan? JA, sonst Pause > ").strip().upper() != "JA":
             raise ValueError("Messkette nicht bestätigt. REW-Einstellungen prüfen und erneut starten.")
-    manual: list[str] = list(HAND)
+    manual: list[str] = []
     if sys.platform != "win32" or any(not current[k].startswith("EXCL:") for k in ("input", "output")):
         manual.append("Betriebssystem-Abtastrate")
     report = dict(status="bestätigt", route=route, rew=current, plan=plan, windows=volumes,
                   confirmed_windows=volumes if changed else confirmed, ungeprueft=manual)
     if changed:
         atomic_write_text(path, json.dumps(report, ensure_ascii=False, allow_nan=False))
-    show("REW-Messkette bestätigt. Nicht geprüft: " + ", ".join(manual) + ".")
+    # Der Bestand gehört nur ins Manifest, nie in den Vergleich der Messwege.
+    report["capacity"] = capacity
+    show("REW-Messkette bestätigt." + (" Nicht geprüft: " + ", ".join(manual) + "." if manual else ""))
     return report

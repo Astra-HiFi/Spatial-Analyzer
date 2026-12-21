@@ -907,14 +907,15 @@ _CHAIN_COMPARE_KEYS = (
 _DEFAULT_DEVICE_NAMES = frozenset({"Standardgerät", "Default Device", "Default"})
 
 
-def read_rew_chain(client: Any, print_fn: Callable[[str], None] = print) -> dict[str, Any] | None:
+def read_rew_chain(client: Any, print_fn: Callable[[str], None] = print,
+                   *, start: bool = False) -> dict[str, Any] | None:
     """Liest die Messkette (Geraete, Kanaele, Samplerate, Kalibrierung, Sweep,
     Pegel, Timing, Schutz; nur GET). Nicht abrufbar: Hinweis, kein Abbruch."""
     getter = getattr(client, "get_chain_settings", None)
     if not callable(getter):
         return None
     try:
-        chain = getter(active_only=True) if isinstance(client, ReadOnlyRewClient) else getter()
+        chain = getter(active_only=True, start=start) if isinstance(client, ReadOnlyRewClient) else getter()
     except (RewApiError, OSError, ValueError) as exc:
         print_fn(f"Hinweis: REW-Messkette nicht abrufbar ({exc}) - bitte von Hand notieren.")
         return None
@@ -2883,7 +2884,7 @@ def _check_before_sweep(
     manifest: SessionManifest, manifest_path: str | Path, profile: SessionProfile,
     chain_before: dict[str, Any] | None, input_fn: Callable[[str], str], print_fn: Callable[[str], None],
     legacy_mic: bool, mic_announced: bool, mic_cache: Path | None, mic_angle: int | None,
-    mic_reset: bool, start_cache: Path | None, start_reset: bool,
+    mic_reset: bool, start_cache: Path | None, start_reset: bool, needed: int,
 ) -> bool:
     """Mikrofon vor jedem Sweep, Startprüfung auch beim Fortsetzen."""
     check_start = start_cache is not None
@@ -2925,7 +2926,7 @@ def _check_before_sweep(
             report = session_start.check(
                 chain_before, route=manifest.signal_path or "USB", block=manifest.block,
                 mic=manifest.mic_calibration, folder=start_cache, before=previous,
-                ask=input_fn, show=print_fn, reset=start_reset,
+                ask=input_fn, show=print_fn, reset=start_reset, needed=needed,
             )
         except (OSError, ValueError) as exc:
             manifest.start_checks.append({"status": "offen", "grund": str(exc)})
@@ -3200,9 +3201,8 @@ def run_guided_session(
             print_fn("Wie Block 3 messen (15 Hz bis 2 kHz). K3 bis 10 kHz bleibt damit offen.")
             print_fn("Pegelplan einhalten. Gleicher Preamp wie ohne EQ. Messweg und EQ-Profil pruefen.")
             print_fn("Bei Unterbrechung zwischen L/R/L+R an P01 die Summe nicht als belegt werten.")
+        needed = sum((s.position_id, s.channel, s.aba_state) not in completed_keys for s in plan)
         if check_start:
-            needed = sum((s.position_id, s.channel, s.aba_state) not in completed_keys for s in plan)
-            print_fn(f"REW-Platzlimit nicht automatisch geprüft. Vor Start mindestens {needed} freie Plätze prüfen.")
             checklist = tuple(item for item in (checklist or START_CHECKLIST)
                               if not item.startswith(("REW: Kalibrierdatei", "UMIK-1")))
         print_start_checklist(print_fn, checklist)
@@ -3267,6 +3267,7 @@ def run_guided_session(
             if check_start:
                 manifest.start_checks.append({"status": "nicht geprüft", "grund": "Altmanifest"})
                 print_fn("Startprüfung für Altmanifest nicht geprüft. Vollständige Checkliste verwenden.")
+                print_fn(f"Vor Start mindestens {needed} freie REW-Plätze prüfen.")
                 print_start_checklist(print_fn)
             print_fn("Altmanifest ohne Mikrofonbestätigung. Bisherige Kalibrierprüfung bleibt aktiv.")
 
@@ -3319,12 +3320,12 @@ def run_guided_session(
                         rew_writer.begin_step()
                     except (RewApiError, ValueError) as exc:
                         print_fn(f"REW-Notes fuer diesen Schritt gesperrt: {exc}")
-                chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None)
+                chain_before = None if dry_run else read_rew_chain(client, lambda _msg: None, start=check_start and not legacy_mic)
                 if not dry_run:
                     mic_announced = _check_before_sweep(
                         manifest, manifest_path, profile, chain_before, input_fn, print_fn,
                         legacy_mic, mic_announced, mic_cache, mic_angle, mic_reset,
-                        start_cache if check_start else None, start_reset,
+                        start_cache if check_start else None, start_reset, needed,
                     )
                     check_start = False
                 if sweep_test:

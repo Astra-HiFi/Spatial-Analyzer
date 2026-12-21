@@ -155,11 +155,13 @@ Manifest und lokale Bestätigung können personenbezogene Gerätenamen enthalten
 Vor dem Teilen prüfen.
 
 Die Sitzung ändert weder REW- noch Windows-Einstellungen. Windows-Pegel sind
-Hinweise und nur bei eindeutiger Gerätezuordnung lesbar. ASIO, Altmanifest
-ohne Mikrofonbestätigung, freie Plätze, Eingangshochpass, Invertierung und
-L/R-Zuordnung von Hand prüfen. Auch ohne Meldung vor jeder Reihe Pegelplan,
-Mikrofonposition, Klangprogramme und Schutzgrenzen kontrollieren. Der Live-Test
-der Startprüfung steht noch aus.
+Hinweise und nur bei eindeutiger Gerätezuordnung lesbar. Bei Java auch
+Eingangshochpass, Invertierung und die Zuordnung von L/R zu den Hardwarekanälen
+prüfen und bestätigen. Bei unklarem Bestand oder zu wenig Platz für die
+offenen Sweeps pausiert die Sitzung. Vor dem Fortsetzen die Messungen sichern.
+Bei ASIO und alten Manifesten ohne Mikrofonbestätigung bleibt die Handprüfung
+erforderlich. Vor jeder Reihe Pegelplan, Mikrofonposition, Klangprogramme
+und Schutzgrenzen kontrollieren.
 
 ## Session 2 Teil b · Nachmessung mit EQ (#147)
 
