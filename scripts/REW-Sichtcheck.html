@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>REW · Sichtcheck mit Astra</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101a22;color:#eef5fb;font:16px/1.5 'Segoe UI',sans-serif}
+main{max-width:1190px;margin:auto;padding:clamp(12px,3vw,35px)}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{position:sticky;top:0;background:#101a22;padding:7px 0 14px;z-index:1}
+h1,h2,p{margin:0}h1{font-size:clamp(20px,3vw,28px);font-weight:600}
+h2{font-size:18px}p,small{color:#c2d0db}small{font-size:14px}
+.tag{color:#76e2ca;letter-spacing:1.6px;font-size:12px;font-weight:700}
+#status{background:#193b40;color:#b6ffef;border-left:4px solid #5de0b4;padding:12px 16px;margin:0 0 18px}
+#status.problem{background:#40292a;color:#ffd3bc;border-color:#ffb58e}
+.grid{display:grid;grid-template-columns:minmax(300px,355px) 1fr;gap:18px}
+section{border:1px solid #375062;background:#172733;border-radius:14px;padding:18px;min-width:0}
+.steps{display:grid;align-content:start;gap:10px}
+hr{width:100%;border:0;border-top:1px solid #375062}
+code{display:block;user-select:all;overflow-wrap:anywhere;color:#abdadf;font:14px/1.45 Consolas,monospace}
+button{cursor:pointer;padding:11px 17px;font:600 16px 'Segoe UI',sans-serif;border:1px solid #88b5c9;border-radius:8px;background:#234454;color:white}
+button:disabled{cursor:default;opacity:.45}
+button:hover:enabled{filter:brightness(1.2)}
+button:focus-visible{outline:3px solid white;outline-offset:3px}
+#start{background:#67e4bd;color:#102a29;border-color:#67e4bd}
+#stop{background:#803947;border-color:#fd95a7;min-width:118px}
+.stage{border:1px dashed #496175;border-radius:8px;margin:14px 0;background:#0c151f;display:grid;place-items:center;min-height:255px;overflow:hidden}
+.stage p{text-align:center;padding:18px}
+canvas{width:100%;max-height:62vh;object-fit:contain}
+footer{margin-top:16px}strong{color:#efffff}
+@media(max-width:760px){.grid{grid-template-columns:1fr}.stage{min-height:120px}section{padding:14px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="tag">WOHNZIMMER · NUR BILD</div><h1>REW · Sichtcheck mit Astra</h1></div>
+<button id="stop" disabled>Stopp</button></header>
+<div id="status" role="status" aria-live="polite">Bereit. Wähle zuerst den lokalen Zielordner.</div>
+<div class="grid">
+<section class="steps">
+<h2>1 · Zielordner</h2>
+<p>Wähle diesen Ordner und erlaube das Speichern. Den Pfad kannst du kopieren.</p>
+<code id="path">Wohnzimmer\Astra-Sichtcheck</code>
+<button id="folder" disabled>Ordner wählen</button>
+<hr>
+<h2>2 · Was soll Astra sehen?</h2>
+<button id="pick" disabled>Nur ein Fenster</button>
+<button id="desktop" disabled>Gesamter Bildschirm</button>
+<small>Auf dem Desktop sind auch andere Programme und Benachrichtigungen zu sehen. Schließe Privates vorher.</small>
+<hr>
+<h2>3 · Vorschau prüfen</h2>
+<p>Siehst du den gewünschten Ausschnitt? Erst beim Start wird das erste Bild gespeichert.</p>
+<button id="start" disabled>Übergabe starten</button>
+</section>
+<section>
+<div class="line"><h2>Vorschau</h2><small id="count">Noch kein Bild gespeichert</small></div>
+<div class="stage">
+<p id="empty">Hier erscheint vor dem Start ein einzelnes Vorschaubild.</p>
+<canvas id="preview" hidden aria-label="Vorschau der Auswahl"></canvas>
+</div>
+<p>Nach dem ersten Bild schreibst du im Chat z. B. <strong>„Sichtcheck P01“</strong>. Lass REW sichtbar und diese Seite geöffnet. Mit „Stopp“ oder über den Browser beendest du die Freigabe.</p>
+</section>
+</div>
+<footer><small>Nur lokal · Aktuell.png und Status.json werden bei neuen Bildern etwa alle 5 Sekunden ersetzt. Das letzte Bild bleibt nach Stopp auf der Festplatte. Diese Seite sendet nichts an einen Chat. Kein Ton, keine Steuerung von REW.</small></footer>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const preview = el('preview');
+const canvas = document.createElement('canvas');
+const target = 'Astra-Sichtcheck';
+const marker = 'Astra-Sichtcheck-v1';
+const interval = 5000;
+let directory = null;
+let session = null;
+
+function notice(message, problem = false) {
+    el('status').textContent = message;
+    el('status').className = problem ? 'problem' : '';
+}
+
+function buttons(pending = false) {
+    el('folder').disabled = pending || !!session;
+    el('pick').disabled = pending || !directory || !!session;
+    el('desktop').disabled = el('pick').disabled;
+    el('start').disabled = !session?.ready || session.active || session.stopped;
+    el('start').textContent = session?.surface === 'monitor' ? 'Desktop-Übergabe starten' : 'Übergabe starten';
+    el('stop').disabled = !session || session.stopped;
+}
+
+async function chooseFolder() {
+    buttons(true);
+    directory = null;
+    try {
+        const dir = await window.showDirectoryPicker({id: 'rew-sicht', startIn: 'desktop', mode: 'readwrite'});
+        const token = await (await dir.getFileHandle('sichtziel.txt')).getFile();
+        if (dir.name !== target || (await token.text()).trim() !== marker) {
+            throw new Error('Zielordner');
+        }
+        directory = dir;
+        notice('Ordner bereit. Wähle jetzt das REW-Fenster aus.');
+    } catch (err) {
+        notice(err.name === 'AbortError' ? 'Ordnerwahl abgebrochen.' :
+            'Bitte den vorbereiteten Ordner Astra-Sichtcheck wählen und Schreibzugriff erlauben.', true);
+    } finally {
+        buttons();
+    }
+}
+
+function validSource(stream, surface) {
+    const [track] = stream.getVideoTracks();
+    return stream.getTracks().length === 1 && track?.readyState === 'live' &&
+        !track.muted && track.getSettings().displaySurface === surface;
+}
+
+async function chooseSource(surface) {
+    const desktop = surface === 'monitor';
+    buttons(true);
+    notice(desktop ? 'Wähle einen ganzen Bildschirm.' : 'Wähle ein einzelnes Fenster.');
+    let stream;
+    try {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+            video: {displaySurface: surface, frameRate: {ideal: 2, max: 3}},
+            audio: false, systemAudio: 'exclude', selfBrowserSurface: 'exclude',
+            surfaceSwitching: 'exclude', monitorTypeSurfaces: desktop ? 'include' : 'exclude'
+        });
+        if (!validSource(stream, surface)) {
+            stream.getTracks().forEach(track => track.stop());
+            notice('Auswahl passt nicht zum gewählten Modus oder enthält Ton. Bitte neu auswählen.', true);
+            buttons();
+            return;
+        }
+    } catch {
+        stream?.getTracks().forEach(track => track.stop());
+        notice('Keine Bildschirmfreigabe. Du kannst die Auswahl wiederholen.', true);
+        buttons();
+        return;
+    }
+    const s = {stream, surface, active: false, ready: false, stopped: false, count: 0};
+    session = s;
+    buttons();
+    const [track] = stream.getVideoTracks();
+    track.onended = () => stop(s, 'Bildfreigabe beendet.');
+    track.onmute = () => stop(s, 'Bildquelle unterbrochen. Bitte neu auswählen.', true);
+    el('count').textContent = 'Nur Vorschau';
+    notice('Warte auf das Vorschaubild …');
+    try {
+        s.capture = new ImageCapture(track);
+        if (!await draw(s, preview)) return;
+        preview.hidden = false;
+        el('empty').hidden = true;
+        s.ready = true;
+        notice(desktop ? 'Prüfe den gesamten Bildschirm. Nach dem Start ist auch jedes neu geöffnete Fenster im Bild.' :
+            'Prüfe das Fenster. Erst wenn es stimmt, starte die Übergabe.');
+        buttons();
+    } catch {
+        await stop(s, 'Keine Vorschau möglich. Bitte Quelle erneut auswählen.', true);
+    }
+}
+
+async function draw(s, destination) {
+    if (!validSource(s.stream, s.surface)) throw new Error('Quelle');
+    const bitmap = await s.capture.grabFrame();
+    try {
+        if (s.stopped) return false;
+        if (!validSource(s.stream, s.surface) || !bitmap.width || !bitmap.height) {
+            throw new Error('Bildquelle');
+        }
+        destination.width = bitmap.width;
+        destination.height = bitmap.height;
+        destination.getContext('2d', {alpha: false}).drawImage(bitmap, 0, 0);
+        return true;
+    } finally {
+        bitmap.close();
+    }
+}
+
+async function writeFile(name, data, s) {
+    const file = await directory.getFileHandle(name, {create: true});
+    const writer = await file.createWritable();
+    try {
+        await writer.write(data);
+        if (s?.stopped) await writer.abort();
+        else await writer.close();
+    } catch (error) {
+        await writer.abort().catch(() => {});
+        throw error;
+    }
+}
+
+async function publish(s, png, data) {
+    await writeFile('Aktuell.png', png, s);
+    if (!s.stopped) await writeFile('Status.json', JSON.stringify(data), s);
+}
+
+// Erst nach Abschluss eines Durchgangs einen neuen ansetzen. Das Alter zählt ab Anforderung.
+async function saveFrame(s) {
+    const captured = new Date();
+    try {
+        if (!await draw(s, canvas)) return;
+        const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (!png || png.type !== 'image/png') throw new Error('PNG');
+        const digest = await crypto.subtle.digest('SHA-256', await png.arrayBuffer());
+        const sha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
+        if (s.stopped) return;
+        if (!validSource(s.stream, s.surface)) throw new Error('Quelle');
+        const data = {state: s.surface, captured: captured.toISOString(), frame: ++s.count, sha256};
+        s.writing = publish(s, png, data);
+        await s.writing;
+        if (s.stopped) return;
+        el('count').textContent = 'Bild ' + s.count + ' · ' + captured.toLocaleTimeString('de-DE');
+        notice((s.surface === 'monitor' ? 'Ganzer Bildschirm' : 'Ein Fenster') +
+            ' wird gespeichert. Schreib jetzt „Sichtcheck“ mit deiner Position im Chat.');
+        s.timer = setTimeout(() => saveFrame(s), interval);
+    } catch {
+        await stop(s, 'Übergabe unterbrochen. Prüfe Bildquelle und Schreibfreigabe.', true);
+    }
+}
+
+async function stop(s, message, problem = false) {
+    if (s !== session || !s || s.stopped) return;
+    s.stopped = true;
+    buttons();
+    clearTimeout(s.timer);
+    s.stream.getTracks().forEach(track => track.stop());
+    preview.hidden = true;
+    el('empty').hidden = false;
+    el('empty').textContent = 'Keine Freigabe aktiv.';
+    preview.width = canvas.width = 0;
+    notice(message, problem);
+    if (s.active) {
+        // Ein bereits laufender Schreibvorgang darf den Stopp nicht nachträglich überschreiben.
+        await s.writing?.catch(() => {});
+        try {
+            await writeFile('Status.json', JSON.stringify({state: 'stopped'}));
+        } catch {
+            directory = null;
+            notice('Bildfreigabe gestoppt. Status konnte nicht gespeichert werden. Ordner neu wählen.', true);
+        }
+    }
+    session = null;
+    buttons();
+}
+
+el('folder').onclick = chooseFolder;
+el('pick').onclick = () => chooseSource('window');
+el('desktop').onclick = () => chooseSource('monitor');
+el('start').onclick = () => {
+    if (!session?.ready || session.stopped || session.active) return;
+    session.active = true;
+    buttons();
+    preview.hidden = true;
+    preview.width = 0;
+    el('empty').hidden = false;
+    el('empty').textContent = session.surface === 'monitor' ?
+        'Der ganze gewählte Bildschirm wird erfasst. Wechsle jetzt zu REW.' :
+        'Nur das gewählte Fenster wird erfasst.';
+    notice('Speichere das erste Bild …');
+    return saveFrame(session);
+};
+el('stop').onclick = () => stop(session, 'Gestoppt. Für die nächste Übergabe die Quelle neu auswählen.');
+window.addEventListener('pagehide', () => { void stop(session, 'Gestoppt.'); });
+
+if (location.protocol === 'file:' && window.isSecureContext && window.showDirectoryPicker &&
+        navigator.mediaDevices?.getDisplayMedia && window.ImageCapture && crypto.subtle) {
+    const local = decodeURIComponent(new URL('.', location.href).pathname);
+    el('path').textContent = local.replace(/^\/([A-Za-z]:)/, '$1').replaceAll('/', '\\') + target;
+    buttons();
+} else {
+    notice('Öffne die lokale HTML-Datei in Microsoft Edge oder Google Chrome. Hier fehlen benötigte Browserfunktionen.', true);
+}
+</script>
+</body>
+</html>
