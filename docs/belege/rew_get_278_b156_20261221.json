@@ -1,0 +1,109 @@
+{
+ "zweck": "#278: Antworten der drei im b156-Profil fehlenden GET-Pfade, unabhaengig durch Opus",
+ "zeit_utc": "2026-12-21T00:22:59+00:00",
+ "rew": {
+  "message": "5.40 Beta 156 API 0.9.9"
+ },
+ "instanz": "einzige Instanz, Port 4735 (Regel 21.12.: nur eine Instanz)",
+ "zugriffsweg": "direkte HTTP-Anfragen ausserhalb Spatial (urllib), nur GET, keine Parameter",
+ "bestand_vorher": {},
+ "bestand_nachher": {},
+ "prefs_reg_sha256_vorher": "fd14a2d3580da3baf6cc88ef2f3cab6df6a2bbfa1fd5f9ae82ec198e87da88b1",
+ "prefs_reg_sha256_nachher": "fd14a2d3580da3baf6cc88ef2f3cab6df6a2bbfa1fd5f9ae82ec198e87da88b1",
+ "prefs_unveraendert": true,
+ "deterministisch": true,
+ "abfragen": [
+  {
+   "methode": "GET",
+   "pfad": "/audio/input-options",
+   "parameter": {},
+   "lauf": 1,
+   "http": 200,
+   "antwort": {
+    "invert": false,
+    "highPass": false,
+    "virtualBalanced": false,
+    "virtualBalancedMode": "Diff",
+    "multipleInputs": false
+   },
+   "sha256_roh": "fcee54c2b8a04224e7dc0d51996a066c7bce620918d6fbe3b0872763c0c62150"
+  },
+  {
+   "methode": "GET",
+   "pfad": "/audio/input-options",
+   "parameter": {},
+   "lauf": 2,
+   "http": 200,
+   "antwort": {
+    "invert": false,
+    "highPass": false,
+    "virtualBalanced": false,
+    "virtualBalancedMode": "Diff",
+    "multipleInputs": false
+   },
+   "sha256_roh": "fcee54c2b8a04224e7dc0d51996a066c7bce620918d6fbe3b0872763c0c62150"
+  },
+  {
+   "methode": "GET",
+   "pfad": "/audio/java/output-channel-mapping",
+   "parameter": {},
+   "lauf": 1,
+   "http": 200,
+   "antwort": {
+    "mapping": [
+     {
+      "index": 1,
+      "hardwareChannel": 1,
+      "channelLabel": "L"
+     },
+     {
+      "index": 2,
+      "hardwareChannel": 2,
+      "channelLabel": "R"
+     }
+    ]
+   },
+   "sha256_roh": "66cc1b19ea88d07853b491582c1790c35455e8308e652e3a94976b27529d8156"
+  },
+  {
+   "methode": "GET",
+   "pfad": "/audio/java/output-channel-mapping",
+   "parameter": {},
+   "lauf": 2,
+   "http": 200,
+   "antwort": {
+    "mapping": [
+     {
+      "index": 1,
+      "hardwareChannel": 1,
+      "channelLabel": "L"
+     },
+     {
+      "index": 2,
+      "hardwareChannel": 2,
+      "channelLabel": "R"
+     }
+    ]
+   },
+   "sha256_roh": "66cc1b19ea88d07853b491582c1790c35455e8308e652e3a94976b27529d8156"
+  },
+  {
+   "methode": "GET",
+   "pfad": "/measurements/max-measurements",
+   "parameter": {},
+   "lauf": 1,
+   "http": 200,
+   "antwort": 100,
+   "sha256_roh": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306"
+  },
+  {
+   "methode": "GET",
+   "pfad": "/measurements/max-measurements",
+   "parameter": {},
+   "lauf": 2,
+   "http": 200,
+   "antwort": 100,
+   "sha256_roh": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306"
+  }
+ ]
+}

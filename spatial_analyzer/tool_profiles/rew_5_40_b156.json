@@ -399,7 +399,7 @@
    "fallen": [
     "ASIO-Pfade liefern HTTP 400, wenn REW nicht mit ASIO-Treiber laeuft (nicht aufgenommen)"
    ],
-   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; zusaetzlich GET /doc.json laut schnittstelle bitgenau wie b154, sonst alle 60 Pfade HTTP 200 wie b154 (Liste docs/belege/rew_get_live_20261219.json sha256 d2748b89bfda932aa4027000ac0ceac8ec75eec70047ce9a166d19d5ae53c929)",
+   "beleg": "Opus 19.12.2026, direkte HTTP-Anfragen au\u00dferhalb Spatial an REW 5.40 Beta 156 mit synthetischen IRs (bekannte Wahrheit): docs/belege/rew_rohdaten_b156_20261219.json sha256 a596f1d800ce025ee1c499db1ab21ec93b188f989ed81f9674ffbe94c194ff34; zusaetzlich GET /doc.json laut schnittstelle bitgenau wie b154, sonst alle 60 Pfade HTTP 200 wie b154 (Liste docs/belege/rew_get_live_20261219.json sha256 d2748b89bfda932aa4027000ac0ceac8ec75eec70047ce9a166d19d5ae53c929); Nachtrag Opus 21.12.2026 (#278): GET /audio/input-options, /audio/java/output-channel-mapping, /measurements/max-measurements an b156 HTTP 200, je zweimal bitgleich, leerer Bestand und Prefs-Registry vorher/nachher gleich (docs/belege/rew_get_278_b156_20261221.json sha256 e9bb866cab455a8bec81f837a8ce062aa80c05ec0fac31e2797be0a3c143adc1); max-measurements liefert die nackte Zahl 100, kein JSON-Objekt",
    "kennungen": [
     "path:GET /doc.json",
     "path:GET /alignment-tool/commands",
@@ -408,10 +408,12 @@
     "path:GET /audio/driver",
     "path:GET /audio/input-cal",
     "path:GET /audio/input-distortion-compensation-polynomial",
+    "path:GET /audio/input-options",
     "path:GET /audio/java/format",
     "path:GET /audio/java/input-channel",
     "path:GET /audio/java/input-device",
     "path:GET /audio/java/output-channel",
+    "path:GET /audio/java/output-channel-mapping",
     "path:GET /audio/java/output-device",
     "path:GET /audio/java/ref-output-channel",
     "path:GET /audio/output-cal",
@@ -457,6 +459,7 @@
     "path:GET /measurements/arithmetic-functions",
     "path:GET /measurements/commands",
     "path:GET /measurements/eq/commands",
+    "path:GET /measurements/max-measurements",
     "path:GET /measurements/process-commands",
     "path:GET /measurements/process-result",
     "path:GET /measurements/selected-uuid",
