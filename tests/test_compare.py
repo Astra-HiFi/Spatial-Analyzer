@@ -163,3 +163,110 @@ def test_run_compare_records_custom_alignment_band(tmp_path):
     assert report.align_band_hz == (20.0, 200.0)
     data = json.loads((tmp_path / "compare_out" / "compare_report.json").read_text(encoding="utf-8"))
     assert data["align_band_hz"] == [20.0, 200.0]
+
+
+def _mode(freq, kind):
+    return {"freq_hz": freq, "classification": kind, "decay_confirmed": kind == "mode"}
+
+
+def _comparison_input(folder, left, right, positions=("a", "b")):
+    folder.mkdir()
+    summary = {}
+    for ch in ("l", "r"):
+        summary[f"positions_eq_{ch}"] = list(positions)
+        summary[f"{ch}_spread_db_mean"] = 1.5
+        (folder / f"frequency_table_{ch}.csv").write_text(
+            "freq_hz,averaged_spl_db\n20,61\n400,65\n2000,67\n", encoding="utf-8"
+        )
+    report = {"messwerte": summary, "modellannahmen": {
+        "mode_confirmations": left, "mode_confirmations_l": left, "mode_confirmations_r": right,
+    }}
+    (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    return report
+
+
+def test_channel_modes_and_nearest_pair_in_both_directions(tmp_path):
+    a, b, out = (tmp_path / name for name in ("a", "b", "out"))
+    _comparison_input(a, [_mode(46, "mode")], [_mode(44, "unclear"), _mode(46.5, "mode")])
+    _comparison_input(b, [_mode(43.5, "unclear"), _mode(46.1, "mode")], [_mode(46.4, "mode")], ("b", "a"))
+    result = run_compare(a, b, out)
+    assert result.mode_comparisons[0].classification_after == "mode"
+    assert result.mode_comparisons[1].classification_before is None
+    assert result.mode_comparisons_r[0].classification_after is None
+    assert result.mode_comparisons_r[1].classification_after == "mode"
+    data = json.loads((out / "compare_report.json").read_text(encoding="utf8"))["modellannahmen"]
+    assert data["mode_comparisons"] == data["mode_comparisons_l"]
+    assert data["mode_comparisons_r"][1]["freq_after_hz"] == 46.4
+    html = (out / "compare_report.html").read_text(encoding="utf8")
+    assert "46.4 Hz" in html and "46.1 Hz" in html
+    assert result.delta_r is not None and not any("Messpositionen" in n for n in result.notes)
+
+
+def test_nearest_pair_does_not_depend_on_input_order_or_widen_tolerance():
+    from spatial_analyzer.compare import _match_mode_comparisons
+
+    before = [_mode(47, "first"), _mode(45, "second"), _mode(70, "third")]
+    after = [_mode(46, "mode"), _mode(73, "mode"), _mode(50.01, "mode")]
+    for left, right in ((before, after), (before[::-1], after[::-1])):
+        rows = _match_mode_comparisons(left, right)
+        assert {m.freq_hz for m in rows if m.classification_after and m.classification_before} == {45, 70}
+
+
+@pytest.mark.parametrize("channel", ["l", "r"])
+def test_mismatched_positions_suppress_only_affected_channel_and_old_csv(tmp_path, channel):
+    a, b, out = (tmp_path / name for name in ("a", "b", "out"))
+    for folder in (a, b):
+        data = _comparison_input(folder, [_mode(42, "mode")], [_mode(61, "mode")])
+    run_compare(a, b, out)
+    data["messwerte"]["positions_eq_" + channel] = ["a", "c"]
+    (b / "report.json").write_text(json.dumps(data), encoding="utf8")
+    report = run_compare(a, b, out)
+    assert getattr(report, "delta_" + channel) is None
+    assert not (out / f"compare_delta_{channel}.csv").exists()
+    assert getattr(report, f"spread_before_{channel}_db") is None
+    assert getattr(report, f"spread_after_{channel}_db") is None
+    assert any("Messpositionen" in n and channel.upper() in n for n in report.notes)
+    model = report.to_dict()["modellannahmen"]
+    other = "l" if channel == "r" else "r"
+    assert not model["mode_comparisons_" + channel] and model["mode_comparisons_" + other]
+    assert getattr(report, "delta_" + other) is not None
+    if channel == "l":
+        assert not model["mode_comparisons"]
+
+
+def test_legacy_report_never_invents_right_channel_changes(tmp_path):
+    a, b, out = (tmp_path / name for name in ("a", "b", "out"))
+    old = _comparison_input(a, [_mode(50, "mode")], [])
+    old["messwerte"] = {}
+    old["modellannahmen"] = {"mode_confirmations": [_mode(50, "mode")]}
+    (a / "report.json").write_text(json.dumps(old), encoding="utf8")
+    _comparison_input(b, [_mode(51, "mode")], [_mode(71, "mode")])
+    report = run_compare(a, b, out)
+    assert any("nicht geprüft" in n and "Messpositionen" in n for n in report.notes)
+    assert any("Moden" in n and "R" in n for n in report.notes)
+    assert report.mode_comparisons[0].classification_after == "mode"
+    assert not report.mode_comparisons_r
+    assert report.delta_l is not None
+
+
+def test_pipeline_position_change_blocks_both_channels(tmp_path):
+    path = tmp_path / "input.json"
+    _write_run(path)
+    run_pipeline(path, tmp_path / "before")
+    data = json.loads(path.read_text(encoding="utf8"))
+    data["positions"][1]["id"] = "different"
+    path.write_text(json.dumps(data), encoding="utf8")
+    run_pipeline(path, tmp_path / "after")
+    result = run_compare(tmp_path / "before", tmp_path / "after", tmp_path / "out")
+    assert result.delta_l is result.delta_r is None
+    assert sum("different" in note for note in result.notes) == 2
+    assert not list((tmp_path / "out").glob("compare_delta_*.csv"))
+
+
+def test_invalid_position_lists_are_not_equal_by_accident(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    _comparison_input(a, [], [], ("a", "b", "a"))
+    _comparison_input(b, [], [], ("b", "a"))
+    result = run_compare(a, b, tmp_path / "out")
+    assert result.delta_l is result.delta_r is None
+    assert any("ungültige Messpositionen" in n for n in result.notes)
