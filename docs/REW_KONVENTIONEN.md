@@ -61,6 +61,24 @@ verdecken. Neue Erkenntnisse hier ergänzen (E3). Die Profilfreigabe bleibt sepa
 
 ## Frequenzgang und Glättung
 
+Vor der Pegelauswertung muss der Frequenzgang `unit: "SPL"` melden. Das gilt
+beim Import vor dem Umrastern sowie für Vorabcheck und Kampagnenauswertung.
+Die Sofortprüfung warnt bei falscher oder fehlender Einheit und verwendet
+die Kurve nicht für die Driftprüfung. Die IR-Prüfung bleibt möglich.
+Auch beim erneuten Laden von A1 wird die Einheit geprüft, da die Prüfsumme
+nur Frequenzen und Pegelwerte umfasst.
+
+SPL allein ist kein Kalibriernachweis.
+Dies ist auch für eine synthetische, unkalibrierte IR in
+[`fr.meta_none`](belege/rew_rohdaten_b156_20261219.json) auf b156 belegt.
+Die Kalibrierprüfung bleibt daher unabhängig erforderlich. Die Gruppenlaufzeit
+verwendet denselben Decoder mit der Einheit `s`.
+
+`GET /measurements/{uuid}` liefert in diesem Beleg unter `get_doppelte_uuid`
+eine UUID im Antwortobjekt. Widerspricht sie der Anfrage, bricht der Import ab.
+Fehlt die Kennung, bleibt die Zuordnung auch bei passendem Titel eingeschränkt.
+Die zusätzlichen Prüfungen von Titel, IR und Datum gelten weiter.
+
 | Verhalten | Version | Beleg |
 |---|---|---|
 | `frequency-response?smoothing=None` = FFT der gefensterten IR auf N = 131072, lineares Raster `fs/N`, Phase auf t=0. Konstanter Pegelversatz −3,0103 dB gegenüber `|FFT|` | b156 | `fr_gegen_fft` (p95 3·10⁻⁶ dB, Phase 10⁻⁵°) |

@@ -123,7 +123,7 @@ def test_pause_and_reload_before_resume(tmp_path):
     assert [e.uuid for e in result.entries] == ["u1", "u2"]
 
 
-@pytest.mark.parametrize("change", ["missing", "ir", "fr", "none"])
+@pytest.mark.parametrize("change", ["missing", "ir", "fr", "unit", "none"])
 def test_drift_after_resume(tmp_path, change):
     missing = change == "missing"
     from tests.test_guided_session import _run, _scripted_client
@@ -140,6 +140,9 @@ def test_drift_after_resume(tmp_path, change):
         client._impulse_responses["u1"][0] += 0.01
     if change == "fr":
         client._freq_responses["u1"]["spl_db"][0] += 1
+    if change == "unit":
+        # Gleiche Frequenzen und Werte, daher auch gleiche A1-Prüfsumme.
+        client._freq_responses["u1"]["unit"] = "dBFS"
     messages = []
     result = _run(
         profile,

@@ -228,13 +228,29 @@ class _Client:
 
     def get_frequency_response(self, uuid):
         f, s = bell(-2)
-        return {"freq_hz": f, "spl_db": s}
+        return {"freq_hz": f, "spl_db": s, "unit": "SPL"}
 
 
 class TestFetchAndCli:
     def test_fetch_filters_by_schema(self):
         data = vc._fetch(_Client(["VC_S1_HP80_LP60_135", "B1_P01_L", "ZB_P01_L1", "KC_HP90_LP80_135"]), lambda _: None)
         assert set(data) == {"VC_S1_HP80_LP60_135", "KC_HP90_LP80_135"}
+
+    @pytest.mark.parametrize("unit", ["dBFS", "s", None])
+    def test_fetch_rejects_non_spl_before_ranking(self, unit):
+        class WrongUnit(_Client):
+            def get_frequency_response(self, uuid):
+                fr = super().get_frequency_response(uuid)
+                if uuid == "u1":
+                    if unit is None:
+                        del fr["unit"]
+                    else:
+                        fr["unit"] = unit
+                return fr
+
+        client = WrongUnit(["VC_S1_HP80_LP60_135", "VC_S1_HP90_LP80_135"])
+        with pytest.raises(RewApiError, match="VC_S1_HP90_LP80_135.*Einheit.*SPL"):
+            vc._fetch(client, lambda _: None)
 
     def test_normalised_duplicates_raise(self):
         for a, b in (("VC_S1_HP90_LP60_090", "VC_S1_HP90_LP60_90"), ("VC_PK_EIN_1", "VC_PK_EIN_01")):

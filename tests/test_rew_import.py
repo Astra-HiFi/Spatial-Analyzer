@@ -85,7 +85,8 @@ class FakeRewClient:
 
     def get_frequency_response(self, uuid):
         if self.broken:
-            return {"freq_hz": np.array([20.0, 10.0]), "spl_db": np.array([1.0, 2.0]), "smoothing": "None"}
+            return {"freq_hz": np.array([20.0, 10.0]), "spl_db": np.array([1.0, 2.0]),
+                    "smoothing": "None", "unit": "SPL"}
         freq = self.start_hz + np.arange(8000) * 0.5  # linear, 0,5 Hz
         seed = sum(map(ord, uuid))
         spl = 75.0 + 3.0 * np.sin(freq / 37.0 + seed) + 6.0 * np.exp(-(((freq - 46.0) / 4.0) ** 2))

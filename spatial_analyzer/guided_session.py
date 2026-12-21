@@ -102,6 +102,7 @@ from spatial_analyzer.rew_client import (
     RewApiError,
     RewMeasurementMeta,
     find_rew_base_url,
+    require_spl,
 )
 from spatial_analyzer.device_files import DEVICES, capture_device_settings
 from spatial_analyzer.models import require_finite_number
@@ -2574,6 +2575,7 @@ def _detect_and_qc(
 
     try:
         freq_response = client.get_frequency_response(measurement.uuid)
+        require_spl(freq_response, measurement.title or measurement.uuid)
         qc_data["spl_db"] = np.asarray(freq_response["spl_db"], dtype=np.float64)
         qc_data["freq_hz"] = np.asarray(freq_response["freq_hz"], dtype=np.float64)
     except RewApiError as exc:
@@ -2876,6 +2878,8 @@ def _reload_a1(client: Any, stock: list[RewMeasurementMeta], entry: SessionManif
         if measurement_identity(matches[0].raw, ir) != recorded["identitaet"]:
             return None
         fr = client.get_frequency_response(entry.uuid)
+        # Die Prüfsumme umfasst Frequenzen und Werte, nicht die Einheit.
+        require_spl(fr, entry.measurement_name)
         if _fr_digest(fr) == recorded.get("a1_fr_sha256"):
             return fr
     except (RewApiError, ValueError, TypeError, KeyError, OSError):

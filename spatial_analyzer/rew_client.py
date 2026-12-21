@@ -751,6 +751,12 @@ def _require_number(data: dict[str, Any], key: str) -> float:
     return float(value)
 
 
+def require_spl(fr: dict[str, Any], name: str) -> None:
+    """Nur Pegel als SPL auswerten. Die Einheit belegt keine Kalibrierung."""
+    if fr.get("unit") != "SPL":
+        raise RewApiError(f"{name}: Frequenzgang meldet Einheit {fr.get('unit')!r}, erwartet SPL")
+
+
 def _require_unsmoothed(data: Any, was: str) -> None:
     """Glaettung immer pruefen: angefordert ist smoothing=None.
 
