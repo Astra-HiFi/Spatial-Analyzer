@@ -376,25 +376,10 @@ ANTEIL_REW = 0.62  # linker Bildschirmteil fuer REW, rechts Spatial
 
 
 def _win_fenster(titel_anfang: str) -> int:
-    """Erstes sichtbares Fenster, dessen Titel so beginnt (Windows), sonst 0."""
-    import ctypes
-    from ctypes import wintypes
-    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
-    gefunden: list[int] = []
+    """Die Konsole behält die bisherige Titelsuche, die GUI verwendet den Port."""
+    from .rew_window import windows
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)  # pyright: ignore[reportAttributeAccessIssue]  # nur Windows
-    def je_fenster(hwnd: int, _: int) -> bool:
-        if user32.IsWindowVisible(hwnd):
-            n = user32.GetWindowTextLengthW(hwnd)
-            buf = ctypes.create_unicode_buffer(n + 1)
-            user32.GetWindowTextW(hwnd, buf, n + 1)
-            if buf.value.startswith(titel_anfang):
-                gefunden.append(hwnd)
-                return False
-        return True
-
-    user32.EnumWindows(je_fenster, 0)
-    return gefunden[0] if gefunden else 0
+    return next(iter(windows(titel_anfang)), 0)
 
 
 def fenster_anordnen(eigener_titel: str = FENSTERTITEL) -> bool:
@@ -405,21 +390,11 @@ def fenster_anordnen(eigener_titel: str = FENSTERTITEL) -> bool:
         return False
     try:
         import ctypes
-        from ctypes import wintypes
-        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        from .rew_window import arrange
         ctypes.windll.kernel32.SetConsoleTitleW(eigener_titel)  # type: ignore[attr-defined]
         import time as _t
         _t.sleep(0.3)  # Terminal uebernimmt den Titel verzoegert
-        rect = wintypes.RECT()
-        user32.SystemParametersInfoW(0x30, 0, ctypes.byref(rect), 0)  # SPI_GETWORKAREA
-        breite, hoehe = rect.right - rect.left, rect.bottom - rect.top
-        grenze = rect.left + int(breite * ANTEIL_REW)
-        rew, eigen = _win_fenster(REW_TITEL_ANFANG), _win_fenster(eigener_titel)
-        for hwnd, x, w in ((rew, rect.left, grenze - rect.left), (eigen, grenze, rect.right - grenze)):
-            if hwnd:
-                user32.ShowWindow(hwnd, 9)  # SW_RESTORE (aus Vollbild holen)
-                user32.MoveWindow(hwnd, x, rect.top, w, hoehe, True)
-        return bool(rew and eigen)
+        return arrange(_win_fenster(REW_TITEL_ANFANG), _win_fenster(eigener_titel), ANTEIL_REW)
     except Exception:  # noqa: BLE001 - reine Bequemlichkeit, nie ein Abbruchgrund
         return False
 
@@ -432,13 +407,13 @@ def fenster_nach_vorne(eigener_titel: str = FENSTERTITEL) -> None:
         return
     try:
         import ctypes
+        from .rew_window import foreground
         user32 = ctypes.windll.user32  # type: ignore[attr-defined]
         hwnd = _win_fenster(eigener_titel) or ctypes.windll.kernel32.GetConsoleWindow()  # type: ignore[attr-defined]
         if hwnd:
             user32.keybd_event(0x12, 0, 0, 0)  # Alt kurz druecken: Windows erlaubt dann den Fokuswechsel
             user32.keybd_event(0x12, 0, 2, 0)
-            user32.ShowWindow(hwnd, 9)
-            user32.SetForegroundWindow(hwnd)
+            foreground(hwnd)
     except Exception:  # noqa: BLE001
         pass
 

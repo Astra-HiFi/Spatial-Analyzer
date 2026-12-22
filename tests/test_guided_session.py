@@ -2284,6 +2284,8 @@ class TestStartChecklistAndCli:
                      "Zeitbasis-Test", "Hochtoener", "Eingangs-Polynom", "Distortion Compensation"):
             assert word in text
         assert len(out) == len(START_CHECKLIST) + 1
+        assert "1M-Sweep" not in text  # Eigener Variantenplan, kein Wechsel nach dem ersten Sweep.
+        assert "Sweep-Laenge der Reihe beibehalten" in text
 
     def test_cli_stability_flag_runs_only_the_test(self, monkeypatch):
         calls = []
