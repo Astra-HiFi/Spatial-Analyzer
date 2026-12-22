@@ -3,7 +3,8 @@
 GET ohne Parameter wie tests.test_session_start.answers/chain, Pfade in den Belegen.
 SHA-256 (LF) rew_messkampagne_b156_20261220.json 34f38fe096ee494e39aed79a5760af1e5b08fefac69686fea29292bc61eccad3
 und rew_get_278_b156_20261221.json e9bb866cab455a8bec81f837a8ce062aa80c05ec0fac31e2797be0a3c143adc1.
-Nur die Folge von UUID-Mengen wird variiert, keine neuen REW-Antwortformate.
+Gezielte Varianten u. a. von /audio/input-options (invert), /measure/timing/offset
+und der Folge der UUID-Mengen aus /measurements, keine neuen REW-Antwortformate.
 Schlüssel aus dem Beleg zu GET /measurements nach Load und dem RMS-Ergebnis.
 """
 from copy import deepcopy
@@ -52,6 +53,7 @@ def test_fenster_plant_platz_fuer_referenzen(monkeypatch, rest, audio, soll):
     (1, "timing", 0), (1, "kalibrierung", 0), (1, "wiederaufnahme", 1),
     (1, "meldungen", 1), (2, "bestand_ende", 3), (1, "fort_offen", 3),
     (1, "pause_2", 2), (2, "bestand_wechselt", 1),
+    (1, "kette_neu", 3), (2, "offset_2", 2), (1, "bestand_vorher", 0), (1, "uuid_wieder_da", 3),
 ])
 def test_referenzreihe(tmp_path, monkeypatch, chain, answers, block, fall, erwartet):
     # Die 512k-Kette ist eine Variation wie bei #278. Das kurze Signal prüft nur die Audioübergabe.
@@ -82,6 +84,17 @@ def test_referenzreihe(tmp_path, monkeypatch, chain, answers, block, fall, erwar
         original(client, writer, known, *args)
 
     monkeypatch.setattr(gs, "_begin_measurement", begin)
+
+    if fall == "uuid_wieder_da":
+        detect = gs.detect_new_measurement
+
+        def check_detection(known, stock):
+            result = detect(known, stock)
+            # Bereits vor dem Abruf von Frequenzgang und IR darf keine Referenz als neu gelten.
+            assert result.status == "none_found", "Zurückgekehrte Referenz als Plansweep erkannt"
+            return result
+
+        monkeypatch.setattr(gs, "detect_new_measurement", check_detection)
 
     def run(case, use_audio=True):
         state = deepcopy(chain)
@@ -120,6 +133,8 @@ def test_referenzreihe(tmp_path, monkeypatch, chain, answers, block, fall, erwar
             count = len(current)
             if case == "bestand_wechselt" and count == 1:
                 count += 1
+            if case == "bestand_vorher" and source.index == 1 and not prompts:
+                count += 1  # Beim strikten Abruf vor der Frage fehlt ein zuvor gezählter Eintrag.
             return deepcopy(dict(state, stock_count=count))
 
         class Source(Reihe):
@@ -137,7 +152,7 @@ def test_referenzreihe(tmp_path, monkeypatch, chain, answers, block, fall, erwar
                     state["java_output_channel"] = {"channel": "R"}
                 super().start(cb)
 
-        source = Source(np.random.default_rng(42).normal(0, 0.001, 10 * FS), *REFS, REFS[0])
+        source = Source(np.random.default_rng(42).normal(0, 0.001, 10 * FS), *REFS, *REFS)
         client.list_measurements = stock
         client.get_chain_settings = read
         client.get_rew_messages = messages
@@ -148,6 +163,9 @@ def test_referenzreihe(tmp_path, monkeypatch, chain, answers, block, fall, erwar
             prepare(*args, **kwargs)
             if case == "vor_plan":
                 state["measure_protection"]["clippingAbort"] = False
+            if case == "kette_neu":
+                # Gültige Einstellung, aber anders als beim bestätigten Referenzstart.
+                state["input_options"]["invert"] = True
             if case == "fort_offen":
                 state["java_output_channel"] = {"channel": "R"}
 
@@ -174,9 +192,19 @@ def test_referenzreihe(tmp_path, monkeypatch, chain, answers, block, fall, erwar
                     current.append(ids[1])
                 if (case, n) in {("waehrend_1", 1), ("wiederaufnahme", 1), ("waehrend_3", 3)}:
                     state["measure_protection"]["clippingAbort"] = False
+                if case == "offset_2" and n == 2:
+                    state["timing_offset"] = 1.0  # Nur der Rohvergleich erfasst diesen Wechsel.
                 return ""
             if q == gs.PROMPT_TEXT:
                 planfragen.append(q)
+                if case == "uuid_wieder_da":
+                    # Eine Referenz fehlt beim Wiederholen und erscheint erst nach der nächsten Frage.
+                    if len(planfragen) == 1:
+                        current.pop()
+                        return "r"
+                    if len(planfragen) == 2:
+                        current.append(ids[-1])
+                        return ""
                 return "q"
             if "erneut prüfen" in q:
                 return "q"
@@ -189,10 +217,12 @@ def test_referenzreihe(tmp_path, monkeypatch, chain, answers, block, fall, erwar
             profile, use_aba=block in (2, 3), block=block, client=client, dry_run=False,
             port_state="stopfen_ein" if block in (1, 2) else "offen", kef_host=None,
             manifest_path=path, notes_dir=tmp_path / "notes", audio=audio if use_audio else None,
-            mic_cache=tmp_path / "mic", mic_angle=90, start_cache=tmp_path / "routes",
+            mic_cache=tmp_path / "mic", mic_angle=90, start_cache=tmp_path / "routes", start_reset=case == "kette_neu",
             input_fn=ask, print_fn=log.append, resume_manifest=gs.load_manifest(path) if path.exists() else None,
             **kwargs)
-        assert len(planfragen) == int(case in ("normal", "fort_offen")), log[-6:]
+        if case == fall:
+            assert prompts == [f"P01_L_{i+1}" for i in range(erwartet)], log[-6:]
+        assert len(planfragen) == {"normal": 1, "fort_offen": 1, "uuid_wieder_da": 3}.get(case, 0), log[-6:]
         return gs.load_manifest(path), audio, prompts, log
 
     if fall.startswith("fort_"):
@@ -201,19 +231,30 @@ def test_referenzreihe(tmp_path, monkeypatch, chain, answers, block, fall, erwar
         known_at_plan.clear()
         if fall == "fort_offen":
             _offener_auftrag(path, previous)
-    manifest, audio, prompts, log = run(fall)
-    assert prompts == [f"P01_L_{i+1}" for i in range(erwartet)], log[-6:]
+    manifest, audio, _, log = run(fall)
     if fall == "fort_offen":
         entry, = manifest.entries
         assert entry.audio["astra"]["urteil"] == "sauber"
         assert known_at_plan == [set(ids) | {entry.uuid}]
         assert entry.uuid not in ids and manifest.start_checks[-2]["capacity"]["needed"] == needed - 1 + 3
+    elif fall == "uuid_wieder_da":
+        assert not manifest.entries
+        assert known_at_plan == [set(ids), set(ids[:-1]), set(ids)]
+        assert any("keine neue Messung in REW erkannt" in line for line in log)
     else:
         assert not manifest.entries
         assert known_at_plan == ([set(ids)] if fall == "normal" else []), log[-6:]
     meta_path = audio.ordner / "referenzen.json"
     info = json.loads(meta_path.read_bytes())
-    valid = fall in ("normal", "vor_plan", "fort_offen")
+    valid = fall in ("normal", "vor_plan", "fort_offen", "kette_neu", "uuid_wieder_da")
+    if fall == "kette_neu":
+        first, second = manifest.start_checks
+        assert first["rew"]["invert"] is False and second["status"] == "offen"
+        assert "Messkette seit Beginn geändert: invert" in second["grund"]
+    if fall == "offset_2":
+        assert any("P01_L_2: Messkette während der Referenz geändert" in line for line in log)
+    if fall == "bestand_vorher":
+        assert any("Bestand seit der Platzprüfung geändert" in line for line in log)
     assert info["gueltig"] is valid and (audio.live is not None) is valid
     assert all(r["gueltig"] is valid for r in info["referenzen"])
     if fall == "pause_2":
