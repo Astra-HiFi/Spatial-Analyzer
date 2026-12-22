@@ -462,12 +462,62 @@ L/R-Zuordnung (Index und Hardwarekanal) zur bestätigten Kette. Ein aktiver
 Hochpass wird beim Bestätigen ausdrücklich angezeigt. Die Zuordnung belegt
 keine physische Verkabelung. ASIO wird weiterhin von Hand geprüft.
 
+Das Fenster zeigt den erkannten REW-Port in der Vorbereitung. Start und
+Fortsetzung prüfen genau diesen Port nochmals auf eine eindeutige Instanz.
+Ändert sich der Port während eines noch laufenden Abrufs, gilt ein bereits
+erfolgter Klick nicht für den neuen Port. Die automatische Suche bleibt für
+die nächste Vorbereitung aktiv. Ein vorgegebener API-Port bleibt verbindlich.
+
 Vor Start und Fortsetzung muss das mit GET ermittelte Platzlimit abzüglich
 der Anzahl eindeutiger REW-Messungen mindestens die noch offenen Planschritte
 abdecken. Ein unlesbarer oder mehrdeutiger Bestand sperrt. Limit, Bestand und
 Bedarf gehören zum jeweiligen Manifest-Eintrag und sind keine Eigenschaft des
 Messwegs. Bei zusätzlichen Wiederholungen und manuellen Messungen ist der
 Platz erneut von Hand zu prüfen.
+
+### Wohnzimmer im Fenster (#284, Stufe 1)
+
+Den Ablauf mit `python -m spatial_analyzer.guided_session --gui --dry-run`
+ohne Verbindung, Messung oder Ton testen. Ohne `--dry-run` liest die
+Vorbereitung REW über die bestehende Startprüfung. Alle vier Blöcke verwenden
+den Plan und die Ein- und Ausgabe der geführten Sitzung. Die Konsole kann
+ein begonnenes Manifest mit `--resume` fortsetzen und umgekehrt. Beim
+Fortsetzen werden übernommene Schritte mit ihren gespeicherten Befunden
+angezeigt. Übersprungene Schritte stehen erneut zur Messung an.
+
+Die Übersicht trennt gelesene Werte, manuelle Bestätigungen und Messwerte.
+Ein Kreis markiert offene Werte oder eine noch ausstehende Bestätigung
+im Startdialog. Bei einem Windows-Pegelhinweis bleibt der Einstieg in
+diesen Dialog möglich. Ohne gültige Vorbereitung bleibt er gesperrt.
+Die bestehende Startprüfung liest die Kette vor dem ersten Sweep erneut.
+Geänderte Geräte, Kalibrierung, Pegel oder Schutzgrenze erfordern eine
+erneute Prüfung. Der manuell abgelesene Testpegel muss unter der
+Schutzgrenze liegen. Die KEF-Lautstärke stammt aus der Eingabe.
+Die Angaben stehen in `start_checks` unter `selbstpruefung` und
+`testmessung`. Ein Geräte- oder Kalibriernachweis ist damit nicht erbracht.
+
+Der Stabilitätstest nutzt `evaluate_stability` mit akustischer Referenz und
+einer Streuung unter 0,1 ms. Für den Störabstand gilt der kleinste Wert
+von `signalToNoisedB` aus den zugeordneten Testmessungen (`GET /measurements`,
+ohne Parameter). Ab 40 dB ist dieser Punkt erfüllt. Fehlt ein Wert, bleibt
+er offen. Diese Anforderung an das Fenster ändert keine Analyseschwelle.
+Beim Abendwechsel werden die Bestätigungen und Testergebnisse verworfen.
+
+Das optionale lokale Raumprofil `Raum.json` liegt neben `Fenster.json`
+unter `Documents/Spatial-Kampagnen` oder im mit `--raumordner` gewählten
+Ordner. Alle Längen sind in cm. `dimensions_cm` enthält die Abmessungen
+in Richtung x, y und Höhe, `low_height_cm` die niedrige Mikrofonhöhe.
+`offsets_cm` enthält je ein Paar aus x- und y-Versatz relativ zu P01 für
+P02, P03, P05, P06 und P07. In `Abstaende.json` bleiben die Eingaben zur
+erneuten Prüfung erhalten. Ohne Profil werden die Plätze von Hand geprüft.
+Raumdaten und Messprotokolle bleiben lokal.
+
+Unter Windows muss genau ein Prozess am gewählten lokalen API-Port
+lauschen und genau ein passendes Hauptfenster besitzen. Bei fehlender
+Zuordnung manuell mit Alt+Tab wechseln. Während der Aufforderung zum
+Sweep ist das Anordnen oder Minimieren gesperrt. Die Auswahl von REW Pro
+aktiviert keinen automatischen Sweep. Jeder Sweep wird in REW von Hand
+gestartet. Die unabhängige Abnahme am echten Gerät steht aus.
 
 ### Sweep-Vorabtest V01 bis V07
 

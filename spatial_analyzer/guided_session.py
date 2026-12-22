@@ -530,7 +530,11 @@ def aba_channel_hint(step: SessionStep) -> str | None:
         )
     if step.channel == "R":
         return "Testsignal nur auf R, Mikrofon seit B_L nicht bewegt, gleicher Generatorpegel."
-    return f"Testsignal nur auf {step.channel}."
+    if step.aba_state == "A2" and step.position_id not in ("P01", "P04"):
+        return (f"A2 an {step.position_id} regulär überspringen. Bei Drift oder zum Nachholen "
+                f"mit stummem Saxx nur auf {step.channel} messen (Rev. 32).")
+    sub = "Saxx aktiv" if step.aba_state == "B" else "Saxx stumm"
+    return f"{sub}. Testsignal nur auf {step.channel}."
 
 
 def build_plan(
@@ -809,8 +813,8 @@ START_CHECKLIST: tuple[str, ...] = (
     "notieren nur den Schalter 'Distortion Compensation' an/aus (in der API nicht belegt, neutrales "
     "Polynom heisst nicht 'aus'); REW waehrend der Sitzung nicht aktualisieren (die Versionsnummer "
     "speichert die Session selbst).",
-    "Nach dem ersten Sweep: REW-'Signal to noise' >= 40 dB, sonst Stoerquellen aus, ggf. 1M-Sweep "
-    "(Repetitions sind bei USB-Mikro gesperrt).",
+    "Nach dem ersten Sweep REW-'Signal to noise' ablesen. Unter 40 dB Stoerquellen und Signalweg pruefen. "
+    "Sweep-Laenge der Reihe beibehalten. Repetitions koennen bei USB-Mikro gesperrt sein.",
 )
 
 
@@ -1125,6 +1129,7 @@ class StabilityResult:
     peak_times_s: list[float]
     timing_texts: list[Any]
     message: str
+    signal_to_noise_db: list[float | None] = field(default_factory=list)
 
 
 def evaluate_stability(
@@ -1178,7 +1183,10 @@ def run_stability_test(
     gegen den ersten Sweep (`relative_delay_s`). Schreibt kein Manifest; die
     Testmessungen muessen danach in REW geloescht werden (API ist GET-only)."""
 
+    snr: list[float | None] = []
+
     def finish(result: StabilityResult) -> StabilityResult:
+        result.signal_to_noise_db = snr
         label = {
             "ok": "OK",
             "warning": "WARNUNG",
@@ -1247,6 +1255,10 @@ def run_stability_test(
             is_acoustic = answer is not None and answer.strip().lower() in ("j", "ja", "y", "yes")
         else:
             is_acoustic = True
+        raw = getattr(detection.new_measurements[0], "raw", None)
+        value: object = raw.get("signalToNoisedB") if isinstance(raw, dict) else None
+        snr.append(value if isinstance(value, (int, float)) and not isinstance(value, bool)
+                   and math.isfinite(value) else None)
         irs.append(ir)
         delays.append(delay)
         texts.append(text)
@@ -1450,7 +1462,8 @@ def prompt_device_settings(
 
 
 def _block_settings(profile: SessionProfile, block: int, previous: dict[str, str] | None, cache: Path | None,
-                    ask: Callable[[str], str], show: Callable[[str], None]) -> dict[str, str]:
+                    ask: Callable[[str], str], show: Callable[[str], None],
+                    window_checks: dict | None = None) -> dict[str, str]:
     """Nur ausdrücklich bestätigte Angaben übernehmen. Keine Gerätefreigabe daraus ableiten."""
     defaults = previous or {}
     stereo = block in (1, 4)
@@ -1463,6 +1476,8 @@ def _block_settings(profile: SessionProfile, block: int, previous: dict[str, str
                 defaults = defaults or stored
         except (OSError, ValueError):
             show("KEF-Vorbelegung nicht lesbar. Werte neu eingeben.")
+    if window_checks is not None:
+        defaults = {**defaults, _KEF_VOLUME: str(window_checks["manual"]["volume"])}
     mode = "2.0, Hochpass aus, Sub-Out aus" if stereo else "2.1, Hochpass an, Sub-Out an"
     show("KEF laut Eingabe. Vorbelegung mit Enter bestätigen, - löscht eine optionale Angabe. q pausiert.")
     if ask(f"Block {block}: {mode}. Am Gerät geprüft? Enter = ja, sonst Pause > ").strip():
@@ -1478,6 +1493,11 @@ def _block_settings(profile: SessionProfile, block: int, previous: dict[str, str
             value = ask(f"{key}" + (f" [{default}]" if default else "") + " > ").strip() or default
             if value in ("-", "nicht angegeben"):
                 value = ""
+            if key == _KEF_VOLUME and value and (
+                not value.isascii() or not value.isdecimal() or len(value) > 3 or not 1 <= int(value) <= 100
+            ):
+                show("KEF-Lautstärke am Gerät ablesen. Ganze Zahl von 1 bis 100 eingeben.")
+                continue
             if value or key != _KEF_VOLUME:
                 result[key] = value or "nicht angegeben"
                 break
@@ -2765,6 +2785,30 @@ def state_change_reasons(
     return reasons
 
 
+def _review_finding(severity: str | None, check: str | None) -> bool:
+    return severity != "ok" and not (severity == "warning" and check in EXPECTED_WARNING_CHECKS)
+
+
+def saved_findings(entry: SessionManifestEntry) -> bool:
+    """Gespeicherte Hinweise zur Durchsicht, ohne die Übernahme neu zu bewerten."""
+    return entry.status == "completed" and (
+        bool(entry.metadata_findings)
+        or any(_review_finding(f.get("severity"), f.get("check")) for f in entry.qc_findings)
+    )
+
+
+def _saved_progress(progress: Callable[[str, Any], None], entry: SessionManifestEntry) -> None:
+    progress("saved", (entry.measurement_name, entry.status))
+    if saved_findings(entry):
+        progress("flagged", entry.measurement_name)
+
+
+def _quality_progress(progress: Callable[[str, Any], None], detection: IdDetectionResult,
+                      reasons: list[str]) -> None:
+    progress("quality", tuple(reasons))
+    progress("foreground", "session" if detection.status == "ok" else "rew")
+
+
 def discard_reasons(
     id_result: IdDetectionResult,
     qc_findings: list[QcFinding],
@@ -2777,7 +2821,7 @@ def discard_reasons(
     if id_result.status != "ok":
         reasons.append(f"keine eindeutige REW-Messung ({id_result.status}) - ohne UUID bricht import-rew ab")
     for finding in qc_findings:
-        if finding.severity == "ok" or (finding.severity == "warning" and finding.check in EXPECTED_WARNING_CHECKS):
+        if not _review_finding(finding.severity, finding.check):
             continue
         if finding.check == "timing_reference" and qc_data.get("timing_kind") == "unknown":
             continue
@@ -2973,8 +3017,7 @@ def _check_before_sweep(
         try:
             if start_reset and any(e.status == "completed" for e in manifest.entries):
                 raise ValueError("Messkette nicht mitten in der Reihe ersetzen.")
-            previous = next((v for v in reversed(manifest.start_checks)
-                             if v["status"] != "offen"), None)
+            previous = session_start.last_report(manifest.start_checks)
             if start_reset and not manifest.entries:
                 previous = None
             if manifest.mic_calibration is None:
@@ -2991,6 +3034,35 @@ def _check_before_sweep(
         manifest.start_checks.append(report)
         manifest.write(manifest_path)
     return mic_announced
+
+
+def _start_progress(client: Any, manifest: SessionManifest, needed: int, chain: dict | None,
+                    show: Callable[[str], None], progress: Callable[[str, Any], None],
+                    window_start: bool, window_checks: dict | None = None) -> dict | None:
+    if not window_start:
+        if manifest.start_checks:
+            progress("startup", manifest.start_checks[-1])
+        return chain
+    # Im Fenster können zwischen Vorschau und letzter Bestätigung mehrere Minuten liegen.
+    from .session_preparation import verify
+
+    report = session_start.last_report(manifest.start_checks)
+    current = read_rew_chain(client, show, start=True)
+    try:
+        if manifest.block is None:
+            raise ValueError("Fensterprüfung nur für einen Wohnzimmerblock.")
+        verify(current, report or {}, manifest.block, needed, window_checks)
+        if window_checks is not None and report is not None:
+            if str(window_checks["manual"]["volume"]) != (manifest.device_settings or {}).get(_KEF_VOLUME):
+                raise ValueError("KEF-Lautstärke seit der Vorbereitung geändert. Pegel erneut prüfen.")
+            report["selbstpruefung"] = window_checks["manual"]
+            report["testmessung"] = window_checks["test"]
+    except (OSError, ValueError) as exc:
+        manifest.start_checks.append({"status": "offen", "grund": str(exc)})
+        show(f"Pause vor dem Sweep: {exc}")
+        raise SessionInterrupted from exc
+    progress("startup", report)
+    return current
 
 
 def _step_channel(
@@ -3116,6 +3188,9 @@ def run_guided_session(
     settings_cache: Path | None = None,
     initial_captures: dict[str, dict[str, object] | None] | None = None,
     audio: AudioBeobachtung | None = None,
+    progress_fn: Callable[[str, Any], None] | None = None,
+    window_start: bool = False,
+    window_checks: dict | None = None,
 ) -> SessionManifest:
     """Führt eine komplette geführte Session über alle Positionen des
     Profils aus (oder bis `[q]` gedrückt wird) und schreibt dabei laufend
@@ -3239,21 +3314,29 @@ def run_guided_session(
             run_id=run_id or uuid4().hex,
             timing_qc=determine_timing_qc(legacy=False).to_dict(),
         )
-        if manifest.setup_notes is None and ask_setup_notes:
-            manifest.setup_notes = prompt_setup_notes(input_fn)
         completed_keys = set()
+    if progress_fn:
+        names = tuple(build_measurement_name(profile, s.position_id, s.channel, s.aba_state) for s in plan)
+        progress_fn("plan", (names, str(manifest_path), manifest.block))
+        for entry in manifest.entries:
+            if entry.status == "completed":
+                _saved_progress(progress_fn, entry)
     check_start = (not dry_run and start_cache is not None
                    and (block_spec is not None or profile.name == "session2b"))
     direct = (not dry_run and profile.name == "wohnzimmer"
               and (block_spec is not None or callable(getattr(client, "get_chain_settings", None))))
     input_fn = quit_aware(input_fn)
     try:
+        if operating_state is not None:
+            manifest.operating_state = operating_state.to_dict()
+        if resume_manifest is None and manifest.setup_notes is None and ask_setup_notes:
+            manifest.setup_notes = prompt_setup_notes(input_fn)
         # Erstabfrage; bei einer Fortsetzung nur bestaetigen lassen (Geraete
         # koennen seit der Unterbrechung verstellt worden sein).
         if profile.settings_fields and ask_device_settings and (profile.name != "wohnzimmer" or block is not None):
             if profile.name == "wohnzimmer" and block is not None:
                 manifest.device_settings = _block_settings(
-                    profile, block, manifest.device_settings, settings_cache, input_fn, print_fn
+                    profile, block, manifest.device_settings, settings_cache, input_fn, print_fn, window_checks
                 )
             elif manifest.device_settings is None:
                 manifest.device_settings = prompt_device_settings(profile.settings_fields, input_fn, print_fn)
@@ -3287,9 +3370,6 @@ def run_guided_session(
         for kind in profile.device_files:
             capture(kind, "Fortsetzung" if resume_manifest is not None else "Sessionbeginn")
 
-        # Betriebszustand: ein uebergebener Wert gilt fuer diese Session; sonst der gespeicherte.
-        if operating_state is not None:
-            manifest.operating_state = operating_state.to_dict()
         op_state = _operating_from_dict(manifest.operating_state)
         if op_state and file_lpf and op_state.saxx_lpf != file_lpf:
             print_fn(f"Widerspruch Saxx-LPF: Eingabe {op_state.saxx_lpf}, Datei {file_lpf}. Am Gerät prüfen.")
@@ -3434,6 +3514,8 @@ def run_guided_session(
                 letzte_position = step.position_id
 
             name = build_measurement_name(profile, step.position_id, step.channel, step.aba_state)
+            if progress_fn:
+                progress_fn("step", name)
             print_fn(f"\n=== {name} ===")
             hint = profile.hint_for(step.position_id)
             if hint:
@@ -3449,6 +3531,8 @@ def run_guided_session(
             channel_hint = aba_channel_hint(step)
             if channel_hint:
                 print_fn(channel_hint)
+            if progress_fn:
+                progress_fn("instruction", channel_hint or hint or name)
 
             action = UserAction.REPEAT
             discarded = -1  # erster Durchlauf ist kein verworfener Versuch
@@ -3467,6 +3551,11 @@ def run_guided_session(
                         legacy_mic, mic_announced, mic_cache, mic_angle, mic_reset,
                         start_cache if check_start else None, start_reset, needed,
                     )
+                    if check_start and progress_fn:
+                        chain_before = _start_progress(client, manifest, needed, chain_before,
+                                                       print_fn, progress_fn, window_start, window_checks)
+                        if window_checks is not None:
+                            manifest.write(manifest_path)
                     check_start = False
                 if sweep_test:
                     first = next((e for e in manifest.entries if e.status == "completed"), None)
@@ -3524,6 +3613,8 @@ def run_guided_session(
                     manifest.write(manifest_path)
                     print_fn(f"Session abgebrochen, Manifest gespeichert nach: {manifest_path}")
                     print_resume_hint(manifest_path, print_fn, profile.name)
+                    if progress_fn:
+                        progress_fn("paused", str(manifest_path))
                     return manifest
 
                 if sweep_test and action == UserAction.SKIP:
@@ -3550,6 +3641,8 @@ def run_guided_session(
                         )
                     )
                     manifest.write(manifest_path)
+                    if progress_fn:
+                        progress_fn("saved", (name, "skipped"))
                     break
 
                 if action == UserAction.REPEAT:
@@ -3644,6 +3737,8 @@ def run_guided_session(
                     if mic_error:
                         state_reasons.append(mic_error)
                     reasons = state_reasons + discard_reasons(id_result, qc_findings, metadata_findings, qc_data)
+                    if progress_fn:
+                        _quality_progress(progress_fn, id_result, reasons)
                     # Ohne eindeutige UUID bricht import-rew spaeter ab; der Schritt darf deshalb
                     # nicht als "completed" ins Manifest (sonst ueberspringt --resume ihn).
                     # Zustandsaenderung waehrend des Schritts (#147): in welchem Zustand der
@@ -3766,6 +3861,8 @@ def run_guided_session(
                     )
                 )
                 manifest.write(manifest_path)
+                if progress_fn:
+                    _saved_progress(progress_fn, manifest.entries[-1])
 
         audio_abschluss()
         manifest.write(manifest_path)
@@ -3778,6 +3875,8 @@ def run_guided_session(
         if audio is not None:
             print_fn("Für Audiobeobachtung beim Fortsetzen --audio-sweep und --audio-geraet erneut angeben.")
         print_resume_hint(manifest_path, print_fn, profile.name)
+        if progress_fn:
+            progress_fn("paused", str(manifest_path))
         return manifest
     finally:
         if profile.name == "sweep-vorabtest" and not dry_run:
@@ -3804,6 +3903,8 @@ def build_parser() -> argparse.ArgumentParser:
             "nicht in REW zurück (GET-only, siehe docs/SPECIFICATION.md Abschnitt 2)."
         ),
     )
+    parser.add_argument("--gui", action="store_true", help="Geführte Sitzung im Fenster (Tk), gleicher Ablauf")
+    parser.add_argument("--raumordner", type=Path, help="Lokaler Ordner mit Raum.json für das Wohnzimmerfenster")
     parser.add_argument("--profile", choices=sorted(PROFILES), default="wohnzimmer")
     parser.add_argument(
         "--aba",
@@ -3936,9 +4037,51 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
+def _resume_for_start(parser: argparse.ArgumentParser, args: argparse.Namespace,
+                      print_fn: Callable[[str], None]) -> SessionManifest | None:
+    """Die Auswahl vor der Portsuche festlegen und bei jedem Start erneut prüfen."""
+    if args.resume_latest:
+        if args.resume:
+            parser.error("--resume und --resume-latest schliessen sich aus")
+        found = latest_manifest(args.resume_latest)
+        if found is None:
+            parser.error(f"--resume-latest: keine *_manifest.json unter {args.resume_latest}")
+        print_fn(f"Fortsetzung der letzten Session: {found}")
+        args.resume = str(found)
+        args.resume_latest = None
+    if not args.resume:
+        return None
+    try:
+        manifest = load_manifest(args.resume)
+    except (OSError, ValueError, KeyError) as exc:
+        parser.error(f"--resume: Manifest {args.resume!r} nicht lesbar ({exc})")
+    try:
+        check_resume_mode(manifest, args.dry_run)
+    except ValueError as exc:
+        parser.error(str(exc))
+    return manifest
+
+
 def _main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.gui:
+        from .session_gui import run_window
+
+        if args.profile != "wohnzimmer" or args.aba or args.signal_path != "USB":
+            parser.error("--gui ist für die vier Wohnzimmerblöcke über USB vorgesehen.")
+        if args.stabilitaetstest and (args.resume or args.resume_latest or args.block or args.dry_run):
+            parser.error("--stabilitaetstest ist ein eigener Modus")
+        _resume_for_start(parser, args, print)
+        return run_window(sys.modules[__name__], args, list(sys.argv[1:] if argv is None else argv))
+    return _run(parser, args, argv, input, print)
+
+
+def _run(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, argv: list[str] | None,
+    input_fn: Callable[[str], str], print_fn: Callable[[str], None],
+    progress_fn: Callable[[str, Any], None] | None = None,
+) -> int:
     if (args.audio_sweep is None) != (args.audio_geraet is None):
         parser.error("--audio-sweep und --audio-geraet nur zusammen verwenden")
     if args.audio_sweep is not None and (args.dry_run or args.stabilitaetstest or args.audio_geraet < 0):
@@ -3958,42 +4101,36 @@ def _main(argv: list[str] | None = None) -> int:
         if conflicting:
             parser.error(f"--stabilitaetstest ist ein eigener Modus und nicht kombinierbar mit {', '.join(conflicting)}")
 
-    if args.resume_latest:
-        if args.resume:
-            parser.error("--resume und --resume-latest schliessen sich aus")
-        found = latest_manifest(args.resume_latest)
-        if found is None:
-            parser.error(f"--resume-latest: keine *_manifest.json unter {args.resume_latest}")
-        print(f"Fortsetzung der letzten Session: {found}")
-        args.resume = str(found)
-    resume_manifest: SessionManifest | None = None
-    if args.resume:
-        try:
-            resume_manifest = load_manifest(args.resume)
-        except (OSError, ValueError, KeyError) as exc:
-            parser.error(f"--resume: Manifest {args.resume!r} nicht lesbar ({exc})")
-        try:
-            check_resume_mode(resume_manifest, args.dry_run)
-        except ValueError as exc:
-            parser.error(str(exc))
+    resume_manifest = _resume_for_start(parser, args, print_fn)
+    if progress_fn and resume_manifest is not None and (
+        resume_manifest.block != args.block or resume_manifest.profile != "wohnzimmer" or resume_manifest.is_legacy
+    ):
+        parser.error("Manifest passt nicht zum gewählten Fenster, Block oder Messmodus.")
 
-    # Erst nach Prüfung der Datei darf die Portsuche oder ein REW-Zugriff beginnen.
     from . import rew_client
-    print(f"REW-Modul: {rew_client.__file__}")
+    print_fn(f"REW-Modul: {rew_client.__file__}")
     try:
         if args.base_url is None:
             args.base_url = DEFAULT_BASE_URL if args.dry_run else find_rew_base_url(host="127.0.0.1")
             if not args.base_url:
                 raise rew_client.RewApiError("Keine REW-API auf Port 4735-4745 gefunden.")
             if not args.dry_run:
-                print(f"REW-API gefunden: {args.base_url}")
+                print_fn(f"REW-API gefunden: {args.base_url}")
         elif not args.dry_run:
             rew_client.pruefe_einzelinstanz(args.base_url)
     except rew_client.RewApiError as exc:
-        print(f"STOPP: {exc}")
+        print_fn(f"STOPP: {exc}")
         return 2
+    if progress_fn and not args.dry_run:
+        progress_fn("api", args.base_url)
     if args.stabilitaetstest:
-        result = run_stability_test(ReadOnlyRewClient(base_url=args.base_url))
+        client = ReadOnlyRewClient(base_url=args.base_url)
+        result = (run_stability_test(client, input_fn=input_fn, print_fn=print_fn)
+                  if progress_fn else run_stability_test(client))
+        if progress_fn:
+            progress_fn("stability", result)
+        if progress_fn and result.status == "abgebrochen":
+            progress_fn("cancelled", None)
         return {"ok": 0, "warning": 1}.get(result.status, 2)
 
     predecessor: dict[str, Any] | None = None
@@ -4023,7 +4160,7 @@ def _main(argv: list[str] | None = None) -> int:
                 if manifest_explicit
                 else str(legacy_path.with_name(f"{legacy_path.stem}_fortsetzung_{run_id[:8]}.json"))
             )
-            print(
+            print_fn(
                 f"Legacy-Manifest (ohne manifest_version): nur lesend geladen, "
                 f"{len(resume_manifest.entries)} historische Eintraege bleiben unveraendert. "
                 f"Fortsetzung in neues Manifest: {manifest_path}"
@@ -4072,7 +4209,7 @@ def _main(argv: list[str] | None = None) -> int:
     if args.audio_sweep is not None and profile_name != "wohnzimmer":
         parser.error("Audiobeobachtung nur für wohnzimmer")
     if args.audio_sweep is None and resume_manifest and any(e.audio for e in resume_manifest.entries):
-        print("Hinweis: Fortsetzung ohne Audiobeobachtung. Offene Astra-Urteile bleiben offen.")
+        print_fn("Hinweis: Fortsetzung ohne Audiobeobachtung. Offene Astra-Urteile bleiben offen.")
 
     # Pflicht-Betriebszustand. Eine gespeicherte Session gibt ihn vor; CLI-Werte
     # duerfen ihn nur bestaetigen, nicht ueberschreiben.
@@ -4099,15 +4236,21 @@ def _main(argv: list[str] | None = None) -> int:
         if not device_dir or args.dry_run or "saxx" not in PROFILES[profile_name].device_files:
             return None
         reason = "Fortsetzung" if resume_manifest else "Sessionbeginn"
-        result = capture_device_settings("saxx", device_dir, reason, quit_aware(input), print)
+        result = capture_device_settings("saxx", device_dir, reason, quit_aware(input_fn), print_fn)
         initial["saxx"] = result
         lines = result.get("lines") if result else None
         return _saxx_lpf(lines) if isinstance(lines, list) else None
 
     try:
-        operating_state = prompt_operating_state(quit_aware(input), print, lpf_default=file_default, **given)
+        operating_state = prompt_operating_state(quit_aware(input_fn), print_fn, lpf_default=file_default, **given)
     except (OperatingStateError, SessionInterrupted, EOFError, KeyboardInterrupt) as exc:
-        print(f"Abbruch: {exc}", file=sys.stderr)
+        if progress_fn and isinstance(exc, SessionInterrupted):
+            progress_fn("cancelled", None)
+            return 0
+        if progress_fn:
+            print_fn(f"Abbruch: {exc}")
+        else:
+            print(f"Abbruch: {exc}", file=sys.stderr)
         return 2
 
     is_resume_in_place = resume_manifest is not None and not resume_manifest.is_legacy
@@ -4137,7 +4280,7 @@ def _main(argv: list[str] | None = None) -> int:
         run_id=run_id,
         rew_writer=None if args.no_rew_write else RewNotesWriter(base_url=args.base_url),
         ask_device_settings=not args.dry_run,
-        start_cache=Path.home() / "Documents" / "Spatial-Kampagnen" / "Messwege",
+        start_cache=session_start.default_folder(),
         start_reset=args.kette_neu,
         mic_cache=Path.home() / "Documents" / "Spatial-Kampagnen" / "Mikrofon",
         mic_angle=args.mic_ausrichtung,
@@ -4147,8 +4290,10 @@ def _main(argv: list[str] | None = None) -> int:
         initial_captures=initial,
         audio=AudioBeobachtung(Path(manifest_path), args.audio_sweep, args.audio_geraet) if args.audio_sweep else None,
         device_dir=device_dir,
+        input_fn=input_fn, print_fn=print_fn, progress_fn=progress_fn, window_start=args.gui,
+        window_checks=getattr(args, "window_checks", None),
     )
-    print(f"Manifest geschrieben nach: {manifest_path} ({len(manifest.entries)} Eintraege)")
+    print_fn(f"Manifest geschrieben nach: {manifest_path} ({len(manifest.entries)} Eintraege)")
     return 0
 
 

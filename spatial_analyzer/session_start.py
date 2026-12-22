@@ -25,6 +25,10 @@ LABELS = {
 }
 
 
+def default_folder() -> Path:
+    return Path.home() / "Documents" / "Spatial-Kampagnen" / "Messwege"
+
+
 def cache_path(folder: Path, route: str) -> Path:
     return folder / (sha256(route.encode()).hexdigest() + ".json")
 
@@ -114,6 +118,25 @@ def sweep_points(block: int | None) -> dict[str, Pruefpunkt]:
     }
 
 
+def profile_points(block: int | None) -> dict[str, Pruefpunkt]:
+    """Die Zeilen der Vorbereitung und der Start prüfen dieselben Werte."""
+    return {
+        "sample_rate": Pruefpunkt(
+            "Abtastrate", "sample_rate", lambda v: v == {"value": 48000, "unit": "Hz"},
+            "REW > Einstellungen > Soundkarte: 48 kHz wählen.",
+        ),
+        **sweep_points(block),
+        "timing_reference": Pruefpunkt(
+            "Zeitbezug", "timing_reference", lambda v: v == "Acoustic",
+            "REW > Messen: akustische Timing-Referenz wählen.",
+        ),
+        "java_ref": Pruefpunkt(
+            "Referenzkanal", "java_ref", lambda v: v == {"channel": "L"},
+            "REW > Messen: Referenz links wählen.",
+        ),
+    }
+
+
 def _level(chain: dict) -> float:
     raw = chain.get("level")
     level = raw.get("value") if isinstance(raw, dict) else None
@@ -167,15 +190,7 @@ def _snapshot(chain: dict, block: int | None, mic: dict) -> dict:
     if not isinstance(output_channel, str) or not output_channel.strip():
         raise ValueError("REW > Messen: Ausgangskanal prüfen.")
     sweep = field("sweep")
-    points = [
-        Pruefpunkt("Abtastrate", "sample_rate", lambda v: v == {"value": 48000, "unit": "Hz"},
-                   "REW > Einstellungen > Soundkarte: 48 kHz wählen."),
-        *sweep_points(block).values(),
-        Pruefpunkt("Zeitbezug", "timing_reference", lambda v: v == "Acoustic",
-                   "REW > Messen: akustische Timing-Referenz wählen."),
-        Pruefpunkt("Referenzkanal", "java_ref", lambda v: v == {"channel": "L"},
-                   "REW > Messen: Referenz links wählen."),
-    ]
+    points = profile_points(block).values()
     failures = [p.anweisung for p in points if p.auswerten(field(p.pfad)).status == "offen"]
     if failures:
         raise ValueError(" ".join(failures))
@@ -196,22 +211,7 @@ def _snapshot(chain: dict, block: int | None, mic: dict) -> dict:
                 rate=48000, length=sweep["length"], timing="Acoustic L")
 
 
-def check(chain: dict | None, *, route: str, block: int | None, mic: dict,
-          folder: Path, before: dict | None, ask: Callable[[str], str],
-          show: Callable[[str], None], needed: int, reset: bool = False) -> dict:
-    driver = (chain or {}).get("driver")
-    if not isinstance(driver, dict) or "driver" in ((chain or {}).get("nicht_abrufbar") or []):
-        raise ValueError("REW-Treiber nicht lesbar. Einstellungen > Soundkarte prüfen.")
-    if driver.get("driver") == "ASIO":
-        if before and before.get("rew"):
-            raise ValueError("Treiber seit Beginn geändert. Messkette wiederherstellen.")
-        show(f"ASIO: Startprüfung nicht live geprüft. Messkette, Pegel und {needed} freie REW-Plätze prüfen.")
-        return {"status": "nicht geprüft", "route": route, "driver": "ASIO"}
-    if driver.get("driver") != "Java" or chain is None:
-        raise ValueError("Unbekannter REW-Treiber. Einstellungen > Soundkarte prüfen.")
-    capacity = _capacity(chain, needed)
-    current = _snapshot(chain, block, mic)
-    path = cache_path(folder, route)
+def previous_check(path: Path, route: str, before: dict | None, reset: bool) -> dict | None:
     old = before if before and before.get("status") != "nicht geprüft" else None
     if old is None and path.exists() and not reset:
         old = json.loads(path.read_text(encoding="utf8"))
@@ -220,6 +220,35 @@ def check(chain: dict | None, *, route: str, block: int | None, mic: dict,
                             or not isinstance(old.get("plan"), list) or len(old["plan"]) != 2
                             or not isinstance(old.get("windows"), dict)):
         raise ValueError("Ungültige Vorbelegung. Neue Reihe mit --kette-neu bestätigen.")
+    return old
+
+
+def read_driver(chain: dict | None) -> str:
+    driver = (chain or {}).get("driver")
+    if not isinstance(driver, dict) or "driver" in ((chain or {}).get("nicht_abrufbar") or []):
+        raise ValueError("REW-Treiber nicht lesbar. Einstellungen > Soundkarte prüfen.")
+    return driver.get("driver", "")
+
+
+def last_report(checks: list[dict]) -> dict | None:
+    return next((v for v in reversed(checks) if v["status"] != "offen"), None)
+
+
+def check(chain: dict | None, *, route: str, block: int | None, mic: dict,
+          folder: Path, before: dict | None, ask: Callable[[str], str],
+          show: Callable[[str], None], needed: int, reset: bool = False) -> dict:
+    driver = read_driver(chain)
+    if driver == "ASIO":
+        if before and before.get("rew"):
+            raise ValueError("Treiber seit Beginn geändert. Messkette wiederherstellen.")
+        show(f"ASIO: Startprüfung nicht live geprüft. Messkette, Pegel und {needed} freie REW-Plätze prüfen.")
+        return {"status": "nicht geprüft", "route": route, "driver": "ASIO"}
+    if driver != "Java" or chain is None:
+        raise ValueError("Unbekannter REW-Treiber. Einstellungen > Soundkarte prüfen.")
+    capacity = _capacity(chain, needed)
+    current = _snapshot(chain, block, mic)
+    path = cache_path(folder, route)
+    old = previous_check(path, route, before, reset)
     if before and before.get("driver") == "ASIO":
         raise ValueError("Treiber seit Beginn geändert. Messkette wiederherstellen.")
     saved = (old or {}).get("rew", {})

@@ -402,6 +402,169 @@ def test_session_pauses_then_rechecks(tmp_path, chain, options):
     assert gs.load_manifest(path).start_checks[-1]["status"] == "offen"
 
 
+@pytest.fixture
+def calibrated(chain, tmp_path):
+    # Gezielte Variation der Aufnahme wie in test_mic_calibration.
+    path = tmp_path / "7029991_90deg.txt"
+    path.write_text('"Sens Factor =0dB, SERNO: 7029991"\n', encoding="ascii")
+    chain["input_cal"]["calDataAllInputs"]["calFilePath"] = str(path)
+    return path
+
+
+def test_display_is_read_only_and_requires_actual_calibration(chain, tmp_path, monkeypatch):
+    from spatial_analyzer import session_preparation as prep
+    monkeypatch.setattr(start, "windows_levels", lambda _: {})
+    opts = dict(block=1, needed=3, folder=tmp_path / "empty")
+    absent = prep.compare(chain, **opts)
+    assert not absent.ready and "Mikrofondatei" in absent.problem
+    path = tmp_path / "7029991_90deg.txt"
+    chain["input_cal"]["calDataAllInputs"]["calFilePath"] = str(path)
+    assert not prep.compare(chain, **opts).ready
+    path.write_text("test", encoding="ascii")
+    preview = prep.compare(chain, **opts)
+    assert preview.ready and preview.values["file"].status == "pending"
+    assert preview.values["protection"].status == "pending"
+    assert preview.values["input"].status == "unknown"
+    assert not opts["folder"].exists()
+    path.unlink()
+    assert not prep.compare(chain, **opts).ready
+
+
+@pytest.mark.parametrize("field", ["driver", "input_cal", "java_mapping", "sample_rate", "sweep",
+                                  "timing_reference", "measure_protection", "level", "stock_count"])
+def test_display_rejects_unavailable_even_if_value_present(chain, calibrated, field, tmp_path, monkeypatch):
+    from spatial_analyzer import session_preparation as prep
+    monkeypatch.setattr(start, "windows_levels", lambda _: {})
+    chain["nicht_abrufbar"] = [field]
+    assert not prep.compare(chain, block=1, needed=1, folder=tmp_path).ready
+
+
+def test_preview_and_last_read_follow_confirmation(chain, calibrated, monkeypatch):
+    from spatial_analyzer import session_preparation as prep, mic_calibration as mic
+    monkeypatch.setattr(start, "windows_levels", lambda _: {"input": 52, "output": 41})
+    record = mic.confirm(chain, None, calibrated.parent / "newmic", lambda _: "JA", print, 90)
+    replies = iter(["85 100", "JA"])
+    opts = dict(block=1, needed=2, folder=calibrated.parent / "routes")
+    saved = start.check(chain, **opts, route="USB", mic=record, before=None,
+                        ask=lambda _: next(replies), show=lambda _: None)
+    opts["before"] = saved
+    shown = prep.compare(chain, **opts)
+    assert shown.ready and all(shown.values[k].status == "ok" for k in ("chain", "file", "protection", "capacity"))
+    prep.verify(chain, saved, 1, 2)
+    monkeypatch.setattr(start, "windows_levels", lambda _: {"input": 65})
+    shown = prep.compare(chain, **opts)
+    assert shown.ready and shown.values["input"].status == "warning"
+    assert shown.values["output"].status == "unknown"
+    assert not prep.compare(chain, **{**opts, "block": 2}).ready
+    chain["measure_protection"]["clippingAbort"] = False
+    assert not prep.compare(chain, **opts).ready
+    with pytest.raises(ValueError):
+        prep.verify(chain, saved, 1, 2)
+    chain["measure_protection"]["clippingAbort"] = True
+    calibrated.write_text("changed", encoding="ascii")
+    shown = prep.compare(chain, **opts)
+    assert not shown.ready and shown.values["file"].status == "error"
+    with pytest.raises(ValueError, match="geändert"):
+        prep.verify(chain, saved, 1, 2)
+
+
+def test_final_read_in_session_prevents_drift_before_prompt(chain, calibrated, tmp_path, monkeypatch):
+    from copy import deepcopy
+    monkeypatch.setattr(start, "windows_levels", lambda _: {})
+    path = tmp_path / "m.json"
+    client = _scripted_client([[]])
+    changed = deepcopy(chain)
+    changed["measure_protection"]["clippingAbort"] = False
+    reads = iter([chain, changed])
+    client.get_chain_settings = lambda: next(reads)
+    events = []
+    _run(gs.PROFILES["wohnzimmer"], client, path, tmp_path, ["JA", "85 100", "JA"],
+         block=1, mic_cache=tmp_path / "mic", mic_angle=90, start_cache=tmp_path / "routes", window_start=True,
+         progress_fn=lambda kind, data: events.append(kind))
+    report = gs.load_manifest(path)
+    assert "paused" in events and "startup" not in events and not report.entries
+    assert report.start_checks[-1]["status"] == "offen"
+    assert "Clipping" in report.start_checks[-1]["grund"]
+
+
+def test_window_start_preserves_checks_across_pause_and_stops_on_changed_volume(chain, calibrated, tmp_path, monkeypatch):
+    from spatial_analyzer import session_preparation as prep
+    monkeypatch.setattr(start, "windows_levels", lambda _: {})
+    path = tmp_path / "block.json"
+    folder = tmp_path / "routes"
+    comparison = prep.compare(chain, block=1, needed=10, folder=folder)
+    checks = dict(signature=comparison.signature, manual={"volume": 37, "temperature": 22.1},
+                  test={"peak_times_s": [0,0,0], "signal_to_noise_db": [40,45,41]})
+    client = _scripted_client([[]])
+    client.get_chain_settings = lambda: chain
+    kwargs = dict(block=1, mic_cache=tmp_path / "mic", mic_angle=90, start_cache=folder,
+                  window_start=True, window_checks=checks, progress_fn=lambda *a: None,
+                  ask_device_settings=True)
+    profile = gs.PROFILES["wohnzimmer"]
+    device = [""] * (1 + len(set(profile.settings_fields) - set(gs._KEF_SUB)))
+    _run(profile, client, path, tmp_path, [*device, "JA", "85 100", "JA", "q"], **kwargs)
+    first = gs.load_manifest(path)
+    assert first.start_checks[-1]["selbstpruefung"] == checks["manual"]
+    assert first.start_checks[-1]["testmessung"] == checks["test"]
+    device[1] = "38"
+    _run(profile, client, path, tmp_path, device, resume=first, **kwargs)
+    resumed = gs.load_manifest(path)
+    assert resumed.start_checks[-1]["status"] == "offen" and not resumed.entries
+    assert "Lautstärke" in resumed.start_checks[-1]["grund"]
+    assert resumed.start_checks[0] == first.start_checks[0]
+
+
+def test_setup_reads_only_recorded_gets(answers, monkeypatch, tmp_path):
+    from urllib.parse import urlsplit
+    from spatial_analyzer import session_preparation as prep, rew_client, rew_sperre
+    from requests import Session
+
+    monkeypatch.setattr(rew_sperre, "_pfad", lambda: tmp_path / "lock")
+    calls = []
+
+    def request(self, method, url, **kwargs):
+        parsed = urlsplit(url)
+        assert method == "GET" and not parsed.query
+        if parsed.port != 4735 or parsed.path not in answers:
+            raise gs.RewApiError("Nicht in der Aufnahme")
+        calls.append(parsed.path)
+        data = answers[parsed.path]
+        return SimpleNamespace(status_code=200, text=json.dumps(data), json=lambda: data)
+
+    monkeypatch.setattr(Session, "request", request)
+    for url in (None, rew_client.DEFAULT_BASE_URL):
+        result = prep.read(url, block=1, needed=5, folder=tmp_path)
+        assert not result.ready and result.port == "4735"
+        assert result.values["sweep"].status == "error"
+        assert result.values["capacity"].actual == "100"
+    assert calls.count("/measurements") == 2
+    assert not start.cache_path(tmp_path, "USB").exists()
+
+
+@pytest.mark.parametrize("length,status", [("256k", "error"), (None, "unknown"), ("512k", "ok")])
+@pytest.mark.parametrize("block", [1, 2, 3, 4])
+def test_setup_length_and_band_are_independent(chain, calibrated, block, length, status, tmp_path, monkeypatch):
+    from spatial_analyzer import session_preparation as prep
+
+    monkeypatch.setattr(start, "windows_levels", lambda _: {})
+    opts = dict(block=block, needed=1, folder=tmp_path)
+    low, high = (20, 20000) if block in (1, 4) else (15, 2000)
+    chain["sweep"].update(startFrequency=low, endFrequency=high, length=length)
+    result = prep.compare(chain, **opts)
+    assert result.values["sweep_length"] == prep.Value(length or "", status)
+    assert result.values["sweep"] == prep.Value(f"{low}–{high} Hz", "ok")
+    assert result.ready == (length == "512k")
+    chain["sweep"].update(startFrequency=0, length="512k")
+    result = prep.compare(chain, **opts)
+    assert result.values["sweep_length"].status == "ok"
+    assert not result.ready and result.values["sweep"].status == "error"
+    chain["nicht_abrufbar"] = ["sweep"]
+    result = prep.compare(chain, **opts)
+    assert not result.ready
+    for name in ("sweep", "sweep_length"):
+        assert result.values[name] == prep.Value("", "unknown")
+
+
 def _abweichung(chain, fault):
     if fault in ("splLimitAbort", "clippingAbort"):
         chain["measure_protection"][fault] = False
