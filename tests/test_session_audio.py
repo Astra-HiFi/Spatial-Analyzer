@@ -58,6 +58,62 @@ def setup_audio(tmp_path, monkeypatch, *daten):
                                sweepbereich=(20, 20000))
 
 
+class _RauschenAkzeptiert(AssertionError):
+    """Nur die Fehlannahme der Referenzgruppe ist für K-D2 als xfail bekannt."""
+
+
+@pytest.fixture
+def pruefsweep_512k(tmp_path):
+    # Portabler Gegenfall, kein Nachbau des REW-Exports aus K-D1.
+    from scipy.signal import chirp
+
+    signal = np.zeros(524288)
+    aktiv = signal[4800:-2400]
+    aktiv[:] = chirp(np.arange(len(aktiv)) / FS, 20, len(aktiv) / FS, 20000,
+                     method="logarithmic", phi=-90)
+    wav = tmp_path / "512k.wav"
+    sf.write(wav, signal, FS, subtype="FLOAT")
+    return wav
+
+
+@pytest.mark.parametrize("mit_sweep", [
+    pytest.param(True, id="kontrolle"),
+    pytest.param(False, id="nur-rauschen", marks=pytest.mark.xfail(
+        strict=True, raises=_RauschenAkzeptiert,
+        reason="#147 K-D2: Seed 304 ohne Sweep genügt der Startkorrelation",
+    )),
+])
+def test_referenzgruppe_seed_304(tmp_path, monkeypatch, pruefsweep_512k, mit_sweep):
+    signal, rate = sf.read(pruefsweep_512k)
+    assert rate == FS and signal.shape == (524288,)
+    monkeypatch.setattr(sa, "sweep_liste", lambda: tmp_path / "fehlt.json")
+    monkeypatch.setattr(sa.time, "sleep", lambda _: None)
+
+    def pcm(seed, sweep=True):
+        x = np.random.default_rng(seed).normal(0, 1e-4, len(signal) + 4 * FS).astype(np.float32)
+        if sweep:
+            x[2 * FS:2 * FS + len(signal)] += 0.2 * signal
+        return x
+
+    erste = pcm(304, mit_sweep)
+    quelle = Reihe(pcm(42, False)[:10 * FS], erste, pcm(31), pcm(32))
+    audio = sa.AudioBeobachtung(tmp_path / "m.json", pruefsweep_512k, 2, quelle=lambda: quelle,
+                                sweepbereich=(20, 20000))
+    try:
+        nur_pcm(audio, lambda _: "ja", print)
+    except ValueError as exc:
+        if mit_sweep or not str(exc).startswith("P01_L_1: Sweep nicht sicher"):
+            raise
+    wav, rate = sa.lies_wav24(audio.ordner / "P01_L_1.wav")
+    assert rate == FS
+    np.testing.assert_allclose(wav, erste, atol=2**-23, rtol=0)
+    meta = json.loads((audio.ordner / "referenzen.json").read_bytes())
+    if not mit_sweep and meta["gueltig"] is True:
+        raise _RauschenAkzeptiert("Erste Referenz enthält nur Rauschen")
+    assert meta["gueltig"] is mit_sweep
+    assert (audio.live is not None) is mit_sweep
+
+
 def test_audio_uebernimmt_nur_bestaetigten_versuch(tmp_path, monkeypatch):
     ruhe = np.random.default_rng(42).normal(0, 0.001, 10 * FS)
     audio = setup_audio(tmp_path, monkeypatch, ruhe, *REFS, aufnahme(21), aufnahme(20))

@@ -305,6 +305,16 @@ bleiben wirksam. Die folgenden Schritte gelten für geführte Blöcke mit Audiob
    ersten regulären Sweep erfolgt erneut. Bei Abbruch oder Fehler in der Referenzreihe bleiben die
    Aufnahmen erhalten, die Gruppe bleibt ungültig (`gueltig: false`) und O1 bleibt aus. Ursache
    klären und bei Fortsetzung alle drei Referenzen in einer neuen Gruppe aufnehmen.
+
+   **Vor dem ersten Plansweep jedes Blocks und nach jeder neuen Referenzreihe** prüft Astra
+   die drei WAVs der aktuellen Gruppe einzeln und unabhängig von O1 auf den erwarteten Sweep.
+   `gueltig: true` dokumentiert den Abschluss der technischen Prüfungen. Es belegt keinen
+   Sweep im Mitschnitt. Reines Rauschen kann die Startkorrelation erfüllen (#147, Seed 304,
+   K-D2). Klaus wartet vor dem manuellen Start in REW auf das Ergebnis, auch wenn Spatial
+   bereits „Mitschnitt läuft“ anzeigt. Fehlt ein Sweep oder bleibt der Inhalt unklar, pausieren,
+   die Gruppe erhalten und mit Klaus nach Klärung alle drei Referenzen wiederholen.
+   Dafür die Originale `P01_L_1.wav` bis `P01_L_3.wav` neben `referenzen.json` prüfen.
+   Der WAV-Auftrag für die Messposition enthält diese Dateien nicht.
 3. Beim Messplan erst nach „Mitschnitt läuft“ messen. Jeder Versuch hat einen eigenen Empfänger und eine
    eigene WAV mit JSON-Protokoll unter `<Manifeststamm>_audio/<Gruppe>/`. O1 prüft die Live-Stücke.
    Nur übernommene Versuche erhalten einen optionalen Eintrag `entries[].audio` im V2-Manifest.
