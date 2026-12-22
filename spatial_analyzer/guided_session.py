@@ -93,7 +93,7 @@ from uuid import uuid4
 import numpy as np
 
 from spatial_analyzer.session_audio import (
-    AudioBeobachtung, astra_offen, o1_abschliessen, pruefe_auftraege, pruefe_eintrag,
+    REFERENZEN, AudioBeobachtung, Referenz, astra_offen, o1_abschliessen, pruefe_auftraege, pruefe_eintrag,
 )
 from spatial_analyzer.sweep_plan import SWEEP_TEST as _SWEEP_TEST
 from spatial_analyzer.sweep_plan import WOHNZIMMER_SWEEP_LAENGE
@@ -2687,14 +2687,18 @@ def _message_key(kind: str, item: dict[str, Any]) -> str:
     return json.dumps([kind, item.get("time"), item.get("title"), item.get("message")], ensure_ascii=False)
 
 
-def read_rew_message_keys(client: Any) -> set[str]:
+def read_rew_message_keys(client: Any, *, strict: bool = False) -> set[str]:
     """Bereits vorhandene REW-Meldungen (Ausgangsstand vor dem ersten Sweep)."""
     getter = getattr(client, "get_rew_messages", None)
     if not callable(getter):
+        if strict:
+            raise RewApiError("REW-Meldungen nicht abrufbar.")
         return set()
     try:
         messages: Any = getter()
     except (RewApiError, OSError, ValueError):
+        if strict:
+            raise
         return set()
     return {_message_key(kind, item) for kind, items in messages.items() for item in items}
 
@@ -3170,6 +3174,118 @@ def _has_pending_audio(manifest: SessionManifest) -> bool:
     return any(e.audio is not None and astra_offen(e.audio) for e in manifest.entries)
 
 
+def _reference_ids(client: Any) -> set[str]:
+    if isinstance(client, ReadOnlyRewClient):
+        return client.measurement_ids()  # Anders als list_measurements auch bei unlesbaren IDs strikt.
+    rows = client.list_measurements()
+    ids = {m.uuid for m in rows}
+    if len(ids) != len(rows) or not all(ids):
+        raise RewApiError("REW-Bestand nicht eindeutig.")
+    return ids
+
+
+def _prepare_references(
+    audio: AudioBeobachtung, client: Any, manifest: SessionManifest, path: str | Path,
+    profile: SessionProfile, plan: list[SessionStep], needed: int, known: set[str], resume: bool,
+    ask: Callable[[str], str], show: Callable[[str], None], mic_cache: Path | None,
+    mic_angle: int | None, mic_reset: bool, start_cache: Path | None, start_reset: bool,
+    progress: Callable[[str, Any], None] | None, window_start: bool, window_checks: dict | None,
+) -> list[RewMeasurementMeta] | None:
+    """Drei eigene Referenzen vor dem Plan. Nie Notes schreiben oder Planeinträge erzeugen."""
+    from .session_preparation import verify
+
+    step = next((s for s in plan if s.position_id == "P01" and s.channel == "L"), None)
+    remaining = needed + len(REFERENZEN)
+    previous: set[str] = set()
+    final_stock: list[RewMeasurementMeta] | None = None
+    messages: set[str] = set()
+
+    def start() -> None:
+        if step is None or manifest.block is None or start_cache is None:
+            raise ValueError("Für Referenzen sind ein Wohnzimmerblock und die Startprüfung erforderlich.")
+        if manifest.mic_calibration is None and any(e.status == "completed" for e in manifest.entries):
+            raise ValueError("Keine nachträgliche Mikrofonbestätigung für frühere Messungen.")
+        stock = _resume_stock(client, manifest, path, ask, show) if resume else client.list_measurements()
+        previous.update(m.uuid for m in stock)
+        known.update(previous)
+        messages.update(read_rew_message_keys(client, strict=True))
+        chain = read_rew_chain(client, show, start=True)
+        _check_before_sweep(manifest, path, profile, chain, ask, show, False, False,
+                            mic_cache, mic_angle, mic_reset, start_cache, start_reset, remaining)
+        if manifest.start_checks[-1]["status"] != "bestätigt" or not (manifest.mic_calibration or {}).get("file"):
+            raise ValueError("Referenzen erfordern einen bestätigten Start mit Mikrofonkalibrierung.")
+        if progress:
+            _start_progress(client, manifest, remaining, chain, show, progress, window_start, window_checks)
+            manifest.write(path)
+
+    def check(chain: dict | None, free: int) -> None:
+        if step is None or manifest.block is None:
+            raise ValueError("P01 links fehlt im Block.")
+        _check_before_sweep(manifest, path, profile, chain, ask, show, False, True,
+                            mic_cache, mic_angle, False, None, False, free)
+        problem, channel = _step_channel(manifest, chain, step)
+        if problem or channel is None:
+            raise ValueError(problem or "Referenzkanal nicht bestätigt.")
+        verify(chain, manifest.start_checks[-1], manifest.block, free, window_checks)
+        if read_rew_message_keys(client, strict=True) - messages:
+            raise ValueError("Neue REW-Warnung oder Fehlermeldung. In REW prüfen.")
+
+    def measure(ref: Referenz) -> None:
+        nonlocal remaining, previous, final_stock
+        before = read_rew_chain(client, show, start=True)
+        check(before, remaining)
+        # Alles bis zur Aufforderung ist Altbestand, auch ein Sweep aus der Einstellphase.
+        baseline = _reference_ids(client)
+        if not previous <= baseline:
+            raise ValueError("REW-Bestand vor der Referenz unvollständig.")
+        if before is None or before.get("stock_count") != len(baseline):
+            raise ValueError("REW-Bestand seit der Platzprüfung geändert.")
+        known.update(baseline)
+        ask(f"{ref.name} jetzt einmal manuell in REW messen, nach Sweep-Ende Enter, q pausiert > ")
+        after = read_rew_chain(client, show, start=True)
+        current = _reference_ids(client)
+        added = current - baseline
+        if not baseline <= current or len(added) != 1 or added & known:
+            raise ValueError(f"{ref.name}: genau eine neue REW-UUID bei unverändertem Altbestand erforderlich.")
+        ref.uuid = next(iter(added))
+        remaining -= 1
+        check(after, remaining)
+        if after is None or after.get("stock_count") != len(current):
+            raise ValueError("REW-Bestand während der Nachprüfung geändert.")
+        if chain_changes(before, after):
+            raise ValueError(f"{ref.name}: Messkette während der Referenz geändert.")
+        previous = current
+        known.update(current)
+        if remaining == needed:
+            rows: list[RewMeasurementMeta] = client.list_measurements()
+            if len(rows) != len(current) or {m.uuid for m in rows} != current:
+                raise ValueError("REW-Bestand nach den Referenzen geändert.")
+            final_stock = rows
+
+    try:
+        audio.vorbereiten(ask, show, start, measure)
+        return final_stock
+    except SessionInterrupted:
+        raise
+    except Exception as exc:
+        show(f"Audiovorbereitung fehlgeschlagen: {exc}")
+        raise SessionInterrupted from exc
+
+
+def _plan_stock(client: Any, manifest: SessionManifest, path: str | Path, resume: bool, strict: bool,
+                ask: Callable[[str], str], show: Callable[[str], None]) -> list[RewMeasurementMeta]:
+    try:
+        if resume:
+            return _resume_stock(client, manifest, path, ask, show)
+        return client.list_measurements()
+    except RewApiError as exc:
+        show(f"WARNUNG: REW-API nicht erreichbar ({exc}) - IDs werden nicht automatisch erkannt.")
+        if resume or strict:
+            show("Messungen nicht sicher abgrenzbar. Pause.")
+            raise SessionInterrupted from exc
+        return []
+
+
 def _record_attempt(
     audio: AudioBeobachtung, name: str, input_fn: Callable[[str], str], print_fn: Callable[[str], None],
 ) -> tuple[UserAction, dict[str, Any]]:
@@ -3486,35 +3602,27 @@ def run_guided_session(
                     raise SessionInterrupted from exc
                 manifest.write(manifest_path)
 
-        if audio is not None:
-            # Offene Aufträge vor dem Umstellen auf P01 klären. Referenzmessungen
-            # müssen schon in der regulären UUID-Ausgangsliste enthalten sein.
-            audio_abschluss()
-            if any((s.position_id, s.channel, s.aba_state) not in completed_keys for s in plan):
-                try:
-                    audio.vorbereiten(input_fn, print_fn)
-                except SessionInterrupted:
-                    raise
-                except Exception as exc:
-                    print_fn(f"Audiovorbereitung fehlgeschlagen: {exc}")
-                    raise SessionInterrupted from exc
-
         # Bereits aus dem Manifest bekannte UUIDs zusaetzlich zur frischen
         # REW-Abfrage beruecksichtigen (robust, falls eine fruehere Messung aus
         # der REW-Liste verschwunden sein sollte - sie bleibt dann trotzdem als
         # "bekannt" markiert und wird nicht faelschlich erneut als "neu" erkannt).
         known_uuids: set[str] = {e.uuid for e in manifest.entries if e.uuid}
-        stock: list[RewMeasurementMeta] = []
-        if not dry_run:
-            try:
-                stock = (_resume_stock(client, manifest, manifest_path, input_fn, print_fn)
-                         if resume_manifest is not None else client.list_measurements())
-                known_uuids |= {m.uuid for m in stock}
-            except RewApiError as exc:
-                print_fn(f"WARNUNG: REW-API nicht erreichbar ({exc}) - IDs werden nicht automatisch erkannt.")
-                if audio is not None or resume_manifest is not None or check_start:
-                    print_fn("Messungen nicht sicher abgrenzbar. Pause.")
-                    raise SessionInterrupted from exc
+        audio_abschluss()  # Offene Aufträge vor dem Umstellen auf P01 klären.
+        stock = None
+        if audio is not None and needed:
+            stock = _prepare_references(
+                audio, client, manifest, manifest_path, profile, plan, needed, known_uuids,
+                resume_manifest is not None, input_fn, print_fn, mic_cache, mic_angle, mic_reset,
+                start_cache, start_reset, progress_fn, window_start, window_checks,
+            )
+            # Die reguläre Startkontrolle muss mit dem bestätigten Stand vergleichen.
+            start_reset = mic_reset = False
+        # Auch nach einer Wiederholung darf eine zwischenzeitlich fehlende Referenz nie als neu zählen.
+        reference_stock = known_uuids.copy() if stock is not None else set()
+        if stock is None:
+            stock = [] if dry_run else _plan_stock(client, manifest, manifest_path, resume_manifest is not None,
+                                                   check_start or audio is not None, input_fn, print_fn)
+        known_uuids.update(m.uuid for m in stock)
         # Ausgangsstand der REW-Meldungen: nur danach neu auftretende werden gemeldet.
         seen_messages: set[str] | None = None if dry_run else read_rew_message_keys(client)
         choose_fn = None if dry_run else make_rew_selection_chooser(client, input_fn, print_fn)
@@ -3685,7 +3793,7 @@ def run_guided_session(
                 # action == CONFIRM
                 id_result, qc_findings, qc_data, known_uuids = _detect_and_qc(
                     client=client,
-                    known_uuids=known_uuids,
+                    known_uuids=known_uuids | reference_stock,
                     qc_thresholds=qc_thresholds,
                     dry_run=dry_run,
                     print_fn=print_fn,

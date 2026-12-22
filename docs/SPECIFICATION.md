@@ -288,11 +288,23 @@ bleiben wirksam. Die folgenden Schritte gelten für geführte Blöcke mit Audiob
    der Nachweise, bleibt `sweepbereich_hz` am Versuch leer (`null`). Auch bei belegten 15–2000 Hz
    enthält sich O1.
 
-   **Vor der Aufnahme** den Eingangsnamen prüfen. Erst nach geprüftem Pegelplan, SPL- und
-   Clipping-Abbruch mit `ja` bestätigen. Mindestens 10 s Ruhe aufnehmen, dann am P01 drei Referenzmessungen
-   links manuell starten. Jeweils auf die Aufforderung warten und erst nach dem Sweep Enter drücken.
-   Die Referenzen liegen vor dem anfänglichen Abruf der REW-Messungsliste. Bei fehlender Referenz,
-   unzureichendem Vor- oder Nachlauf oder fehlendem Ausgangsstand pausiert die Sitzung.
+   **Vor der Aufnahme** offene WAV-Aufträge abschließen. Auch beim Fortsetzen den REW-Bestand,
+   freie Plätze für den restlichen Plan plus drei Referenzen, Mikrofon und Kalibrierdatei prüfen.
+   Die Audiobeobachtung braucht eine bestätigte Java-Messkette. Eingangsnamen, Pegelplan, SPL- und
+   Clipping-Abbruch prüfen. Erst dann mit `ja` bestätigen und mindestens 10 s Ruhe aufnehmen.
+
+   Am P01 drei Referenzen links messen. Jeweils auf die einzelne Aufforderung warten, genau eine
+   Messung manuell in REW starten und erst nach Sweep-Ende Enter drücken. Vor und nach jeder
+   Referenz gelten die Prüfungen für P01 links im jeweiligen Block mit akustischer Timing-Referenz
+   links, 512k, Blockband und bestätigtem Pegel und Schutz. Zwischen den beiden Bestandsabfragen
+   muss genau eine neue UUID hinzukommen und der bisherige Bestand erhalten bleiben.
+
+   `referenzen.json` hält die Rolle `Referenz` und die ermittelte UUID je Versuch fest. Die UUID
+   gilt nur in dieser REW-Sitzung. Die Referenzen gehören zum Ausgangsbestand des Messplans.
+   Sie erhalten keine Planeinträge und gehen nicht in den Import ein. Die Startkontrolle vor dem
+   ersten regulären Sweep erfolgt erneut. Bei Abbruch oder Fehler in der Referenzreihe bleiben die
+   Aufnahmen erhalten, die Gruppe bleibt ungültig (`gueltig: false`) und O1 bleibt aus. Ursache
+   klären und bei Fortsetzung alle drei Referenzen in einer neuen Gruppe aufnehmen.
 3. Beim Messplan erst nach „Mitschnitt läuft“ messen. Jeder Versuch hat einen eigenen Empfänger und eine
    eigene WAV mit JSON-Protokoll unter `<Manifeststamm>_audio/<Gruppe>/`. O1 prüft die Live-Stücke.
    Nur übernommene Versuche erhalten einen optionalen Eintrag `entries[].audio` im V2-Manifest.

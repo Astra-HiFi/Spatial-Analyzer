@@ -10,7 +10,7 @@ import math
 import re
 import time
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -204,6 +204,16 @@ def o1_abschliessen(daten: dict[str, Any], block: int | None,
     melden(f"O1 (Beobachtung) {u['urteil']} {arten} {u['bemerkung']}")
 
 
+REFERENZEN = ("P01_L_1", "P01_L_2", "P01_L_3")
+
+
+@dataclass
+class Referenz:
+    name: str
+    rolle: str = "Referenz"
+    uuid: str | None = None
+
+
 class AudioBeobachtung:
     """Eine neue Aufnahmegruppe pro Start. Nur übernommene Versuche gehen an Astra."""
 
@@ -219,11 +229,36 @@ class AudioBeobachtung:
         self.quelle = quelle or (lambda: SounddeviceQuelle(geraet))
         self.live: O1Live | None = None
 
-    def vorbereiten(self, fragen: Callable[[str], str], melden: Callable[[str], None]) -> None:
-        import soundfile as sf
-
+    def vorbereiten(self, fragen: Callable[[str], str], melden: Callable[[str], None],
+                    start: Callable[[], None], messen: Callable[[Referenz], None]) -> None:
+        """Die Sitzung prüft REW und fordert jeden Sweep an. Erst die vollständige Gruppe gilt."""
         self.live = None
         self.sweepbereich = None
+        self.ordner.mkdir(parents=True, exist_ok=False)
+        referenzen = [Referenz(name) for name in REFERENZEN]
+        meta: dict[str, Any] = {"modus": "beobachten"}
+
+        def speichern(gueltig: bool) -> None:
+            meta["gueltig"] = gueltig
+            meta["referenzen"] = [dict(asdict(r), gueltig=gueltig) for r in referenzen]
+            atomic_write_text(self.ordner / "referenzen.json", json.dumps(meta, indent=2))
+
+        speichern(False)
+        try:
+            start()
+            live = self._referenzen(fragen, melden, messen, referenzen, meta)
+            speichern(True)
+            self.live = live
+        finally:
+            if self.live is None:
+                self.sweepbereich = None
+                speichern(False)
+
+    def _referenzen(self, fragen: Callable[[str], str], melden: Callable[[str], None],
+                    messen: Callable[[Referenz], None], referenzen: list[Referenz],
+                    meta: dict[str, Any]) -> O1Live:
+        import soundfile as sf
+
         raw = self.sweep.read_bytes()
         signal, rate = sf.read(io.BytesIO(raw))
         if (rate != FS or signal.ndim != 1 or not signal.size or not np.isfinite(signal).all()
@@ -238,20 +273,25 @@ class AudioBeobachtung:
         else:
             melden(f"O1 ohne Stimme: Prüfsweep für diesen Block nicht belegt ({liste}). "
                    "Mitschnitte und WAV-Prüfung durch Astra bleiben aktiv.")
-        self.ordner.mkdir(parents=True, exist_ok=False)
         quelle = self.quelle()
+        meta.update(pruefsweep=self.sweep.name, sha256=digest, samples=len(signal),
+                    sollbereich_hz=self.sollbereich, sweep_datei_belegt=belegt,
+                    sweepbereich_hz=self.sweepbereich, geraet=quelle.name)
         melden(f"Audio nur beobachten. Eingang {quelle.name}. P01 links, identischer Sweep wie {self.sweep}.")
         if fragen("Pegelplan, SPL- und Clipping-Abbruch geprüft? Nur ja startet 10 s Ruheaufnahme > ").strip().lower() != "ja":
             raise ValueError("Pegelplan und Schutz nicht bestätigt")
         refs = []
         ruhe = np.empty(0)
-        for name in ("Ruhe", "P01_L_1", "P01_L_2", "P01_L_3"):
+        for ref in (None, *referenzen):
+            name = ref.name if ref is not None else "Ruhe"
             with Mitschnitt(quelle, self.ordner, name) as m:
-                if name == "Ruhe":
+                if ref is None:
                     time.sleep(11.0)  # Reserve fuer Geraetestart; geprueft werden >= 10 s
                 else:
                     time.sleep(REF_VOR)
-                    fragen(f"{name} jetzt einmal manuell in REW messen, nach Sweep-Ende Enter, q pausiert > ")
+                    messen(ref)
+                    if not ref.uuid:
+                        raise ValueError(f"{name}: REW-Zuordnung fehlt")
                     time.sleep(REF_NACH)
             e = m.ergebnis
             if (e is None or e.ueberlauf_gesamt or not e.empfaenger_vollstaendig
@@ -270,14 +310,8 @@ class AudioBeobachtung:
                         or len(x) - start - len(signal) < REF_NACH * FS):
                     raise ValueError(f"{name}: Sweep nicht sicher oder Vor-/Nachlauf zu kurz")
                 refs.append(x)
-        self.live = O1Live(signal, ruhe, refs, sweepbereich=self.sweepbereich)
-        atomic_write_text(self.ordner / "referenzen.json", json.dumps({
-            "pruefsweep": self.sweep.name, "sha256": digest, "samples": len(signal),
-            "sollbereich_hz": self.sollbereich, "sweep_datei_belegt": belegt,
-            "sweepbereich_hz": self.sweepbereich,
-            "geraet": quelle.name, "modus": "beobachten",
-        }, indent=2))
         self.geraet = quelle.name
+        return O1Live(signal, ruhe, refs, sweepbereich=self.sweepbereich)
 
     def aufnehmen(self, aktion: Callable[[], Any], melden: Callable[[str], None]) -> tuple[Any, dict[str, Any]]:
         if self.live is None:

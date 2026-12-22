@@ -7,7 +7,7 @@ import pytest
 import soundfile as sf
 
 from spatial_analyzer import session_audio as sa
-from tests.test_session_audio import Reihe, setup_audio
+from tests.test_session_audio import Reihe, nur_pcm, setup_audio
 from tests.test_o1 import FS, REFS, aufnahme
 
 
@@ -52,7 +52,7 @@ def test_ohne_beleg_bleibt_wav_bei_astra(tmp_path, monkeypatch):
     ruhe = np.random.default_rng(4).normal(0, 0.001, 10 * FS)
     audio = setup_audio(tmp_path, monkeypatch, ruhe, *REFS, aufnahme(11))
     meldungen = []
-    audio.vorbereiten(lambda _: "ja", meldungen.append)
+    nur_pcm(audio, lambda _: "ja", meldungen.append)
     _, d = audio.aufnehmen(lambda: "ok", meldungen.append)
     assert d["o1"]["urteil"] == "nicht_beurteilbar" and d["sweepbereich_hz"] is None
     assert any("O1 ohne Stimme" in s for s in meldungen)
@@ -81,7 +81,7 @@ def test_aktuelle_datei_vor_jeder_vorbereitung(tmp_path, monkeypatch, tausch):
     audio = sa.AudioBeobachtung(tmp_path / "m.json", wav, 0, quelle=lambda: quelle, sweepbereich=(20, 20000))
     if tausch:
         sf.write(wav, 0.9 * sw, FS, subtype="FLOAT")
-    audio.vorbereiten(lambda _: "ja", print)
+    nur_pcm(audio, lambda _: "ja", print)
     meldungen = []
     _, d = audio.aufnehmen(lambda: "ok", meldungen.append)
     assert not any(s.startswith("O1 (Beobachtung)") for s in meldungen)

@@ -44,6 +44,11 @@ class Reihe:
         pass
 
 
+def nur_pcm(audio, fragen, melden):
+    """Reiner Aufnahmetest ohne Sitzung. Die Startprüfung wird separat im Kern getestet."""
+    audio.vorbereiten(fragen, melden, lambda: None, lambda ref: setattr(ref, "uuid", uuid4().hex))
+
+
 def setup_audio(tmp_path, monkeypatch, *daten):
     signal = tmp_path / "signal.wav"
     sf.write(signal, SW, FS, subtype="FLOAT")
@@ -62,7 +67,7 @@ def test_audio_uebernimmt_nur_bestaetigten_versuch(tmp_path, monkeypatch):
     monkeypatch.setattr(sa, "sweep_liste", lambda: liste)
     liste.write_text(json.dumps([{"bereich_hz": [20, 20000], "samples": len(SW),
                                   "sha256": hashlib.sha256(audio.sweep.read_bytes()).hexdigest()}]), encoding="utf-8")
-    audio.vorbereiten(lambda _: "ja", print)
+    nur_pcm(audio, lambda _: "ja", print)
     _, erst = audio.aufnehmen(lambda: gs.UserAction.REPEAT, print)
     aktion, d = audio.aufnehmen(lambda: gs.UserAction.CONFIRM, print)
     assert aktion == gs.UserAction.CONFIRM and d["o1"]["urteil"] == "sauber"
@@ -86,7 +91,7 @@ def test_referenzen_mit_zu_wenig_ruhe_oder_fehlendem_sweep(tmp_path, monkeypatch
     ruhe = np.full(10 * FS - int(kurz), 0.001)
     audio = setup_audio(tmp_path, monkeypatch, ruhe, REFS[0], np.zeros(8 * FS))
     with pytest.raises(ValueError, match="10 s Ruhe" if kurz else "P01_L_2"):
-        audio.vorbereiten(lambda _: "ja", print)
+        nur_pcm(audio, lambda _: "ja", print)
     assert audio.live is None
 
 
@@ -165,7 +170,7 @@ def test_audio_bereich_aus_plan_auch_beim_fortsetzen(tmp_path, monkeypatch, bloc
 def test_ohne_bestaetigten_schutz_keine_aufnahme(tmp_path, monkeypatch):
     audio = setup_audio(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="nicht bestätigt"):
-        audio.vorbereiten(lambda _: "", print)
+        nur_pcm(audio, lambda _: "", print)
     assert not list(audio.ordner.glob("*.wav"))
 
 
