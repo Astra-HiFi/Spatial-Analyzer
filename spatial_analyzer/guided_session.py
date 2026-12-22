@@ -2003,7 +2003,7 @@ class SessionManifestEntry:
 @dataclass
 class SessionManifest:
     profile: str
-    dry_run: bool
+    dry_run: bool | None  # Bei Altdateien kann die Angabe fehlen.
     created_at: str
     entries: list[SessionManifestEntry] = field(default_factory=list)
     # Fuer --resume: Modus/Bedingungen der Session, damit eine Fortsetzung
@@ -2454,7 +2454,7 @@ def load_manifest(path: str | Path) -> SessionManifest:
     ]
     return SessionManifest(
         profile=data["profile"],
-        dry_run=data.get("dry_run", False),
+        dry_run=data.get("dry_run"),
         created_at=data.get("created_at", _now_iso()),
         entries=entries,
         use_aba=data.get("use_aba", False),
@@ -3072,6 +3072,16 @@ def _sweep_changes(
     return changed_during, changed_blocks, role_error
 
 
+def check_resume_mode(manifest: SessionManifest, dry_run: bool) -> None:
+    """Nur einen eindeutig belegten, unveränderten Sitzungsmodus fortsetzen."""
+    if manifest.dry_run is None:
+        raise ValueError("Modus im alten Manifest fehlt. Trockenlauf oder echte Messung nicht feststellbar.")
+    if manifest.dry_run is not dry_run:
+        if manifest.dry_run:
+            raise ValueError("Trockenlauf nur mit --dry-run fortsetzen. Für echte Messungen separat starten.")
+        raise ValueError("Echte Sitzung nicht als Trockenlauf fortsetzen. Ohne --dry-run erneut öffnen.")
+
+
 def run_guided_session(
     profile: SessionProfile,
     *,
@@ -3133,6 +3143,8 @@ def run_guided_session(
     vorliegt) einmal per `input_fn` nach einer Notiz.
     `rew_writer` (z. B. `RewNotesWriter`): setzt Name und Notes jeder
     eindeutig erkannten Messung in REW; None = nicht schreiben."""
+    if resume_manifest is not None:
+        check_resume_mode(resume_manifest, dry_run)
     qc_thresholds = qc_thresholds or QcThresholds()
     block_spec: BlockSpec | None = None
     if block is not None:
@@ -3148,15 +3160,12 @@ def run_guided_session(
     elif signal_path in SESSION2B_PATHS:
         raise ValueError("KEFplayer und APO sind nur fuer Session 2b vorgesehen")
     if resume_manifest is not None and "session2b" in (resume_manifest.profile, profile.name):
-        if resume_manifest.dry_run != dry_run:
-            raise ValueError("Session 2b: Trockenlauf und reale Messung getrennt halten")
         if resume_manifest.profile != profile.name or resume_manifest.signal_path != signal_path:
             raise ValueError("Session 2b nur mit gleichem Profil und Messweg fortsetzen")
     plan = build_plan(profile, use_aba, block_spec)
     if audio is not None and (dry_run or profile.name != "wohnzimmer"):
         raise ValueError("Audiobeobachtung nur bei realer Wohnzimmer-Session")
 
-    resumed_dry_run = bool(resume_manifest and resume_manifest.dry_run)
     if resume_manifest is not None and resume_manifest.is_legacy:
         # Legacy: das Vorgaenger-Manifest bleibt unangetastet; die Fortsetzung
         # laeuft in einem separaten Manifest mit neuer run_id weiter.
@@ -3185,7 +3194,6 @@ def run_guided_session(
         manifest = resume_manifest
         if not dry_run:
             manifest.resume_events.append(_now_iso())
-        manifest.dry_run = dry_run
         manifest.use_aba = use_aba
         manifest.port_state = port_state
         manifest.signal_path = signal_path
@@ -3384,7 +3392,7 @@ def run_guided_session(
         if not dry_run:
             try:
                 stock = (_resume_stock(client, manifest, manifest_path, input_fn, print_fn)
-                         if resume_manifest is not None and not resumed_dry_run else client.list_measurements())
+                         if resume_manifest is not None else client.list_measurements())
                 known_uuids |= {m.uuid for m in stock}
             except RewApiError as exc:
                 print_fn(f"WARNUNG: REW-API nicht erreichbar ({exc}) - IDs werden nicht automatisch erkannt.")
@@ -3881,7 +3889,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Setzt eine unterbrochene Session fort: liest das angegebene session_manifest.json, "
             "uebernimmt Profil, --aba, --port-state und --signal-path daraus (die entsprechenden "
             "CLI-Flags werden ignoriert), ueberspringt Schritte mit status 'completed' und schreibt "
-            "weiter in dieselbe Datei. Ein Legacy-Manifest (ohne manifest_version) wird nur gelesen: die "
+            "weiter in dieselbe Datei. Trockenlaeufe nur mit --dry-run fortsetzen, echte Sitzungen nur ohne. "
+            "Ein Legacy-Manifest mit bekanntem Modus wird nur gelesen: die "
             "Fortsetzung entsteht in einem neuen Manifest mit neuer run_id (--manifest bzw. Standardname)"
         ),
     )
@@ -3934,6 +3943,41 @@ def _main(argv: list[str] | None = None) -> int:
         parser.error("--audio-sweep und --audio-geraet nur zusammen verwenden")
     if args.audio_sweep is not None and (args.dry_run or args.stabilitaetstest or args.audio_geraet < 0):
         parser.error("Audiobeobachtung erfordert eine echte Sitzung und einen gültigen Eingangsindex")
+    if args.stabilitaetstest:
+        conflicting = [
+            flag
+            for flag, value in (
+                ("--dry-run", args.dry_run),
+                ("--resume", args.resume),
+                ("--resume-latest", args.resume_latest),
+                ("--block", args.block),
+                ("--aba", args.aba),
+            )
+            if value
+        ]
+        if conflicting:
+            parser.error(f"--stabilitaetstest ist ein eigener Modus und nicht kombinierbar mit {', '.join(conflicting)}")
+
+    if args.resume_latest:
+        if args.resume:
+            parser.error("--resume und --resume-latest schliessen sich aus")
+        found = latest_manifest(args.resume_latest)
+        if found is None:
+            parser.error(f"--resume-latest: keine *_manifest.json unter {args.resume_latest}")
+        print(f"Fortsetzung der letzten Session: {found}")
+        args.resume = str(found)
+    resume_manifest: SessionManifest | None = None
+    if args.resume:
+        try:
+            resume_manifest = load_manifest(args.resume)
+        except (OSError, ValueError, KeyError) as exc:
+            parser.error(f"--resume: Manifest {args.resume!r} nicht lesbar ({exc})")
+        try:
+            check_resume_mode(resume_manifest, args.dry_run)
+        except ValueError as exc:
+            parser.error(str(exc))
+
+    # Erst nach Prüfung der Datei darf die Portsuche oder ein REW-Zugriff beginnen.
     from . import rew_client
     print(f"REW-Modul: {rew_client.__file__}")
     try:
@@ -3949,39 +3993,14 @@ def _main(argv: list[str] | None = None) -> int:
         print(f"STOPP: {exc}")
         return 2
     if args.stabilitaetstest:
-        conflicting = [
-            flag
-            for flag, value in (
-                ("--dry-run", args.dry_run),
-                ("--resume", args.resume),
-                ("--block", args.block),
-                ("--aba", args.aba),
-            )
-            if value
-        ]
-        if conflicting:
-            parser.error(f"--stabilitaetstest ist ein eigener Modus und nicht kombinierbar mit {', '.join(conflicting)}")
         result = run_stability_test(ReadOnlyRewClient(base_url=args.base_url))
         return {"ok": 0, "warning": 1}.get(result.status, 2)
 
-    if args.resume_latest:
-        if args.resume:
-            parser.error("--resume und --resume-latest schliessen sich aus")
-        found = latest_manifest(args.resume_latest)
-        if found is None:
-            parser.error(f"--resume-latest: keine *_manifest.json unter {args.resume_latest}")
-        print(f"Fortsetzung der letzten Session: {found}")
-        args.resume = str(found)
-    resume_manifest: SessionManifest | None = None
     predecessor: dict[str, Any] | None = None
     run_id: str | None = None
     tokens = list(sys.argv[1:] if argv is None else argv)
     manifest_explicit = any(t == "--manifest" or t.startswith("--manifest=") for t in tokens)
-    if args.resume:
-        try:
-            resume_manifest = load_manifest(args.resume)
-        except (OSError, ValueError, KeyError) as exc:
-            parser.error(f"--resume: Manifest {args.resume!r} nicht lesbar ({exc})")
+    if resume_manifest is not None:
         if resume_manifest.profile not in PROFILES:
             parser.error(f"--resume: unbekanntes Profil {resume_manifest.profile!r} im Manifest")
         profile_name = resume_manifest.profile
@@ -4038,8 +4057,6 @@ def _main(argv: list[str] | None = None) -> int:
             port_state = spec.port_state
 
     if profile_name == "session2b":
-        if resume_manifest is not None and resume_manifest.dry_run != args.dry_run:
-            parser.error("Session 2b: Trockenlauf und reale Messung getrennt halten")
         if signal_path not in SESSION2B_PATHS:
             parser.error("Session 2b erfordert --signal-path KEFplayer oder APO")
         if any(t == "--port-state" or t.startswith("--port-state=") for t in tokens) and args.port_state != "offen":
