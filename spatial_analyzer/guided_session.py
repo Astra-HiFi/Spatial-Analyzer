@@ -92,7 +92,9 @@ from uuid import uuid4
 
 import numpy as np
 
-from spatial_analyzer.session_audio import AudioBeobachtung, pruefe_eintrag
+from spatial_analyzer.session_audio import (
+    AudioBeobachtung, astra_offen, o1_abschliessen, pruefe_auftraege, pruefe_eintrag,
+)
 from spatial_analyzer.sweep_plan import SWEEP_TEST as _SWEEP_TEST
 from spatial_analyzer.sweep_plan import WOHNZIMMER_SWEEP_LAENGE
 from spatial_analyzer.atomic_io import atomic_write_text, replace_with_retry
@@ -2420,6 +2422,12 @@ def _validate_manifest_schema(data: dict[str, Any], raw_entries: list[dict[str, 
             dict_or_none(where + "audio", entry["audio"])
             try:
                 pruefe_eintrag(entry["audio"])
+                if data["profile"] != "wohnzimmer" or data.get("dry_run") or entry.get("status") != "completed":
+                    raise ValueError("Audio nur für übernommene Wohnzimmermessungen")
+                name = build_measurement_name(PROFILES["wohnzimmer"], entry["position_id"],
+                                              entry.get("channel"), entry.get("aba_state"))
+                if name != entry["measurement_name"] or name != entry["audio"]["messung"]:
+                    raise ValueError(f"Messname und Mitschnitt müssen zu {name} gehören")
             except ValueError as exc:
                 bad(where + "audio", str(exc))
         if "discarded_attempts" in entry:
@@ -2448,6 +2456,10 @@ def load_manifest(path: str | Path) -> SessionManifest:
     if not isinstance(raw_entries, list) or any(not isinstance(e, dict) for e in raw_entries):
         raise ManifestReadError("entries ist keine Liste von Eintraegen")
     _validate_manifest_schema(data, raw_entries)
+    try:
+        pruefe_auftraege(Path(path), raw_entries)
+    except (OSError, ValueError) as exc:
+        raise ManifestReadError(f"Audiozuordnung prüfen: {exc}") from exc
     entries = [
         SessionManifestEntry(
             measurement_name=e["measurement_name"],
@@ -3154,6 +3166,24 @@ def check_resume_mode(manifest: SessionManifest, dry_run: bool) -> None:
         raise ValueError("Echte Sitzung nicht als Trockenlauf fortsetzen. Ohne --dry-run erneut öffnen.")
 
 
+def _has_pending_audio(manifest: SessionManifest) -> bool:
+    return any(e.audio is not None and astra_offen(e.audio) for e in manifest.entries)
+
+
+def _record_attempt(
+    audio: AudioBeobachtung, name: str, input_fn: Callable[[str], str], print_fn: Callable[[str], None],
+) -> tuple[UserAction, dict[str, Any]]:
+    try:
+        action, beobachtung = audio.aufnehmen(lambda: prompt_user_action(input_fn, print_fn), print_fn)
+        beobachtung["messung"] = name
+        return action, beobachtung
+    except SessionInterrupted:
+        raise
+    except Exception as exc:
+        print_fn(f"Audioaufnahme fehlgeschlagen, Schritt nicht übernommen: {exc}")
+        raise SessionInterrupted from exc
+
+
 def run_guided_session(
     profile: SessionProfile,
     *,
@@ -3240,6 +3270,9 @@ def run_guided_session(
     plan = build_plan(profile, use_aba, block_spec)
     if audio is not None and (dry_run or profile.name != "wohnzimmer"):
         raise ValueError("Audiobeobachtung nur bei realer Wohnzimmer-Session")
+    if audio is None and resume_manifest and _has_pending_audio(resume_manifest):
+        print_fn("Pause: Offenen Astra-Auftrag mit --audio-sweep und --audio-geraet abschließen.")
+        return resume_manifest
 
     if resume_manifest is not None and resume_manifest.is_legacy:
         # Legacy: das Vorgaenger-Manifest bleibt unangetastet; die Fortsetzung
@@ -3432,7 +3465,7 @@ def run_guided_session(
                               if not item.startswith(("REW: Kalibrierdatei", "UMIK-1")))
         print_start_checklist(print_fn, checklist)
 
-        def audio_abschluss(*, nachholen: bool = False) -> None:
+        def audio_abschluss() -> None:
             if audio is None:
                 return
             offen: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -3440,11 +3473,14 @@ def run_guided_session(
                 d = eintrag.audio
                 if d is None or eintrag.status != "completed":
                     continue
-                if "astra" not in d or (nachholen and d["astra"] == {"urteil": "ausstehend"}):
+                if astra_offen(d):
                     offen.setdefault((eintrag.position_id, d.get("auftrag", "")), []).append(d)
             for (pos, _), daten in offen.items():
                 try:
                     audio.position(pos, daten, input_fn, print_fn)
+                    if any(astra_offen(d) for d in daten):
+                        print_fn(f"Pause: Astra-Auftrag für {pos} offen. Mikrofon stehen lassen.")
+                        raise SessionInterrupted
                 except (OSError, ValueError, EOFError) as exc:
                     print_fn(f"Audioprüfung pausiert: {exc}")
                     raise SessionInterrupted from exc
@@ -3453,7 +3489,7 @@ def run_guided_session(
         if audio is not None:
             # Offene Aufträge vor dem Umstellen auf P01 klären. Referenzmessungen
             # müssen schon in der regulären UUID-Ausgangsliste enthalten sein.
-            audio_abschluss(nachholen=True)
+            audio_abschluss()
             if any((s.position_id, s.channel, s.aba_state) not in completed_keys for s in plan):
                 try:
                     audio.vorbereiten(input_fn, print_fn)
@@ -3589,14 +3625,7 @@ def run_guided_session(
                                  "akustische Referenz links. Jetzt genau einen Sweep messen.")
                     action = UserAction.CONFIRM if dry_run else prompt_user_action(input_fn, print_fn)
                 else:
-                    try:
-                        action, beobachtung = audio.aufnehmen(lambda: prompt_user_action(input_fn, print_fn), print_fn)
-                        beobachtung["messung"] = name
-                    except SessionInterrupted:
-                        raise
-                    except Exception as exc:
-                        print_fn(f"Audioaufnahme fehlgeschlagen, Schritt nicht übernommen: {exc}")
-                        raise SessionInterrupted from exc
+                    action, beobachtung = _record_attempt(audio, name, input_fn, print_fn)
                 if dry_run:
                     print_fn("(--dry-run: Bestaetigung wird simuliert)")
 
@@ -3681,6 +3710,8 @@ def run_guided_session(
                     qc_findings.append(drift_finding)
 
                 rew_chain = None if dry_run else read_rew_chain(client, print_fn)
+                if beobachtung is not None:
+                    o1_abschliessen(beobachtung, manifest.block, chain_before, rew_chain, print_fn)
                 rew_provenance = extract_rew_provenance(qc_data.get("rew_meta_raw"))
                 if manifest.mic_calibration is not None:
                     rew_provenance = {**(rew_provenance or {}), "mic_orientation_deg": manifest.mic_calibration["orientation_deg"]}
@@ -4059,6 +4090,8 @@ def _resume_for_start(parser: argparse.ArgumentParser, args: argparse.Namespace,
         check_resume_mode(manifest, args.dry_run)
     except ValueError as exc:
         parser.error(str(exc))
+    if _has_pending_audio(manifest) and (args.audio_sweep is None or args.audio_geraet is None):
+        parser.error("Offenen Astra-Auftrag mit --audio-sweep und --audio-geraet abschließen.")
     return manifest
 
 
@@ -4209,7 +4242,7 @@ def _run(
     if args.audio_sweep is not None and profile_name != "wohnzimmer":
         parser.error("Audiobeobachtung nur für wohnzimmer")
     if args.audio_sweep is None and resume_manifest and any(e.audio for e in resume_manifest.entries):
-        print_fn("Hinweis: Fortsetzung ohne Audiobeobachtung. Offene Astra-Urteile bleiben offen.")
+        print_fn("Hinweis: Fortsetzung ohne Audiobeobachtung.")
 
     # Pflicht-Betriebszustand. Eine gespeicherte Session gibt ihn vor; CLI-Werte
     # duerfen ihn nur bestaetigen, nicht ueberschreiben.
@@ -4288,7 +4321,10 @@ def _run(
         ask_pause=True,
         settings_cache=Path.home() / "Documents" / "Spatial-Kampagnen" / "KEF-Vorbelegung.json",
         initial_captures=initial,
-        audio=AudioBeobachtung(Path(manifest_path), args.audio_sweep, args.audio_geraet) if args.audio_sweep else None,
+        audio=AudioBeobachtung(
+            Path(manifest_path), args.audio_sweep, args.audio_geraet,
+            sweepbereich=session_start.sweep_limits(block) if block is not None else None,
+        ) if args.audio_sweep else None,
         device_dir=device_dir,
         input_fn=input_fn, print_fn=print_fn, progress_fn=progress_fn, window_start=args.gui,
         window_checks=getattr(args, "window_checks", None),

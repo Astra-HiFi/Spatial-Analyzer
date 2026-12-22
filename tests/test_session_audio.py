@@ -1,6 +1,7 @@
 """Lokaler Audiozweig ohne REW-Attrappe und ohne Mikrofon."""
 
 import hashlib
+import json
 from uuid import uuid4
 
 import numpy as np
@@ -48,16 +49,24 @@ def setup_audio(tmp_path, monkeypatch, *daten):
     sf.write(signal, SW, FS, subtype="FLOAT")
     quelle = Reihe(*daten)
     monkeypatch.setattr(sa.time, "sleep", lambda s: None)
-    return sa.AudioBeobachtung(tmp_path / "m.json", signal, 2, quelle=lambda: quelle)
+    return sa.AudioBeobachtung(tmp_path / "m.json", signal, 2, quelle=lambda: quelle,
+                               sweepbereich=(20, 20000))
 
 
 def test_audio_uebernimmt_nur_bestaetigten_versuch(tmp_path, monkeypatch):
     ruhe = np.random.default_rng(42).normal(0, 0.001, 10 * FS)
     audio = setup_audio(tmp_path, monkeypatch, ruhe, *REFS, aufnahme(21), aufnahme(20))
+    # Die bisherige kurze Aufnahme prüft hier nur die Zuordnung der Versuche.
+    monkeypatch.setattr(sa, "WOHNZIMMER_SWEEP_SAMPLES", len(SW))
+    liste = tmp_path / "sweep_dateien.json"
+    monkeypatch.setattr(sa, "sweep_liste", lambda: liste)
+    liste.write_text(json.dumps([{"bereich_hz": [20, 20000], "samples": len(SW),
+                                  "sha256": hashlib.sha256(audio.sweep.read_bytes()).hexdigest()}]), encoding="utf-8")
     audio.vorbereiten(lambda _: "ja", print)
     _, erst = audio.aufnehmen(lambda: gs.UserAction.REPEAT, print)
     aktion, d = audio.aufnehmen(lambda: gs.UserAction.CONFIRM, print)
     assert aktion == gs.UserAction.CONFIRM and d["o1"]["urteil"] == "sauber"
+    assert d["sweepbereich_hz"] == [20, 20000]
     d["messung"] = "P01_L"
 
     def antwort(_):
@@ -123,6 +132,34 @@ def test_offene_position_pause_und_fortsetzung(tmp_path, monkeypatch):
 def test_audio_nie_im_dry_run():
     with pytest.raises(SystemExit):
         gs.main(["--dry-run", "--audio-sweep", "s.wav", "--audio-geraet", "1"])
+
+
+@pytest.mark.parametrize("block,bereich", [
+    (1, (20, 20000)), (2, (15, 2000)), (3, (15, 2000)), (4, (20, 20000)), (None, None),
+])
+def test_audio_bereich_aus_plan_auch_beim_fortsetzen(tmp_path, monkeypatch, block, bereich):
+    # Nur CLI-Verdrahtung, kein API-Aufruf und keine Geräte.
+    monkeypatch.setattr(gs, "find_rew_base_url", lambda **kw: gs.DEFAULT_BASE_URL)
+    monkeypatch.setattr(gs, "ReadOnlyRewClient", lambda **kw: object())
+    path = tmp_path / "block.json"
+    protokoll = []
+
+    def session(profile, **kwargs):
+        protokoll.append(kwargs["audio"].sollbereich)
+        assert kwargs["audio"].sweepbereich is None
+        m = gs.SessionManifest(profile.name, False, "Test", run_id="test", block=block,
+                               port_state=kwargs["port_state"], use_aba=kwargs["use_aba"],
+                               timing_qc=gs.determine_timing_qc(legacy=False).to_dict())
+        m.write(path)
+        return m
+
+    monkeypatch.setattr(gs, "run_guided_session", session)
+    args = ["--no-rew-write", "--no-device-files", "--audio-geraet", "1", "--audio-sweep", "s.wav",
+            "--door-state", "zu", "--saxx-lpf", "aus", "--dynamic-eq", "aus"]
+    plan = ["--block", str(block)] if block else []
+    assert gs.main([*args, *plan, "--manifest", str(path)]) == 0
+    assert gs.main([*args, "--resume", str(path)]) == 0
+    assert protokoll == [bereich, bereich]
 
 
 def test_ohne_bestaetigten_schutz_keine_aufnahme(tmp_path, monkeypatch):

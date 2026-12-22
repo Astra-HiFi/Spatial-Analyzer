@@ -112,7 +112,7 @@ class Quelle:
 
 @pytest.fixture(scope="module")
 def live() -> O1Live:
-    return O1Live(SW, RUHE9, REFS)
+    return O1Live(SW, RUHE9, REFS, sweepbereich=(20, 20000))
 
 
 def lauf(lv: O1Live, x: np.ndarray, ziel, kennung: str, *, bei_stueck=None, frist: float = 10.0, **q) -> Urteil:
@@ -125,6 +125,30 @@ def lauf(lv: O1Live, x: np.ndarray, ziel, kennung: str, *, bei_stueck=None, fris
 
 def test_live_sauber(live, tmp_path):
     assert lauf(live, aufnahme(20), tmp_path, "a").urteil == "sauber"
+
+
+def test_live_ohne_bereich_kein_urteil(tmp_path):
+    u = lauf(O1Live(SW, RUHE9, REFS), aufnahme(20), tmp_path, "a")
+    assert u.urteil == "nicht_beurteilbar" and "Sweepbereich nicht validiert" in u.bemerkung
+    assert not u.ereignisse and not entscheidet(u)
+
+
+@pytest.mark.parametrize("clipping", [False, True])
+def test_live_kurzer_bereich_nur_clippinghinweis(tmp_path, clipping):
+    # 15–2000 Hz, 512k, ausreichend Vor-/Nachlauf. Die alte 20-kHz-Maske passt hier nicht.
+    n = 524288
+    t = np.arange(n) / FS
+    k = np.log(2000 / 15) / (n / FS)
+    sw = np.sin(2 * np.pi * 15 * np.expm1(k * t) / k)
+    x = np.pad(0.2 * sw, (FS + 200, int(1.2 * FS) + 200))
+    x += np.random.default_rng(147).normal(0, 0.0005, len(x))
+    live = O1Live(sw, RUHE9, [x.copy() for _ in range(3)], sweepbereich=(15, 2000))
+    if clipping:
+        x[3 * FS:3 * FS + 20] = 0.9
+    u = lauf(live, x, tmp_path, "bass")
+    assert u.urteil == "nicht_beurteilbar" and "Sweepbereich nicht validiert" in u.bemerkung
+    assert [e.art for e in u.ereignisse] == (["Clipping"] if clipping else [])
+    assert not entscheidet(u)
 
 
 def test_live_ueberlauf_im_stueck(live, tmp_path):
@@ -258,7 +282,7 @@ def test_live_detektorfehler(tmp_path, monkeypatch):
         raise ValueError("zero-size array")
 
     monkeypatch.setattr(O1Pruefer, "fertig", kaputt)
-    u = lauf(O1Live(SW, RUHE9, REFS), aufnahme(29), tmp_path, "a")
+    u = lauf(O1Live(SW, RUHE9, REFS, sweepbereich=(20, 20000)), aufnahme(29), tmp_path, "a")
     assert u.urteil == "nicht_beurteilbar" and "O1-Fehler" in u.bemerkung
 
 
