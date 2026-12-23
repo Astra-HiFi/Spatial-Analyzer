@@ -212,48 +212,109 @@ die Exportregeln bleiben unverändert. Die Eingabeprüfsumme umfasst auch die Ge
   - Grenzen gelten unabhängig vom Wissen des Nutzers: dokumentierte Schutzgrenze der Messreihe unterhalb der Messgrenze, Gerätegrenzen, keine Änderung fremder Daten ohne Sicherung.
 - **Erschließen aus dem Werkzeug selbst** (Nutzer 13.12.2026): Wissen über ein Werkzeug stammt aus seiner Schnittstelle (API-Spezifikation, Befehls- und Auswahllisten, Versionsangabe) und aus Sonden mit bekannter Wahrheit. Anleitungen, Foren und Videos werden nicht mehr gebraucht. Sie sind höchstens ein Hinweis auf eine Prüffrage, nie ein Beleg.
 
-### I. Sweep-Prüfung am Messabend: O1 und Astra (20.12.2026)
+### I. Sweep-Prüfung am Messabend: O1 und Astra (22.12.2026)
 
-- **Zweck:** Ein gestörter Sweep wird wiederholt, solange der Aufbau steht. Zwei unabhängige Prüfer bewerten den
-  parallelen Mitschnitt (#258):
-  - **O1**, ein Programm (`o1_pruefung.py`, Anschluss `o1_live.py`), live je Sweep, Urteil in unter 1 s;
-  - **Astra**, je Position über die gespeicherten Mitschnitt-WAVs, bevor das Mikrofon umgestellt wird.
-- **O1-Prinzip:** Der gespielte Sweep ist bekannt. Störung ist, was nicht zu Sweep, Harmonischen, Nachhall oder dem
-  normalen Verhalten der Kette passt. Das normale Verhalten liefern die Referenz-Sweeps vor der Reihe (3× P01_L) und
-  10 s Ruhe als Brumm-Referenz. Detektoren: Clipping, Aussetzer, Transiente (Klopfen/Rascheln), Brummen 50/100/150 Hz.
-  Alle Schwellen sind vorab fest. O1 ist eingefroren, jede Verhaltensänderung braucht einen neuen Blindtest A0-a mit
-  neuem Material.
-- **Freigabe je Prüfer und Klasse nur durch bestandenen Blindtest A0-a** (Auswerteregeln vorab versiegelt, Stand
-  20.12.2026, Laptop-Mikrofon):
-  - O1: Brummen, Rascheln, Clipping;
-  - Astra: Brummen, Rascheln, Clipping, Aussetzer;
-  - Klopfen bei beiden nicht bestanden, nur Beobachtung.
-  Nur freigegebene Klassen lösen eine Wiederholung aus, die übrigen werden protokolliert. Die Wiederholung von A0-a
-  mit dem UMIK vor Block 1 ist Pflicht.
-- **Pflichten des Übergabewegs** (Astra-Gegenkontrolle F1–F4, 20.12.2026): je Sweep ein eigener Empfänger
-  (`O1Live.empfaenger()`), Urteil aus dem vollständigen Mitschnitt-`Ergebnis` (`O1Live.urteil`). Stückfolge genau
-  0..n-1 mit n ≥ 1, kein Überlauf je Stück und gesamt, keine Empfänger- oder Quellfehler, Empfänger vollständig,
-  Vorlauf ≥ 1 s, Nachlauf ≥ 1,2 s. Sonst gilt `nicht_beurteilbar`, nie `sauber`. Auch das löst eine Wiederholung
-  aus. Ohne Ruhe-Referenz ≥ 9 s oder mit weniger als 3 Referenz-Sweeps wird O1 gar nicht gebaut.
-- **Widersprechen sich O1 und Astra**, wird der Sweep wiederholt und der Widerspruch protokolliert.
+Ziel ist, eine Störung zu bemerken, solange das Mikrofon noch an derselben Position steht.
+O1 und Astra prüfen den parallelen Mitschnitt unabhängig voneinander.
+
+**Erster Einsatz mit REW.** In allen vier Wohnzimmerblöcken (B1–B4) und beim manuellen
+SAXX-Vorab-Check dient O1 ausschließlich der Beobachtung. Schutzgrenzen, Abbruchregeln und
+REW-Warnungen haben Vorrang. Eine Audioauswertung kann keine dieser Prüfungen aufheben.
+
+- **O1** (`o1_pruefung.py`, `o1_live.py`) liefert bei aktivem Mitschnitt live Hinweise je Sweep.
+  Die Liste `sweep_dateien.json` bleibt leer (`[]`) oder fehlt. Vorhandene Einträge unverändert
+  lassen und die Abweichung vor dem Start klären. O1 enthält sich auch in B1 und B4.
+  Erwartet wird `nicht_beurteilbar` mit „Sweepbereich nicht validiert“. Ein möglicher
+  Clipping-Hinweis bleibt sichtbar. Weder die Enthaltung noch ein Widerspruch zu Astra bewirken
+  eine automatische Freigabe, Verwerfung oder Wiederholung.
+- **Astra** prüft vor jedem Mikrofonwechsel und nach der letzten Position die gespeicherten WAVs.
+  Brummen und Rascheln sind bei REW-Sweeps nur Hinweise. Für diese Anregung ist die Trennschärfe
+  des Verfahrens noch offen. Klopfen und Scheppern werden protokolliert. Bei Clipping oder
+  Aussetzern die Stelle im Mitschnitt prüfen und mit Klaus die Ursache und eine mögliche
+  Wiederholung der betroffenen Vergleichsgruppe klären. Fehlende oder unvollständige Aufnahmen
+  bleiben offen. Bei einer Pause Auftrag und Position sichern.
+
+**Was der Blindtest belegt.** A0-a mit dem Laptop-Mikrofon (20.12.2026) verwendete eine andere
+Anregung. O1 erkannte Brummen, Rascheln und Clipping, Astra zusätzlich Aussetzer. Beide verfehlten
+das Kriterium für Klopfen. Diese Ergebnisse gelten für das geprüfte Material. Vor Block 1 bleiben
+die Wiederholung von A0-a mit dem UMIK und die Prüfung des parallelen Mitschnitts mit REW erforderlich.
+Sie geben O1 für REW-Sweeps noch nicht frei.
+
+**Warum auch B1 und B4 offen sind.** O1 trennt den erwarteten Sweep, seine Harmonischen und den
+Nachhall von Störgeräuschen. Die Frequenzmaske setzt einen Verlauf von 20 bis 20 000 Hz voraus.
+Die Planwerte in REW belegen weder den tatsächlichen Verlauf noch die Dauer der Anregung in der WAV.
+Auch eine passende Prüfsumme belegt nur die Identität der Datei. Nach dem ersten Einsatz folgen
+der REW-Export (K-D) und die unabhängige Prüfung von Verlauf, Vorlauf, Nennlänge, WAV-Länge und
+Maskenabdeckung mit echter REW-Anregung. Vor einer Entscheidungsrolle sind die betroffenen
+Störungsklassen erneut zu validieren und freizugeben. O1 bleibt eingefroren. Jede Änderung seines
+Verhaltens erfordert einen neuen Blindtest A0-a mit neuem Material.
+
+**Prüfweg bei aktivem Mitschnitt** (#258, F1–F4). Die Detektoren für Clipping, Aussetzer,
+Transienten und Brummen bei 50/100/150 Hz verwenden vorab festgelegte Schwellen.
+Für die Referenz 10 s Ruhe und drei Sweeps P01_L aufnehmen.
+Je Sweep gibt es einen eigenen Empfänger (`O1Live.empfaenger()`).
+`O1Live.urteil` prüft das vollständige Mitschnitt-`Ergebnis`. Die Stückfolge muss lückenlos
+von 0 bis n−1 reichen (n ≥ 1). Kein Überlauf je Stück oder insgesamt, keine Empfänger- oder
+Quellfehler, vollständiger Empfang, mindestens 1 s Vorlauf und 1,2 s Nachlauf. Bei Fehlern gilt
+`nicht_beurteilbar`. O1 selbst verlangt mindestens 9 s Ruhe und drei Referenz-Sweeps.
+Die geführte Sitzung verlangt mindestens 10 s Ruhe.
 
 #### Audiobeobachtung in der geführten Sitzung (#147)
 
-Bis zum erneuten A0-a mit UMIK und echtem REW-Sweep läuft die Einbindung ausschließlich im Modus
-`beobachten`. Die oben beschriebenen Wiederholungsentscheidungen sind noch nicht aktiv. Auch ein Widerspruch
-verändert weder die Übernahme noch die Freigabe. Die bestehenden Prüfungen der Sitzung bleiben wirksam.
+Die Sitzung läuft im Modus `beobachten`. Die Prüfungen für Aufnahme, Übernahme und Fortsetzung
+bleiben wirksam. Die folgenden Schritte gelten für geführte Blöcke mit Audiobeobachtung.
 
 1. Für `wohnzimmer` die bisherigen CLI-Argumente von `python -m spatial_analyzer.guided_session` um
    `--audio-sweep <Prüfsweep.wav> --audio-geraet <Eingangsindex>` ergänzen. Der Messrechner braucht
    `sounddevice` im Shared-Modus. Ohne diese Argumente bleibt das Mikrofon für die Begleitaufnahme aus.
    Der Modus ist im Trockenlauf und beim Stabilitätstest gesperrt.
-2. Den tatsächlich gespielten logarithmischen Sweep (20 Hz bis 20 kHz, mono, 48 kHz) bereitstellen.
-   Dateiformat, Abtastrate und Signal werden geprüft, der Frequenzverlauf und die Übereinstimmung mit REW
-   müssen am Gerät bestätigt werden. Den Eingangsnamen prüfen. Erst nach geprüftem Pegelplan, SPL- und
-   Clipping-Abbruch mit `ja` bestätigen. Mindestens 10 s Ruhe aufnehmen, dann am P01 drei Referenzmessungen
-   links manuell starten. Jeweils auf die Aufforderung warten und erst nach dem Sweep Enter drücken.
-   Die Referenzen liegen vor dem anfänglichen Abruf der REW-Messungsliste. Bei fehlender Referenz,
-   unzureichendem Vor- oder Nachlauf oder fehlendem Ausgangsstand pausiert die Sitzung.
+2. Für den Mitschnitt ist weiterhin eine passende Sweep-WAV des jeweiligen Blocks erforderlich
+   (logarithmisch, mono, 48 kHz). Beim Fortsetzen gilt der Block des Manifests. In `referenzen.json`
+   steht der Plan als `sollbereich_hz`. **Beim ersten Einsatz** in
+   `~/Documents/Spatial-Kampagnen/Messwege/sweep_dateien.json` keinen Export eintragen.
+   Ohne Eintrag bleiben `sweep_datei_belegt: false` und `sweepbereich_hz: null`. Die WAV-Prüfung
+   durch Astra bleibt aktiv. Dateiformat, Signal und Referenzen werden weiterhin geprüft.
+
+   **Späterer Nachweis nach K-D.** Die UTF-8-Datei enthält eine JSON-Liste unabhängig geprüfter
+   REW-Exporte. Pro Eintrag verlangt der aktuelle Code `bereich_hz` (z. B. `[20, 20000]`),
+   `samples` (bei 512k derzeit genau 524288 Mono-Samples) und `sha256` (64 kleine Hexzeichen über
+   die vollständige WAV). Die tatsächliche Länge des REW-Exports ist noch zu prüfen. Jede Kombination
+   aus Bereich und Länge sowie jeder Hash darf nur einmal vorkommen. Vor dem Eintragen Herkunft,
+   Frequenzverlauf und Länge unabhängig bestätigen. Die Auswahl einer WAV allein genügt dafür nicht.
+
+   Nur wenn Plan, Länge und Datei übereinstimmen, steht der Bereich als `sweepbereich_hz` bei den Referenzen.
+   Vor der Anzeige von O1 und der Übernahme ins Manifest müssen zusätzlich die REW-Werte vor und nach
+   dem Versuch zu Bereich und Länge des Blocks passen, auch bei manueller Startprüfung. Fehlt einer
+   der Nachweise, bleibt `sweepbereich_hz` am Versuch leer (`null`). Auch bei belegten 15–2000 Hz
+   enthält sich O1.
+
+   **Vor der Aufnahme** offene WAV-Aufträge abschließen. Auch beim Fortsetzen den REW-Bestand,
+   freie Plätze für den restlichen Plan plus drei Referenzen, Mikrofon und Kalibrierdatei prüfen.
+   Die Audiobeobachtung braucht eine bestätigte Java-Messkette. Eingangsnamen, Pegelplan, SPL- und
+   Clipping-Abbruch prüfen. Erst dann mit `ja` bestätigen und mindestens 10 s Ruhe aufnehmen.
+
+   Am P01 drei Referenzen links messen. Jeweils auf die einzelne Aufforderung warten, genau eine
+   Messung manuell in REW starten und erst nach Sweep-Ende Enter drücken. Vor und nach jeder
+   Referenz gelten die Prüfungen für P01 links im jeweiligen Block mit akustischer Timing-Referenz
+   links, 512k, Blockband und bestätigtem Pegel und Schutz. Zwischen den beiden Bestandsabfragen
+   muss genau eine neue UUID hinzukommen und der bisherige Bestand erhalten bleiben.
+
+   `referenzen.json` hält die Rolle `Referenz` und die ermittelte UUID je Versuch fest. Die UUID
+   gilt nur in dieser REW-Sitzung. Die Referenzen gehören zum Ausgangsbestand des Messplans.
+   Sie erhalten keine Planeinträge und gehen nicht in den Import ein. Die Startkontrolle vor dem
+   ersten regulären Sweep erfolgt erneut. Bei Abbruch oder Fehler in der Referenzreihe bleiben die
+   Aufnahmen erhalten, die Gruppe bleibt ungültig (`gueltig: false`) und O1 bleibt aus. Ursache
+   klären und bei Fortsetzung alle drei Referenzen in einer neuen Gruppe aufnehmen.
+
+   **Vor dem ersten Plansweep jedes Blocks und nach jeder neuen Referenzreihe** prüft Astra
+   die drei WAVs der aktuellen Gruppe einzeln und unabhängig von O1 auf den erwarteten Sweep.
+   `gueltig: true` dokumentiert den Abschluss der technischen Prüfungen. Es belegt keinen
+   Sweep im Mitschnitt. Reines Rauschen kann die Startkorrelation erfüllen (#147, Seed 304,
+   K-D2). Klaus wartet vor dem manuellen Start in REW auf das Ergebnis, auch wenn Spatial
+   bereits „Mitschnitt läuft“ anzeigt. Fehlt ein Sweep oder bleibt der Inhalt unklar, pausieren,
+   die Gruppe erhalten und mit Klaus nach Klärung alle drei Referenzen wiederholen.
+   Dafür die Originale `P01_L_1.wav` bis `P01_L_3.wav` neben `referenzen.json` prüfen.
+   Der WAV-Auftrag für die Messposition enthält diese Dateien nicht.
 3. Beim Messplan erst nach „Mitschnitt läuft“ messen. Jeder Versuch hat einen eigenen Empfänger und eine
    eigene WAV mit JSON-Protokoll unter `<Manifeststamm>_audio/<Gruppe>/`. O1 prüft die Live-Stücke.
    Nur übernommene Versuche erhalten einen optionalen Eintrag `entries[].audio` im V2-Manifest.
@@ -266,11 +327,17 @@ verändert weder die Übernahme noch die Freigabe. Die bestehenden Prüfungen de
    ```
 
    Enter prüft die CSV und die WAV-Prüfsummen. Eine unvollständige, doppelte oder fremde Antwort wird
-   abgelehnt. `s` protokolliert eine ausstehende Antwort, `q` pausiert. Das Manifest enthält die Wartezeit
+   abgelehnt. `s` speichert eine ausstehende Antwort und pausiert. Auch `q` pausiert. Das Manifest enthält die Wartezeit
    je Auftrag in Sekunden (derselbe Wert je zugehörigem Sweep, nur einmal je Auftrag zählen), beide Urteile,
    den CSV-Hash und den Widerspruch zwischen sauber und gestört. Nicht beurteilbare Aufnahmen bleiben so markiert.
 5. Bei `--resume` beide Audioargumente erneut angeben. Offene Positionen zuerst abschließen, danach für
-   verbleibende Messungen eine neue Referenzreihe aufnehmen. Ohne Audioargumente erfolgt keine Nachprüfung.
+   verbleibende Messungen eine neue Referenzreihe aufnehmen. Ein offener Auftrag sperrt den Positionswechsel
+   und die Fortsetzung ohne Audioargumente. Manifest und gleichnamigen Audioordner zusammen aufbewahren.
+   Beim Laden müssen Messname, Position, Kanal, Zuordnung zum Auftrag und Prüfsummen der Originale und
+   WAV-Kopien übereinstimmen. Eine WAV darf auch unter anderem Namen nur einmal verwendet werden.
+   Für abgeschlossene Aufträge prüft Spatial die gespeicherten Antworten einschließlich Widerspruch und
+   CSV-Prüfsumme gegen die Antwortdatei. Eine neu eingetroffene CSV wird erst mit Enter übernommen.
+   Ältere Sitzungen ohne Audioeinträge benötigen keinen Audioordner.
 
 ### G. Offene Punkte (als GitHub-Issues im neuen Repo anlegen)
 1. Lesende Prüfung der REW-API-Metadaten auf aktive FDW-/Window-Kennzeichnung.

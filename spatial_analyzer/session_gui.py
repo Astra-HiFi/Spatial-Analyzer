@@ -22,6 +22,7 @@ from typing import Any, Callable, NoReturn
 
 from . import rew_window, session_preparation as preparation, session_start
 from .atomic_io import atomic_write_text
+from .session_audio import REFERENZEN
 from .session_overview import ACCENT, BG, CARD, ERROR, LINE, MUTED, TEXT, WARN, Overview
 
 
@@ -30,7 +31,7 @@ STALE_SECONDS = 12
 
 
 def _read_setup(session: ModuleType, base_url: str | None, block: int, needed: int,
-                resume_path: Path | None, reset: bool) -> preparation.Comparison:
+                resume_path: Path | None, reset: bool, audio: bool = False) -> preparation.Comparison:
     before = None
     route = "USB"
     if resume_path:
@@ -45,6 +46,8 @@ def _read_setup(session: ModuleType, base_url: str | None, block: int, needed: i
         needed = sum(name not in completed for name in blocks(session)[block].names)
         if not (reset and not manifest.entries):
             before = session_start.last_report(manifest.start_checks)
+    if audio and needed:
+        needed += len(REFERENZEN)
     return preparation.read(base_url, block=block, needed=needed, before=before, reset=reset,
                             route=route, folder=session_start.default_folder())
 
@@ -489,7 +492,8 @@ class Window:
                 self.request_id, self.request_at = self.generation, now
                 self.request = self.reader.submit(
                     _read_setup, self.session, self.args.base_url, self.number, len(self.block.names),
-                    self.block.path if self.block.paused else None, self.args.kette_neu)
+                    self.block.path if self.block.paused else None, self.args.kette_neu,
+                    self.args.audio_sweep is not None)
         return redraw
 
     def reset_view(self):

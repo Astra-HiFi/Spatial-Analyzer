@@ -380,7 +380,7 @@ def test_late_setup_response_never_unlocks_another_block(window, monkeypatch):
     began, proceed = threading.Event(), threading.Event()
     calls = []
 
-    def read(session, url, block, needed, path, reset):
+    def read(session, url, block, needed, path, reset, audio):
         calls.append((block, needed))
         if len(calls) == 1:
             began.set()

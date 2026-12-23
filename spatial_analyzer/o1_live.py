@@ -33,7 +33,9 @@ from collections.abc import Sequence
 import numpy as np
 
 from spatial_analyzer.mitschnitt import Ergebnis, Stueck
-from spatial_analyzer.o1_pruefung import FS, REF_NACH, REF_VOR, O1Pruefer, Urteil, finde_start
+from spatial_analyzer.o1_pruefung import (
+    F1, F2, FS, REF_NACH, REF_VOR, O1Pruefer, Urteil, finde_start, pruefe_clipping,
+)
 
 #: In A0-a bestanden (20.12.2026). Nur diese Klassen lösen am Abend eine Wiederholung aus.
 ENTSCHEIDEND: frozenset[str] = frozenset({"Brummen", "Rascheln", "Clipping"})
@@ -65,10 +67,15 @@ class Empfaenger:
             return list(self._stuecke)
 
 
+class Bereichshinweis(Urteil):
+    """Außerhalb des geprüften Bereichs hat O1 keine Stimme bei der Wiederholung."""
+
+
 class O1Live:
     """O1 für den Messabend: je Sweep `empfaenger()` an den Mitschnitt geben, danach `urteil()`."""
 
-    def __init__(self, sweep: np.ndarray, ruhe: np.ndarray, referenzen: Sequence[np.ndarray]):
+    def __init__(self, sweep: np.ndarray, ruhe: np.ndarray, referenzen: Sequence[np.ndarray],
+                 *, sweepbereich: tuple[int, int] | None = None):
         if ruhe is None or len(ruhe) < RUHE_MIN_S * FS:
             laenge = 0.0 if ruhe is None else len(ruhe) / FS
             raise ValueError(f"Ruhe-Referenz {laenge:.1f} s < {RUHE_MIN_S} s (so geprüft, §3.I)")
@@ -77,12 +84,23 @@ class O1Live:
         self._sweep = np.asarray(sweep, dtype=np.float64)
         self._ruhe = ruhe
         self._referenzen = list(referenzen)
-        O1Pruefer(self._sweep, ruhe, self._referenzen)  # Referenzen früh prüfen; je Urteil ein eigener Prüfer
+        self._validiert = sweepbereich == (F1, F2)
+        if self._validiert:
+            O1Pruefer(self._sweep, ruhe, self._referenzen)  # Referenzen früh prüfen
 
     def empfaenger(self) -> Empfaenger:
         return Empfaenger()
 
     def urteil(self, empfaenger: Empfaenger, ergebnis: Ergebnis | None) -> Urteil:
+        u = self._pruefen(empfaenger, ergebnis)
+        if self._validiert:
+            return u
+        grund = "Sweepbereich nicht validiert"
+        if u.bemerkung:
+            grund += f". {u.bemerkung}"
+        return Bereichshinweis("nicht_beurteilbar", u.ereignisse, bemerkung=grund)
+
+    def _pruefen(self, empfaenger: Empfaenger, ergebnis: Ergebnis | None) -> Urteil:
         st = empfaenger.abschliessen()
         if st is None:
             return Urteil("nicht_beurteilbar", bemerkung="Empfänger bereits beurteilt")
@@ -115,6 +133,10 @@ class O1Live:
             m = len(self._sweep)
             if len(x) < m:
                 return Urteil("nicht_beurteilbar", bemerkung="Aufnahme kürzer als Sweep")
+            if not self._validiert:
+                # Keine Frequenzmaske für fremde Sweeps. Stille ist kein Clipping.
+                hinweise = pruefe_clipping(x) if np.isfinite(x).all() and np.any(x) else []
+                return Urteil("nicht_beurteilbar", hinweise)
             s0, _ = finde_start(x, self._sweep)
             if s0 < REF_VOR * FS or len(x) - (s0 + m) < REF_NACH * FS:
                 return Urteil("nicht_beurteilbar", bemerkung=(
@@ -138,6 +160,8 @@ def _passt(s: Stueck, protokoll: dict) -> bool:
 def entscheidet(urteil: Urteil) -> bool:
     """True, wenn das Urteil am Abend eine Wiederholung auslöst: nicht beurteilbar oder Störung einer
     in A0-a bestandenen Klasse. Andere Störungen werden nur protokolliert (Beobachtung)."""
+    if isinstance(urteil, Bereichshinweis):
+        return False
     if urteil.urteil == "nicht_beurteilbar":
         return True
     return any(e.art in ENTSCHEIDEND for e in urteil.ereignisse)
