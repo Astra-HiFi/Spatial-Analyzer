@@ -1,10 +1,12 @@
 """Stufe 4: Vorher/Nachher-Vergleich zweier Kampagnenberichte (synthetische Berichte)."""
 
 import json
+from pathlib import Path
 
 import pytest
 
 from spatial_analyzer import kampagne_vergleich as kv
+from spatial_analyzer import messkampagne as mk
 
 BEREICHE = ["Tiefbass", "Bass", "Grundton", "Mitten", "Höhen", "Brillanz"]
 FENSTER = {"leftWindowType": "Tukey 0.25", "rightWindowType": "Tukey 0.25", "leftWindowWidthms": 125.0,
@@ -106,6 +108,45 @@ def test_nullvergleich_unpassend_sperrt():
 def test_geraete_fehlen_nur_hinweis():
     v = kv.vergleiche(bericht(gleich()), bericht(gleich(), geraete={"ausgang": "JBL"}))
     assert v.vergleichbar and any("Geräte" in h for h in v.hinweise)
+
+
+def test_bericht_und_vergleich_nutzen_nur_den_projektordner(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    ziel = tmp_path / "Desktop" / "HiFi-Projekt" / "Spatial-Kampagnen"
+    alt = tmp_path / "Documents" / "Spatial-Kampagnen"
+    alt.mkdir(parents=True)
+    for tag in ("01", "02"):
+        (alt / f"kampagne_202612{tag}.json").write_text("Altbestand", encoding="utf-8")
+
+    pfade = []
+    for tag in ("03", "04"):
+        daten = bericht(gleich())
+        daten["lauf"] = f"202612{tag}"
+        name = f"kampagne_{daten['lauf']}.json"
+        pfade.append(ziel / name)
+        assert mk._bericht_speichern(daten, None) == str(ziel / name)
+        assert kv.letzte_berichte() == pfade
+        assert kv.main([]) == (2 if tag == "03" else 0)
+
+    ausgabe = capsys.readouterr().out
+    assert "vorher:  kampagne_20261203.json" in ausgabe
+    assert "nachher: kampagne_20261204.json" in ausgabe
+    assert sorted(p.read_text(encoding="utf-8") for p in alt.iterdir()) == ["Altbestand"] * 2
+
+
+def test_berichtordner_explizit_auch_im_altbestand(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    alt = tmp_path / "Documents" / "Spatial-Kampagnen" / "JBL-Vorabtest"
+    pfade = []
+    for tag in ("01", "02"):
+        daten = bericht(gleich())
+        daten["lauf"] = f"202612{tag}"
+        pfad = mk._bericht_speichern(daten, str(alt))
+        assert pfad == str(alt / f"kampagne_202612{tag}.json")
+        pfade.append(pfad)
+    assert kv.main(["--ordner", str(alt)]) == 0
+    assert kv.main(pfade) == 0
+    assert not (tmp_path / "Desktop").exists()
 
 
 def test_main_letzte_zwei_berichte(tmp_path, capsys):

@@ -26,9 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from .kampagne_auswertung import BEZUG_HZ
+from .messkampagne import standard_berichtordner
 
 MINDEST_AENDERUNG_DB = 1.0  # Arbeitshypothese
-STANDARD_ORDNER = Path.home() / "Documents" / "Spatial-Kampagnen"
 _GRUNDLAGE_FELDER = ("glaettung", "freqStep", "ppo", "startFreq")
 _FENSTER_FELDER = ("leftWindowType", "rightWindowType", "leftWindowWidthms", "rightWindowWidthms",
                    "addFDW", "addMTW")
@@ -50,8 +50,10 @@ def lies_bericht(pfad: str | Path) -> dict[str, Any]:
         return json.load(fh)
 
 
-def letzte_berichte(ordner: Path = STANDARD_ORDNER, anzahl: int = 2) -> list[Path]:
+def letzte_berichte(ordner: Path | None = None, anzahl: int = 2) -> list[Path]:
     """Die neuesten Berichte, aelteste zuerst (Lauf-Kennung im Namen ist zeitlich sortierbar)."""
+    if ordner is None:
+        ordner = standard_berichtordner()
     return sorted(ordner.glob("kampagne_*.json"))[-anzahl:]
 
 
@@ -267,7 +269,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Vorher/Nachher-Vergleich zweier Kampagnenberichte")
     ap.add_argument("vorher", nargs="?", help="Bericht vorher (Standard: vorletzter im Kampagnenordner)")
     ap.add_argument("nachher", nargs="?", help="Bericht nachher (Standard: letzter im Kampagnenordner)")
-    ap.add_argument("--ordner", default=str(STANDARD_ORDNER))
+    ap.add_argument("--ordner", type=Path, default=standard_berichtordner(),
+                    help="Kampagnenberichte (Standard: ~/Desktop/HiFi-Projekt/Spatial-Kampagnen)")
     ap.add_argument("--null", nargs=2, metavar=("A", "B"),
                     help="Nullvergleich: zwei Berichte ohne Änderung (neu aufgebaut) als Aufbau-Streuung")
     a = ap.parse_args(argv)
@@ -276,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     elif a.vorher or a.nachher:
         ap.error("entweder beide Berichte angeben oder keinen")
     else:
-        pfade = letzte_berichte(Path(a.ordner))
+        pfade = letzte_berichte(a.ordner)
         if len(pfade) < 2:
             print(f"FEHLER Im Ordner {a.ordner} liegen weniger als zwei Kampagnenberichte.")
             return 2

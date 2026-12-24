@@ -359,7 +359,7 @@ bleiben wirksam. Die folgenden Schritte gelten für geführte Blöcke mit Audiob
 - **Grenzen:** 3 und 6 dB, beides Arbeitshypothesen.
 - **Mittelung:** Ein Mittel mit Phase über Positionen ist ausgeschlossen. REW-Mittelwerte werden erst genutzt, wenn ihre Definition belegt ist.
 - **Daten:** Frequenzgang ohne Abrufparameter. Raster, Glättung und IR-Fenster jeder Messung stehen im Bericht.
-- **Bericht:** JSON unter Dokumente/Spatial-Kampagnen.
+- **Bericht** · Neue Kampagnenberichte und Teilberichte liegen unter `~/Desktop/HiFi-Projekt/Spatial-Kampagnen`. Mit `--berichtordner` lässt sich ein anderes Ziel wählen. Bereits gespeicherte Berichte, Messwege und Gerätevorgaben bleiben an ihrem bisherigen Ort.
 - **Fehlversuche:** Sie werden sofort aus REW entfernt; ihre Kennwerte bleiben im Protokoll.
 
 **Stufe 4 Vorher/Nachher-Vergleich (`kampagne_vergleich.py`, 14.12.2026):** Wirkungskontrolle zwischen zwei gespeicherten Kampagnenberichten, nur lesend und ohne REW. Die Ausgabe ist beschreibend (lauter/leiser/keine belegte Änderung), ohne Wertung und ohne Korrekturvorschlag.
@@ -368,7 +368,7 @@ bleiben wirksam. Die folgenden Schritte gelten für geführte Blöcke mit Audiob
 - **Belegt nur über der Schwelle:** Größtes von Streuung vorher, Streuung nachher, 1 dB (Arbeitshypothese) und, falls angegeben, Betrag des Nullvergleichs.
 - **Nullvergleich:** Zwei Kampagnen ohne Änderung, neu aufgebaut (`--null A B`). Grund: Die Streuung innerhalb einer Kampagne erfasst die Aufbau-Streuung nicht. Beleg 14.12.2026: zwei JBL-Funktionstests ohne bewusste Änderung zeigten Bass −2,2 dB bei 1 dB Schwelle. Ohne Nullvergleich ist jedes Urteil „VORLÄUFIG“. Fehlt dem Nullvergleich in einem Bereich ein Wert, lautet das Urteil dort „keine Daten“ (fail-closed).
 - **Identitätsprobe:** Ein Bericht gegen sich selbst ergibt in jedem Bereich 0,0 dB und „keine belegte Änderung“ (real geprüft 14.12.2026).
-- Aufruf: `python -m spatial_analyzer.kampagne_vergleich [vorher.json nachher.json] [--null A B]`; ohne Dateien die zwei neuesten Berichte unter Dokumente/Spatial-Kampagnen.
+- Aufruf: `python -m spatial_analyzer.kampagne_vergleich [vorher.json nachher.json] [--null A B]`; ohne Dateien die zwei neuesten Berichte im gleichen Projektordner. Mit `--ordner` lässt sich ein anderer Ordner wählen, etwa `~/Documents/Spatial-Kampagnen` für ältere Berichte. Der Vergleich ergänzt eine einzelne Datei im neuen Ordner nicht automatisch durch einen älteren Bericht.
 - **Erstbeleg 14.12.2026 (JBL Clip 5, Laptop-Mikrofon, Läufe 082143/082437/082930):** Der Nullvergleich (Lautsprecher an der Wand hochgehoben und zurückgestellt) ergab zwischen 60 Hz und 10 kHz höchstens 0,6 dB, im Tiefbass 3,2 dB. Der Wand-Effekt (20 cm näher an die Wand) ist damit belegt: Bass +3,2 dB, Grundton +4,1 dB, Mitten −2,7 dB, Höhen −3,1 dB, Brillanz −2,7 dB; Tiefbass nicht belegt. Die Mindestschwelle von 1 dB bleibt.
 
 **Ablauf-Korrekturen nach Nutzertest (14.12.2026):**

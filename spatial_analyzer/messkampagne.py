@@ -15,6 +15,7 @@ import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .rew_client import RewApiError, version_reachable
@@ -551,11 +552,15 @@ def messen(ws: RewWorkspace, punkte: list[Pruefpunkt], ansage: str, eingabe: Cal
     return befund
 
 
+def standard_berichtordner() -> Path:
+    """Gemeinsame Ablage für Kampagnenberichte und den Vorher/Nachher-Vergleich."""
+    return Path.home() / "Desktop" / "HiFi-Projekt" / "Spatial-Kampagnen"
+
+
 def _bericht_speichern(bericht: dict[str, Any], ordner: str | None) -> str | None:
     import json
-    from pathlib import Path
     try:
-        ziel = Path(ordner) if ordner else Path.home() / "Documents" / "Spatial-Kampagnen"
+        ziel = Path(ordner) if ordner else standard_berichtordner()
         ziel.mkdir(parents=True, exist_ok=True)
         datei = ziel / f"kampagne_{bericht['lauf']}.json"
         with open(datei, "w", encoding="utf-8", newline="\n") as fh:
@@ -650,7 +655,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rew-warten", type=float, default=180.0,
                     help="Sekunden, die auf den REW-API-Server gewartet wird (REW spaeter geoeffnet)")
     ap.add_argument("--berichtordner", default=None,
-                    help="Ordner fuer den Kampagnenbericht (Standard: Dokumente/Spatial-Kampagnen)")
+                    help="Ordner fuer den Kampagnenbericht (Standard: ~/Desktop/HiFi-Projekt/Spatial-Kampagnen)")
     ap.add_argument("--schutz-db", type=int, help="Vorab festgelegte REW-Abbruchgrenze der Reihe in dB SPL")
     ap.add_argument("--messgrenze-db", type=int, help="Belegte obere Messgrenze vor Clipping in ganzen dB SPL")
     ap.add_argument("--jbl-vorabtest", action="store_true", help="Sieben JBL-Sweeps am festen Ort")
